@@ -118,12 +118,17 @@ private struct TranscriptItemCard: View {
                             .foregroundStyle(FJTheme.textTertiary)
                     }
                 }
-                Text(text.isEmpty ? Localizer.string("label.waiting") : text)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(text.isEmpty ? FJTheme.textTertiary : FJTheme.textPrimary)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if text.isEmpty {
+                    Text(Localizer.string("label.waiting"))
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(FJTheme.textTertiary)
+                        .lineSpacing(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    MarkdownText(markdown: text, fontSize: 13.5, inline: false, textColor: FJTheme.textPrimary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let receipt {
                     Text(receipt)
                         .font(.system(size: 11))

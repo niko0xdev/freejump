@@ -2933,6 +2933,23 @@
           }
         }
       }
+    },
+    "action.reset_position": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset pill position"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đặt lại vị trí thanh nổi"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
