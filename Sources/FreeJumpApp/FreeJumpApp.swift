@@ -2,11 +2,11 @@ import AppKit
 import SwiftUI
 import FreeJumpCore
 
-private struct PanelHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+private struct PanelSizeKey: PreferenceKey {
+    static let defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
         let next = nextValue()
-        if next > 0 { value = next }
+        if next.width > 0 && next.height > 0 { value = next }
     }
 }
 
@@ -46,11 +46,13 @@ struct FreeJumpApp: App {
             Divider()
 
             Button(Localizer.string("action.doctor")) {
+                model.isDrawerExpanded = true
                 floating.show(model: model, expanded: windows)
                 model.doctorSurface = .panel
             }
 
             Button(Localizer.string("action.settings")) {
+                model.isDrawerExpanded = true
                 floating.show(model: model, expanded: windows)
                 model.openSettings(surface: .panel, tab: .routers)
             }
@@ -122,6 +124,7 @@ final class ChatWindowModel: ObservableObject {
     @Published var settingsInitialTab: SettingsTab = .routers
     @Published var doctorSurface: ChatSurface?
     @Published var scopePickerSurface: ChatSurface?
+    @Published var isDrawerExpanded = false
 
     let registry = AgentRegistry()
     let credentials: any RouterCredentialStore = KeychainCredentialStore()
@@ -577,8 +580,99 @@ struct ChatWindow: View {
         }
     }
 
-    // MARK: - 01 / 02 / 03 / 09 Sticky Floating Center Composer (460pt wide)
+    // MARK: - Minimal Top-Center Pill (300×40) -> Expandable Drawer (440pt)
+    private var showDrawer: Bool {
+        model.isDrawerExpanded
+            || model.busy
+            || model.stopping
+            || model.pendingApproval != nil
+            || model.pendingPermission != nil
+            || !model.transcript.isEmpty
+            || model.settingsSurface == .panel
+            || model.doctorSurface == .panel
+            || model.scopePickerSurface == .panel
+    }
+
+    private var hasDraftText: Bool {
+        !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var compactPillView: some View {
+        HStack(spacing: 6) {
+            ZStack(alignment: .leading) {
+                ChatComposer(draft: $model.draft, compactSingleLine: true, onSend: { model.submit(from: surface) })
+                    .frame(height: 28)
+                if model.draft.isEmpty {
+                    Text(Localizer.string("panel.pill_placeholder"))
+                        .font(.system(size: 13))
+                        .foregroundStyle(FJTheme.textPrimary.opacity(0.68))
+                        .padding(.leading, 11)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+
+            if hasDraftText {
+                Button {
+                    model.submit(from: surface)
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(FJTheme.accentOn)
+                        .frame(width: 24, height: 24)
+                        .background(FJTheme.accentDefault, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Localizer.string("action.send"))
+            } else {
+                Button {
+                    model.isDrawerExpanded = true
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(FJTheme.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(Localizer.string("action.toggle_drawer"))
+                .accessibilityLabel(Localizer.string("action.toggle_drawer"))
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 7)
+        .frame(width: 300, height: 40)
+        .background(
+            ZStack {
+                Capsule().fill(.ultraThinMaterial)
+                Capsule().fill(FJTheme.bgPopover.opacity(0.55))
+            }
+        )
+        .overlay(
+            Capsule().strokeBorder(FJTheme.borderDefault.opacity(0.9), lineWidth: 1)
+        )
+    }
+
     private var panelLayout: some View {
+        Group {
+            if showDrawer {
+                expandedDrawerLayout
+            } else {
+                compactPillView
+            }
+        }
+        .fixedSize()
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: PanelSizeKey.self, value: geo.size)
+            }
+        )
+        .onPreferenceChange(PanelSizeKey.self) { size in
+            floating?.updateSize(width: size.width, height: size.height)
+        }
+    }
+
+    private var expandedDrawerLayout: some View {
         let badge = model.badgeState()
         return VStack(alignment: .leading, spacing: 12) {
             // Header
@@ -613,14 +707,8 @@ struct ChatWindow: View {
                 if let onExpand {
                     iconToolbarButton("arrow.up.left.and.arrow.down.right", help: "action.expand", action: onExpand)
                 }
-                if let floating {
-                    iconToolbarButton("xmark", help: "action.hide_panel") {
-                        floating.hide()
-                    }
-                } else {
-                    iconToolbarButton("power", help: "action.quit") {
-                        Task { await model.terminateAfterStopping() }
-                    }
+                iconToolbarButton("chevron.up", help: "action.hide_panel") {
+                    model.isDrawerExpanded = false
                 }
             }
 
@@ -666,17 +754,9 @@ struct ChatWindow: View {
                     .foregroundStyle(FJTheme.textTertiary)
             }
         }
-        .padding(16)
-        .frame(width: 460)
+        .padding(14)
+        .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
-        .background(
-            GeometryReader { geo in
-                Color.clear.preference(key: PanelHeightKey.self, value: geo.size.height)
-            }
-        )
-        .onPreferenceChange(PanelHeightKey.self) { height in
-            floating?.updateHeight(height)
-        }
         .background(FJTheme.bgPopover, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)

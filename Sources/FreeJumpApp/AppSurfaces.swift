@@ -70,15 +70,15 @@ final class FloatingComposerController: ObservableObject {
             let host = NSHostingController(rootView: root)
 
             let win = FloatingComposerPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 460, height: 260),
+                contentRect: NSRect(x: 0, y: 0, width: 300, height: 40),
                 styleMask: [.borderless, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
-            win.minSize = NSSize(width: 460, height: 220)
-            win.maxSize = NSSize(width: 460, height: 600)
+            win.minSize = NSSize(width: 300, height: 38)
+            win.maxSize = NSSize(width: 460, height: 580)
             win.contentViewController = host
-            win.setContentSize(NSSize(width: 460, height: 260))
+            win.setContentSize(NSSize(width: 300, height: 40))
             win.isOpaque = false
             win.backgroundColor = .clear
             win.hasShadow = true
@@ -108,7 +108,7 @@ final class FloatingComposerController: ObservableObject {
         }
 
         if !hasPositionedOnce, let panel {
-            positionAtCenterUpper(panel)
+            positionAtTopCenter(panel)
             hasPositionedOnce = true
         }
 
@@ -118,22 +118,24 @@ final class FloatingComposerController: ObservableObject {
         isVisible = true
     }
 
-    func updateHeight(_ desiredHeight: CGFloat) {
-        guard let panel, desiredHeight.isFinite, desiredHeight > 0 else { return }
-        let targetH = max(220, min(ceil(desiredHeight), 560))
+    func updateSize(width: CGFloat, height: CGFloat) {
+        guard let panel, width.isFinite, height.isFinite, width > 0, height > 0 else { return }
+        let targetW = max(300, min(ceil(width), 460))
+        let targetH = max(38, min(ceil(height), 560))
         let currentFrame = panel.frame
-        if abs(currentFrame.height - targetH) < 2 && abs(currentFrame.width - 460) < 1 {
+        if abs(currentFrame.width - targetW) < 1 && abs(currentFrame.height - targetH) < 2 {
             return
         }
-        // Keep the top edge anchored so the card expands downward smoothly.
+        // Keep top-center anchored so the pill expands smoothly downward.
+        let screenFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let midX = currentFrame.midX
         let topY = currentFrame.maxY
-        let nextFrame = NSRect(
-            x: currentFrame.origin.x,
-            y: topY - targetH,
-            width: 460,
-            height: targetH
-        )
-        panel.setFrame(nextFrame, display: true, animate: false)
+        var nextX = round(midX - targetW / 2)
+        nextX = max(screenFrame.minX + 12, min(nextX, screenFrame.maxX - targetW - 12))
+        var nextY = round(topY - targetH)
+        nextY = max(screenFrame.minY + 12, min(nextY, screenFrame.maxY - targetH - 6))
+        panel.setFrame(NSRect(x: nextX, y: nextY, width: targetW, height: targetH), display: true, animate: false)
     }
 
     func hide() {
@@ -155,15 +157,14 @@ final class FloatingComposerController: ObservableObject {
         panel?.level = isPinned ? .floating : .normal
     }
 
-    private func positionAtCenterUpper(_ panel: NSPanel) {
+    private func positionAtTopCenter(_ panel: NSPanel) {
         let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let width: CGFloat = 460
-        let height: CGFloat = max(260, panel.frame.height)
-        let x = screenFrame.midX - width / 2
-        let desiredY = screenFrame.midY + 80 - height / 2
-        let clampedY = max(screenFrame.minY + 40, min(desiredY, screenFrame.maxY - height - 40))
-        panel.setFrame(NSRect(x: round(x), y: round(clampedY), width: width, height: height), display: true)
+        let width: CGFloat = 300
+        let height: CGFloat = 40
+        let x = round(screenFrame.midX - width / 2)
+        let y = round(screenFrame.maxY - height - 14)
+        panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
     }
 
     deinit {

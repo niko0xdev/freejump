@@ -2336,6 +2336,38 @@
           }
         }
       }
+    },
+    "panel.pill_placeholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Control computer"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Điều khiển máy tính"
+          }
+        }
+      }
+    },
+    "action.toggle_drawer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show controls"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện tuỳ chọn"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

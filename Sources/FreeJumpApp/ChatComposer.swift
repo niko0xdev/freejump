@@ -6,13 +6,14 @@ import FreeJumpCore
 /// manager has a chance to finish a marked (IME composition) string.
 struct ChatComposer: NSViewRepresentable {
     @Binding var draft: String
+    var compactSingleLine: Bool = false
     let onSend: () -> Void
 
     func makeCoordinator() -> Bridge { Bridge(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
+        scroll.hasVerticalScroller = !compactSingleLine
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
         let view = Editor(frame: scroll.contentView.bounds)
@@ -22,8 +23,9 @@ struct ChatComposer: NSViewRepresentable {
         view.isHorizontallyResizable = false
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
-        view.textContainerInset = NSSize(width: 10, height: 9)
-        view.font = .preferredFont(forTextStyle: .body)
+        view.textContainerInset = compactSingleLine ? NSSize(width: 6, height: 5) : NSSize(width: 10, height: 9)
+        view.font = compactSingleLine ? .systemFont(ofSize: 13) : .preferredFont(forTextStyle: .body)
+        view.drawsBackground = false
         view.setAccessibilityLabel(Localizer.string("accessibility.composer"))
         view.delegate = context.coordinator
         view.string = draft
