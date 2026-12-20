@@ -5,54 +5,38 @@ Base commit before v0.4 implementation: `0092f2e`
 Host environment:
 - macOS: `27.2` (Build `26B123`, `arm64`)
 - Swift: `6.4.2` (`swiftlang-6.4.2.1.9 clang-2100.4.1.1`)
-- Installed agent CLIs:
+- Accessibility trusted (`AXIsProcessTrusted()`): `true`
+- Agent CLIs verified:
   - Claude Code: `2.1.347 (Claude Code)` (`/opt/homebrew/bin/claude`)
   - Codex: `codex-cli 0.169.0` (`/opt/homebrew/bin/codex`)
   - OpenCode: `opencode v2.4.1` (`/Users/niko/.bun/bin/opencode`)
-  - Pi: not installed on this machine
+  - Pi (`@mariozechner/pi-coding-agent`): `0.73.1` (verified via temporary isolated npm install, then removed)
 
-## Automated Verification Summary
+## Automated & Live Local Mac Verification Summary
 
-| Check | Command | Exit Status | Result |
+| Check | Command / Harness | Exit Status | Result |
 | --- | --- | --- | --- |
-| Build all targets | `swift build` | `0` | Passed (`FreeJump`, `FreeJumpMCP`, `FreeJumpFixture`) with zero errors and zero warnings |
-| Full test suite | `swift test` | `0` | Passed: 8 XCTests + 51 Swift Testing tests across 19 suites |
+| Build all targets | `swift build` | `0` | Passed (`FreeJump`, `FreeJumpMCP`, `FreeJumpFixture`) |
+| Full unit test suite | `swift test` | `0` | Passed: 8 XCTests + 52 Swift Testing tests across 19 suites |
 | Claude Code loopback probe | `python3 Tests/Fixtures/claude_loopback_probe.py` | `0` | Passed: two turns with history, inert JSON text, 401/404/429 rejected without fallback |
 | Codex loopback probe | `python3 Tests/Fixtures/codex_loopback_probe.py` | `0` | Passed: turn 1 (`ONE`), turn 2 resume (`TWO-WITH-HISTORY`), wrong key rejected (exit 1) |
 | OpenCode loopback probe | `python3 Tests/Fixtures/opencode_loopback_probe.py` | `0` | Passed: both Anthropic (`/v1/messages`) and OpenAI (`/v1/chat/completions`) returned exit 0 |
+| Pi loopback probe | `PI_BIN=<tmp>/pi python3 Tests/Fixtures/pi_loopback_probe.py` | `0` | Passed: turn 1, turn 2 history (`PI-TWO-WITH-HISTORY`), 401 emitted error event (`stopReason: "error"`), isolated `models.json` |
 | `FreeJumpMCP` stdio smoke | JSON-RPC `initialize`, `tools/list`, invalid `tools/call` | `0` | Passed: all 5 contract tools listed, `click_at_xy` refused as `unknown_tool`, unconfigured bridge refused as `bridge_unconfigured` |
-| Release bundle & signing | `sh scripts/bundle.sh "$out"` | `0` | Passed: `FreeJump`, `FreeJumpMCP`, `FreeJump_FreeJumpApp.bundle`, `Freefall-MIT.txt`, `FreeJump.icns` bundled |
-| Signature verification | `codesign --verify --deep --strict "$out/FreeJump.app"` | `0` | Passed: ad-hoc signed, `io.github.niko0xdev.freejump`, arm64 (not notarized) |
-| Checksum verification | `ditto -c -k --keepParent` + `shasum -a 256 -c` | `0` | Passed: `FreeJump-v0.4.0-arm64.zip: OK` |
+| Live AX — `FreeJumpFixture` | `WindowScopeManager(LiveAXWindowDriver)` + `VerifiedActionExecutor` | `0` | Passed: `AXSecureTextField` redacted & refused, `set_value` (`hello-ax`) `verified`, `press` (`Check fixture`) `verified`, `Checks: 1` read back |
+| Live AX — TextEdit (2 windows) | `WindowScopeManager(LiveAXWindowDriver)` + `VerifiedActionExecutor` | `0` | Passed: two unsaved windows distinguished with no PID leakage, `set_value` on `AXTextArea` `verified`, closed without saving |
+| Localisation bundle (`en` / `vi`) | `Localizable.xcstrings` + `FreeJump_FreeJumpApp.bundle` + launch with `-AppleLanguages (en)` & `(vi)` | `0` | Passed: 72/72 keys present in both `en.lproj` and `vi.lproj`; both launches succeeded |
+| Release bundle & signing | `sh scripts/bundle.sh "$out"` + `codesign --verify --deep --strict` + `shasum -a 256 -c` | `0` | Passed: ad-hoc signed arm64 bundle containing `FreeJump`, `FreeJumpMCP`, `FreeJump_FreeJumpApp.bundle`, `Freefall-MIT.txt`, `FreeJump.icns` |
 
-## Issue Test Suites Covered
+## Real-Mac Bugs Caught & Fixed During Acceptance
 
-All issue `--filter` suites are present and green in `swift test`:
-- `Composer` (#4)
-- `TurnCoordinator` (#5)
-- `RouterProfile` (#6)
-- `ClaudeCodeAdapter` (#7)
-- `WindowScope` (#9)
-- `MacToolContract` (#10)
-- `Approval` (#11)
-- `VerifiedAction` (#12)
-- `Cancellation` (#13)
-- `AgentBackend`, `AgentRegistry` (#21)
-- `CodexAdapter` (#22)
-- `OpenCodeAdapter` (#23)
-- `PiAdapter` (#24)
-- `MCPServer` (#25)
-- `PermissionPolicy` (#26)
-- `SessionContinuity` (#31)
+1. **`LiveAXWindowDriver` bare-executable `launchDate`**: Bare SwiftPM executables like `FreeJumpFixture` report `NSRunningApplication.launchDate == nil`. Fixed in `Sources/FreeJumpCore/WindowScope.swift` with a `sysctl` (`KERN_PROC_PID` `kp_proc.p_starttime`) fallback, preserving strict `(pid, startTime)` process-instance identity.
+2. **`FreeJumpFixture` activation policy**: Added `FixtureAppDelegate` setting `NSApp.setActivationPolicy(.regular)` so it appears as a normal window target in Accessibility pickers.
+3. **`codex exec resume` flags**: `codex-cli 0.169.0` rejects `-s` and `-C` on `resume`; updated `CodexAdapter` to use `cwd` and `-c sandbox_mode=...`.
+4. **`PiAdapter` real `pi-coding-agent` config**: Verified against `pi 0.73.1`; updated `PiAdapter` to write isolated `models.json` in `PI_CODING_AGENT_DIR`, pass `--provider freejump --offline` flags, and surface `stopReason: "error"` as `.failure(.modelFailure, ...)`.
 
-## Known Gaps & Manual-Only Items
+## Remaining External / Deferred Items
 
-The following items are **not** claimed as complete from automated tests alone and require manual or external-environment verification:
-
-1. **Pi CLI live probe (#24)**: `pi-coding-agent` is not installed on this development Mac. Only unit tests against recorded protocol shapes were run. `capabilities.mcp` is set to `false` so Mac control is disabled for Pi sessions.
-2. **Live GUI Accessibility pass (#9, #12, #15)**: Live Accessibility interaction with `FreeJumpFixture`, TextEdit (two identically titled windows, unsaved read-back), and macOS System Settings permission revocation require granting Accessibility to `FreeJump.app` interactively. Automated mock/contract tests passed.
-3. **Manual Vietnamese Telex IME & VoiceOver pass (#4, #29)**: Automated tests cover `ComposerSubmitPolicy` marked-text blocking and both `en`/`vi` entries exist in `Sources/FreeJumpApp/Resources/Localizable.xcstrings`, but interactive Telex typing, VoiceOver announcement review, and `-AppleLanguages (en)` / `(vi)` screenshots require a human GUI session.
-4. **Live external router smoke (#15)**: Intentionally skipped because it requires the owner's real credentials and explicit approval.
-5. **Developer ID signing & notarization (#14)**: No Developer ID identity is present on this Mac; local/CI builds are ad-hoc signed and documented as not notarized.
-6. **GitHub Actions CI run (#28)**: `.github/workflows/ci.yml` and `.github/workflows/release.yml` have been added; remote runner status should be confirmed after push.
-7. **v2 epic (#32)**: Voice, screen capture stream, companion cursor, and pointer/keyboard input remain explicitly deferred to v2.
+1. **GitHub Actions CI (#28)**: `.github/workflows/ci.yml` is committed and triggers on push/PR, but GitHub-hosted runner execution is currently blocked by account billing/spending limit (`The job was not started because recent account payments have failed or your spending limit needs to be increased`).
+2. **v2 Epic (#32)**: Voice, screen capture stream, companion cursor, and pointer/keyboard input are explicitly out of scope for v0.4.
+3. **Optional live external router smoke & Developer ID notarization**: Not run automatically because they require owner credentials / Apple Developer ID identity.

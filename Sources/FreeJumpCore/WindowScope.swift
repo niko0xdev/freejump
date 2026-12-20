@@ -465,7 +465,7 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
         var results: [(token: UUID, identity: NativeWindowIdentity)] = []
 
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated && app.processIdentifier != ownPID {
-            guard let launchDate = app.launchDate else { continue }
+            guard let launchDate = app.launchDate ?? Self.kernelStartDate(pid: app.processIdentifier) else { continue }
             let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
             let root = AXUIElementCreateApplication(app.processIdentifier)
             guard AXUIElementSetMessagingTimeout(root, 0.2) == .success,
@@ -498,7 +498,7 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
               let win = windowElements[token],
               let app = NSRunningApplication(processIdentifier: identity.pid),
               !app.isTerminated,
-              app.launchDate == identity.launchDate else {
+              (app.launchDate ?? Self.kernelStartDate(pid: identity.pid)) == identity.launchDate else {
             return false
         }
         let root = AXUIElementCreateApplication(identity.pid)
@@ -624,5 +624,18 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
     private func copyAttr(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+
+    /// Reads the process start timestamp from the kernel (`KERN_PROC_PID`) when
+    /// `NSRunningApplication.launchDate` is nil (e.g., bare executables not launched via `.app`).
+    private static func kernelStartDate(pid: pid_t) -> Date? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0 else {
+            return nil
+        }
+        let tv = info.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1_000_000.0)
     }
 }

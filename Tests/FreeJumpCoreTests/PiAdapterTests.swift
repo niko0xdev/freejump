@@ -61,5 +61,39 @@ struct PiAdapterTests {
         #expect(args.contains("json"))
         #expect(args.contains("--tools"))
         #expect(args.contains("read,grep,find,ls"))
+        #expect(args.contains("--provider"))
+        #expect(args.contains("freejump"))
+        #expect(args.contains("--offline"))
+    }
+
+    @Test("Builds isolated models.json and surfaces stopReason error")
+    func modelsJSONAndErrorStopReason() throws {
+        let profile = RouterProfileV2(
+            name: "Pi",
+            protocolKind: .openAIChatCompletions,
+            baseURLString: "http://127.0.0.1:8080/v1",
+            model: "local-model",
+            authMode: .bearer
+        )
+        let session = AgentSessionConfig(
+            executablePath: "/usr/local/bin/pi",
+            profile: profile,
+            secret: "sk-hidden",
+            workspaceURL: URL(fileURLWithPath: "/tmp/ws")
+        )
+        let json = try PiAdapter.buildModelsJSON(for: session)
+        #expect(json.contains("openai-completions"))
+        #expect(json.contains("FREEJUMP_ROUTER_KEY"))
+        #expect(!json.contains("sk-hidden"))
+
+        var normalizer = PiStreamNormalizer(secret: "sk-hidden", turnID: UUID())
+        let errLine = #"{"type":"message_end","message":{"stopReason":"error","errorMessage":"401 invalid key sk-hidden"}}"#
+        let events = try normalizer.consume(Data(errLine.utf8))
+        #expect(events.contains {
+            if case .terminal(let t) = $0, case .failure(let code, let msg) = t.outcome {
+                return code == .modelFailure && msg.contains("[REDACTED]") && !msg.contains("sk-hidden")
+            }
+            return false
+        })
     }
 }

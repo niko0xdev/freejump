@@ -1,11 +1,21 @@
+import AppKit
 import SwiftUI
 
 // Adapted from the deterministic FixtureModel.search behavior and its accessible
 // query/result controls in Freefall app/Sources/FixtureApp/main.swift.
 // Copyright (c) 2026 Freefall contributors. See ThirdParty/Freefall-MIT.txt.
 // No network, telemetry, file operations, global input observation or injection.
+final class FixtureAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
 @main
 struct FreeJumpFixtureApp: App {
+    @NSApplicationDelegateAdaptor(FixtureAppDelegate.self) private var delegate
+
     var body: some Scene {
         WindowGroup("FreeJump Fixture") { FixtureView() }
     }

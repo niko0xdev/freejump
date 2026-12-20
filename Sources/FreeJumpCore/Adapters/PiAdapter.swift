@@ -32,6 +32,36 @@ public actor PiAdapter: AgentBackend {
         return AgentProbeResult(status: desc.status, executablePath: desc.executablePath, version: desc.version)
     }
 
+    public static func buildModelsJSON(for session: AgentSessionConfig) throws -> String {
+        let api: String
+        switch session.profile.protocolKind {
+        case .anthropicMessages: api = "anthropic-messages"
+        case .openAIChatCompletions: api = "openai-completions"
+        case .openAIResponses: api = "openai-responses"
+        }
+        var provider: [String: Any] = [
+            "baseUrl": session.profile.baseURLString,
+            "api": api,
+            "models": [
+                [
+                    "id": session.profile.model,
+                    "name": session.profile.model,
+                    "reasoning": false,
+                    "input": ["text"],
+                    "cost": ["input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0],
+                    "contextWindow": 128000,
+                    "maxTokens": 8192
+                ] as [String: Any]
+            ]
+        ]
+        if session.profile.authMode.requiresSecret {
+            provider["apiKey"] = "FREEJUMP_ROUTER_KEY"
+        }
+        let payload: [String: Any] = ["providers": ["freejump": provider]]
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: data, as: UTF8.self)
+    }
+
     public static func buildArguments(
         for session: AgentSessionConfig,
         sessionFilePath: String? = nil,
@@ -40,7 +70,14 @@ public actor PiAdapter: AgentBackend {
         var args = [
             "--mode", "json",
             "--print",
-            "--model", session.profile.model
+            "--provider", "freejump",
+            "--model", session.profile.model,
+            "--no-extensions",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--no-themes",
+            "--no-context-files",
+            "--offline"
         ]
         if let sessionFilePath, !sessionFilePath.isEmpty {
             args += ["--session", sessionFilePath]
@@ -62,20 +99,12 @@ public actor PiAdapter: AgentBackend {
         var env: [String: String] = [
             "HOME": isolatedDir.path,
             "PI_CODING_AGENT_DIR": isolatedDir.path,
+            "PI_OFFLINE": "1",
             "PATH": ChildEnvironmentBuilder.buildPATH(executablePath: session.executablePath),
             "NO_COLOR": "1"
         ]
-        switch session.profile.protocolKind {
-        case .anthropicMessages:
-            env["ANTHROPIC_BASE_URL"] = session.profile.baseURLString
-            if session.profile.authMode.requiresSecret {
-                env["ANTHROPIC_API_KEY"] = session.secret
-            }
-        case .openAIChatCompletions, .openAIResponses:
-            env["OPENAI_BASE_URL"] = session.profile.baseURLString
-            if session.profile.authMode.requiresSecret {
-                env["OPENAI_API_KEY"] = session.secret
-            }
+        if session.profile.authMode.requiresSecret {
+            env["FREEJUMP_ROUTER_KEY"] = session.secret
         }
         return env
     }
@@ -88,6 +117,8 @@ public actor PiAdapter: AgentBackend {
         let dir = try IsolatedTempDirectory(prefix: "freejump-pi")
         self.isolatedDir = dir
         self.sessionFilePath = dir.url.appendingPathComponent("session.jsonl").path
+        let modelsJSON = try Self.buildModelsJSON(for: session)
+        try modelsJSON.write(to: dir.url.appendingPathComponent("models.json"), atomically: true, encoding: .utf8)
     }
 
     public func send(turn: AgentTurnRequest) async throws {
@@ -285,8 +316,23 @@ public struct PiStreamNormalizer: Sendable {
             let resultSummary = SecretRedactor.redact(String(describing: obj["result"] ?? "").prefix(1000).description, secret: secret)
             return [.toolResult(ToolResultEvent(callID: id, name: name, outputSummary: resultSummary, isError: isError))]
 
+        case "message_end":
+            if let message = obj["message"] as? [String: Any],
+               message["stopReason"] as? String == "error" {
+                let err = SecretRedactor.redact((message["errorMessage"] as? String) ?? "Pi model error", secret: secret)
+                emittedTerminal = true
+                return [.terminal(TerminalEvent(turnID: turnID, outcome: .failure(code: .modelFailure, message: err)))]
+            }
+            return []
+
         case "agent_end":
             emittedTerminal = true
+            if let messages = obj["messages"] as? [[String: Any]],
+               let last = messages.last,
+               last["stopReason"] as? String == "error" {
+                let err = SecretRedactor.redact((last["errorMessage"] as? String) ?? "Pi model error", secret: secret)
+                return [.terminal(TerminalEvent(turnID: turnID, outcome: .failure(code: .modelFailure, message: err)))]
+            }
             return [.terminal(TerminalEvent(turnID: turnID, outcome: .success(finalText: accumulatedText)))]
 
         case "error":
