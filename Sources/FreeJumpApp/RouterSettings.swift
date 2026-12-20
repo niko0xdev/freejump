@@ -134,6 +134,9 @@ struct SettingsView: View {
         .frame(minWidth: 640, minHeight: 460)
         .onAppear {
             model.refreshPermissions()
+            if model.agents.isEmpty {
+                Task { await model.refreshAgents() }
+            }
             openAtLogin = (SMAppService.mainApp.status == .enabled)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -156,37 +159,72 @@ struct SettingsView: View {
                     let desc = model.agents.first { $0.kind == kind }
                     let isDefault = kind == model.selectedAgentKind
                     let available = desc?.status == .available
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(kind.displayName)
-                                    .font(.system(size: 13, weight: .semibold))
+                    let subtitle: String = {
+                        guard let desc else {
+                            return Localizer.string("settings.agents.checking")
+                        }
+                        switch desc.status {
+                        case .available:
+                            return desc.version ?? "installed"
+                        case .missing:
+                            return Localizer.string("settings.agents.not_found")
+                        case .probeFailed, .unsupportedVersion:
+                            return desc.remediationHint ?? desc.status.rawValue
+                        }
+                    }()
+
+                    Button {
+                        model.selectAgent(kind)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: isDefault ? "largecircle.fill.circle" : "circle")
+                                .foregroundStyle(isDefault ? FJTheme.accentDefault : FJTheme.textTertiary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(kind.displayName)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(FJTheme.textPrimary)
+                                    if isDefault {
+                                        FJStatusBadge(text: Localizer.string("label.default"), tone: .success)
+                                    }
+                                    if !kind.defaultCapabilities.mcp {
+                                        FJStatusBadge(text: "No MCP", tone: .warning)
+                                    }
+                                }
+                                Text(subtitle)
+                                    .font(.system(size: 11.5, design: desc?.status == .available ? .monospaced : .default))
+                                    .foregroundStyle(available ? FJTheme.textSecondary : FJTheme.textTertiary)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Spacer()
+                            if available && !isDefault {
+                                Text(Localizer.string("action.set_default"))
+                                    .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(FJTheme.textPrimary)
-                                if isDefault {
-                                    FJStatusBadge(text: Localizer.string("label.default"), tone: .success)
-                                }
-                                if !kind.defaultCapabilities.mcp {
-                                    FJStatusBadge(text: "No MCP", tone: .warning)
-                                }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                                            .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                                    )
                             }
-                            Text(available ? (desc?.version ?? "installed") : Localizer.string("settings.agents.not_found"))
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(available ? FJTheme.textSecondary : FJTheme.textTertiary)
                         }
-                        Spacer()
-                        if available && !isDefault {
-                            Button(Localizer.string("action.set_default")) {
-                                model.selectAgent(kind)
-                            }
-                            .buttonStyle(FJSecondaryButtonStyle())
-                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            isDefault ? FJTheme.bgHover : FJTheme.bgBody.opacity(0.6),
+                            in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                                .strokeBorder(isDefault ? FJTheme.borderEmphasized : FJTheme.borderDefault, lineWidth: isDefault ? 1.5 : 1)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
                     }
-                    .padding(12)
-                    .background(FJTheme.bgBody.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                            .strokeBorder(isDefault ? FJTheme.borderEmphasized : FJTheme.borderDefault, lineWidth: isDefault ? 1.5 : 1)
-                    )
+                    .buttonStyle(.plain)
+                    .disabled(!available)
+                    .opacity(available || isDefault || desc == nil ? 1.0 : 0.6)
                 }
             }
 

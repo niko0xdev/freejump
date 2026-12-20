@@ -327,11 +327,13 @@ final class ChatWindowModel: ObservableObject {
     }
 
     func selectAgent(_ kind: AgentKind) {
-        guard !pickersDisabled, selectedAgentKind != kind else { return }
+        guard selectedAgentKind != kind else { return }
         selectedAgentKind = kind
         UserDefaults.standard.set(kind.rawValue, forKey: RouterProfileStore.selectedAgentKey)
         activeBackend = nil
-        Task { await coordinator.stop(clearTranscript: false) }
+        if busy || stopping || pendingApproval != nil {
+            Task { await coordinator.stop(clearTranscript: false) }
+        }
     }
 
     func setDefaultPermissionMode(_ mode: PermissionMode) {
@@ -375,11 +377,6 @@ final class ChatWindowModel: ObservableObject {
 
     func submit(from surface: ChatSurface, onMissingAgent: (() -> Void)? = nil) {
         guard canSubmit else { return }
-        guard let exe = selectedAgentDescriptor?.executablePath else {
-            status = Localizer.string("status.missing_agent")
-            onMissingAgent?()
-            return
-        }
 
         let profile = effectiveProfile
         let prompt = draft
@@ -388,6 +385,18 @@ final class ChatWindowModel: ObservableObject {
         let ws = workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser
 
         Task {
+            if agents.isEmpty {
+                await refreshAgents()
+            }
+            guard let exe = selectedAgentDescriptor?.executablePath else {
+                if draft.isEmpty {
+                    draft = prompt
+                }
+                status = Localizer.string("status.missing_agent")
+                onMissingAgent?()
+                return
+            }
+
             let backend = makeBackendIfNeeded(for: selectedAgentKind)
             var mcpConfig: MCPServerConfig? = nil
             if selectedAgentKind.defaultCapabilities.mcp && !selectedWindowRefs.isEmpty,

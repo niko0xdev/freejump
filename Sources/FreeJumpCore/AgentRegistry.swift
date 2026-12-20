@@ -11,14 +11,25 @@ public actor AgentRegistry {
     private var cached: [AgentKind: AgentDescriptor] = [:]
 
     public static func defaultSearchDirectories(homeDirectory: String = NSHomeDirectory()) -> [String] {
-        [
+        var dirs = [
             "/opt/homebrew/bin",
             "\(homeDirectory)/.bun/bin",
             "\(homeDirectory)/.local/bin",
-            "/usr/local/bin",
-            "/usr/bin",
-            "/bin"
+            "\(homeDirectory)/.volta/bin",
+            "\(homeDirectory)/.npm-global/bin",
+            "\(homeDirectory)/Library/pnpm"
         ]
+        let nvmDir = "\(homeDirectory)/.nvm/versions/node"
+        if let versions = try? FileManager.default.contentsOfDirectory(atPath: nvmDir) {
+            let sorted = versions.sorted { a, b in
+                a.compare(b, options: .numeric) == .orderedDescending
+            }
+            for ver in sorted {
+                dirs.append("\(nvmDir)/\(ver)/bin")
+            }
+        }
+        dirs.append(contentsOf: ["/usr/local/bin", "/usr/bin", "/bin"])
+        return dirs
     }
 
     public init(
