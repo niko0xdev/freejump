@@ -65,6 +65,7 @@ final class ChatWindowModel: ObservableObject {
     @Published var settingsOpen = false
     @Published var busy = false
     @Published var stopping = false
+    @Published var chatOpen = false
     @Published var targets = [MacTarget]()
     @Published var selectedTarget: UUID?
     @Published var proposal: MacProposal?
@@ -184,6 +185,7 @@ final class ChatWindowModel: ObservableObject {
                     if let i = suggestions.firstIndex(where: { $0.id == reply.id }) {
                         suggestions[i].text = answer
                     }
+                    chatOpen = true
                     status = "Hoàn tất lượt."
                 }
                 activeReply = nil
@@ -191,7 +193,7 @@ final class ChatWindowModel: ObservableObject {
                 busy = false
             } catch {
                 if submittedMode == .act { await disposeActSession() }
-                else { await chatRuntime.reset() }
+                else { await chatRuntime.reset(); chatOpen = false }
                 guard generation == snapshot, active == runID else { finishStopped(runID); return }
                 if submittedMode == .chat,
                    let i = suggestions.firstIndex(where: { $0.id == reply.id }),
@@ -237,6 +239,7 @@ final class ChatWindowModel: ObservableObject {
 
     func stop(clear: Bool = false) {
         generation = UUID()
+        chatOpen = false
         control.stop()
         proposal = nil
         selectedTarget = nil
@@ -304,7 +307,7 @@ struct ChatWindow: View {
                 ForEach(ChatMode.allCases) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).disabled(model.busy || model.stopping || model.proposal != nil)
             if model.mode == .chat {
-                Text("Mỗi tin nhắn chạy độc lập; chưa giữ ngữ cảnh giữa các lượt.")
+                Text("Các lượt dùng chung phiên khi kết nối còn mở. Chat mới hoặc Dừng sẽ ngắt phiên.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if model.mode == .act {
@@ -357,7 +360,7 @@ struct ChatWindow: View {
                 Text(model.status).font(.callout).foregroundStyle(.secondary)
                     .accessibilityLabel("Trạng thái: \(model.status)")
                 Spacer()
-                if model.busy || model.proposal != nil {
+                if model.busy || model.proposal != nil || model.chatOpen || model.stopping {
                     Button(model.stopping ? "Đang dừng…" : "Dừng") { model.stop() }
                         .disabled(model.stopping)
                 }
@@ -373,7 +376,7 @@ struct ChatWindow: View {
         .confirmationDialog("Bỏ bản nháp để mở chat mới?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Bỏ bản nháp và mở chat mới", role: .destructive) { model.stop(clear: true) }
         }
-        .onExitCommand { if model.busy || model.proposal != nil { model.stop() } }
+        .onExitCommand { if model.busy || model.proposal != nil || model.chatOpen { model.stop() } }
         .onDisappear { model.stop() }
     }
 }
