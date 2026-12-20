@@ -5,7 +5,7 @@ import SwiftUI
 import FreeJumpCore
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case agents, permissions, macControl, general
+    case agents, permissions, general
 
     var id: Self { self }
 
@@ -13,7 +13,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .agents: return "settings.tab.agents"
         case .permissions: return "settings.tab.permissions"
-        case .macControl: return "settings.tab.mac_control"
         case .general: return "settings.tab.general"
         }
     }
@@ -22,14 +21,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .agents: return "terminal"
         case .permissions: return "lock.shield"
-        case .macControl: return "macwindow"
         case .general: return "slider.horizontal.3"
         }
     }
 }
 
-/// Clean 4-tab Settings window (`780 × 540`) without router configuration clutter.
-/// FreeJump drives the user's already-configured agent CLI directly.
+/// Clean 3-tab Settings window (`680 × 500`) aligned with Skydive's simplicity:
+/// Agents (CLI + tool policy + workspace), Permissions (macOS Privacy & Security + Mac safety), and General.
 struct SettingsView: View {
     @State private var tab: SettingsTab
     @ObservedObject var model: ChatWindowModel
@@ -98,7 +96,7 @@ struct SettingsView: View {
                     .padding(.horizontal, 10)
             }
             .padding(14)
-            .frame(width: 186)
+            .frame(width: 170)
             .frame(maxHeight: .infinity)
             .background(FJTheme.bgBody)
 
@@ -111,7 +109,6 @@ struct SettingsView: View {
                         switch tab {
                         case .agents: agentsPane
                         case .permissions: permissionsPane
-                        case .macControl: macControlPane
                         case .general: generalPane
                         }
                     }
@@ -134,7 +131,7 @@ struct SettingsView: View {
             .background(FJTheme.bgSurface)
         }
         .preferredColorScheme(FJAppearance(rawValue: appearanceRaw)?.colorScheme)
-        .frame(minWidth: 680, minHeight: 480)
+        .frame(minWidth: 640, minHeight: 460)
         .onAppear {
             model.refreshPermissions()
             openAtLogin = (SMAppService.mainApp.status == .enabled)
@@ -203,18 +200,12 @@ struct SettingsView: View {
                 }
                 .buttonStyle(FJSecondaryButtonStyle())
             }
-        }
-    }
 
-    // MARK: - Permissions (Agent tool mode & workspaces)
-    private var permissionsPane: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(Localizer.string("settings.tab.permissions"))
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(FJTheme.textPrimary)
+            Divider()
+
             Text(Localizer.string("settings.permissions.subtitle"))
-                .font(.system(size: 13))
-                .foregroundStyle(FJTheme.textSecondary)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(FJTheme.textPrimary)
 
             VStack(spacing: 8) {
                 ForEach(PermissionMode.allCases) { mode in
@@ -253,18 +244,20 @@ struct SettingsView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(FJTheme.textPrimary)
                 Spacer()
-                Button(Localizer.string("action.add_folder")) {
+                Button(Localizer.string("action.choose_workspace")) {
                     model.chooseWorkspace()
                 }
                 .buttonStyle(FJSecondaryButtonStyle())
             }
-            ForEach(model.recentWorkspaces, id: \.path) { url in
+            if let ws = model.workspaceURL {
                 HStack(spacing: 8) {
                     Image(systemName: "folder")
                         .foregroundStyle(FJTheme.textSecondary)
-                    Text(url.path)
+                    Text(ws.path)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(FJTheme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                     Spacer()
                 }
                 .padding(8)
@@ -277,12 +270,12 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Mac control (Skydive-grade macOS Permissions Center)
-    private var macControlPane: some View {
+    // MARK: - Permissions (macOS Privacy & Security + Mac safety)
+    private var permissionsPane: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(Localizer.string("settings.tab.mac_control"))
+                    Text(Localizer.string("settings.tab.permissions"))
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(FJTheme.textPrimary)
                     Text(Localizer.string("settings.mac.permissions_subtitle"))

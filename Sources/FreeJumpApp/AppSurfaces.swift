@@ -3,10 +3,45 @@ import Carbon
 import FreeJumpCore
 import SwiftUI
 
-/// Borderless floating panel for the Skydive-style sticky top-center Composer.
+/// Borderless floating panel for the Skydive-style sticky Composer pill.
 final class FloatingComposerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+}
+
+/// AppKit drag handle overlay that lets users drag the floating pill to any position
+/// on screen — even when FreeJump is not the active app (`acceptsFirstMouse`).
+struct WindowDragArea: NSViewRepresentable {
+    var showHandCursor: Bool = true
+
+    func makeNSView(context: Context) -> WindowDragNSView {
+        let view = WindowDragNSView()
+        view.showHandCursor = showHandCursor
+        return view
+    }
+
+    func updateNSView(_ nsView: WindowDragNSView, context: Context) {
+        nsView.showHandCursor = showHandCursor
+        nsView.window?.invalidateCursorRects(for: nsView)
+    }
+
+    final class WindowDragNSView: NSView {
+        var showHandCursor: Bool = true
+
+        override var mouseDownCanMoveWindow: Bool { true }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func resetCursorRects() {
+            if showHandCursor {
+                addCursorRect(bounds, cursor: .openHand)
+            }
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
+        }
+    }
 }
 
 /// Registers a global Carbon hotkey (`⌥ Space`) without requiring Input Monitoring permission.
@@ -70,7 +105,6 @@ final class PermissionSetupWindowController: ObservableObject {
             window.isReleasedWhenClosed = false
             let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
                 ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-            // Place toward the right edge so it sits beside System Settings cleanly.
             let x = round(max(screen.minX + 20, screen.maxX - 460))
             let y = round(screen.midY - 195)
             window.setFrameOrigin(NSPoint(x: x, y: y))
@@ -86,8 +120,42 @@ final class PermissionSetupWindowController: ObservableObject {
     }
 }
 
-/// Dedicated centered macOS Settings window (`780 × 540`) so Settings never clips
-/// inside the compact floating pill.
+/// Dedicated lightweight Doctor window so opening diagnostics never expands the floating pill.
+@MainActor
+final class DoctorWindowController: ObservableObject {
+    private var controller: NSWindowController?
+
+    func show(model: ChatWindowModel, permissionSetup: PermissionSetupWindowController) {
+        let view = DoctorView(
+            registry: model.registry,
+            model: model,
+            permissionSetup: permissionSetup,
+            onClose: { [weak self] in self?.close() }
+        )
+        let host = NSHostingController(rootView: view)
+        if let window = controller?.window {
+            window.contentViewController = host
+        } else {
+            let window = NSWindow(contentViewController: host)
+            window.title = Localizer.string("action.doctor")
+            window.setContentSize(NSSize(width: 540, height: 460))
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            controller = NSWindowController(window: window)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        controller?.showWindow(nil)
+        controller?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    func close() {
+        controller?.window?.orderOut(nil)
+    }
+}
+
+/// Dedicated centered macOS Settings window (`680 × 500`) with 3 clean tabs:
+/// Agents, Permissions, and General.
 @MainActor
 final class SettingsWindowController: ObservableObject {
     private var controller: NSWindowController?
@@ -106,8 +174,8 @@ final class SettingsWindowController: ObservableObject {
             let host = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: host)
             window.title = Localizer.string("action.settings")
-            window.setContentSize(NSSize(width: 780, height: 540))
-            window.minSize = NSSize(width: 680, height: 480)
+            window.setContentSize(NSSize(width: 680, height: 500))
+            window.minSize = NSSize(width: 640, height: 460)
             window.styleMask = [.titled, .closable, .resizable, .miniaturizable]
             window.isReleasedWhenClosed = false
             window.center()
@@ -123,20 +191,28 @@ final class SettingsWindowController: ObservableObject {
     }
 }
 
-/// Manages the sticky floating top-center Composer pill & expandable drawer.
-/// Appears automatically on launch; can be closed via the close (`×`) button and
-/// reopened from the menu-bar icon or `⌥ Space`.
+/// Manages the sticky, draggable floating Composer pill (Skydive-style HUD).
+/// Stays floating until explicitly closed via the close (`×`) button, menu-bar icon, or `⌥ Space`.
 @MainActor
 final class FloatingComposerController: ObservableObject {
-    @Published var isPinned = true
+    static let savedMidXKey = "io.github.niko0xdev.freejump.pill-mid-x"
+    static let savedTopYKey = "io.github.niko0xdev.freejump.pill-top-y"
+
     @Published private(set) var isVisible = false
 
     private var panel: FloatingComposerPanel?
-    private var resignObserver: NSObjectProtocol?
+    private var moveObserver: NSObjectProtocol?
     private var hasPositionedOnce = false
+    private var isProgrammaticMove = false
     private weak var modelRef: ChatWindowModel?
 
-    func show(model: ChatWindowModel, expanded: ExpandedChatController, settings: SettingsWindowController, permissionSetup: PermissionSetupWindowController) {
+    func show(
+        model: ChatWindowModel,
+        expanded: ExpandedChatController,
+        settings: SettingsWindowController,
+        doctor: DoctorWindowController,
+        permissionSetup: PermissionSetupWindowController
+    ) {
         self.modelRef = model
         if panel == nil {
             let root = ChatWindow(
@@ -144,24 +220,30 @@ final class FloatingComposerController: ObservableObject {
                 surface: .panel,
                 floating: self,
                 settingsWindow: settings,
+                doctorWindow: doctor,
                 permissionSetup: permissionSetup,
                 onExpand: { [weak self] in
                     self?.hide()
-                    expanded.show(model: model, settings: settings, permissionSetup: permissionSetup)
+                    expanded.show(
+                        model: model,
+                        settings: settings,
+                        doctor: doctor,
+                        permissionSetup: permissionSetup
+                    )
                 }
             )
             let host = NSHostingController(rootView: root)
 
             let win = FloatingComposerPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 320, height: 40),
+                contentRect: NSRect(x: 0, y: 0, width: 340, height: 40),
                 styleMask: [.borderless, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
             win.minSize = NSSize(width: 320, height: 38)
-            win.maxSize = NSSize(width: 460, height: 580)
+            win.maxSize = NSSize(width: 440, height: 480)
             win.contentViewController = host
-            win.setContentSize(NSSize(width: 320, height: 40))
+            win.setContentSize(NSSize(width: 340, height: 40))
             win.isOpaque = false
             win.backgroundColor = .clear
             win.hasShadow = true
@@ -172,25 +254,22 @@ final class FloatingComposerController: ObservableObject {
             win.isReleasedWhenClosed = false
             panel = win
 
-            resignObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.didResignKeyNotification,
+            moveObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didMoveNotification,
                 object: win,
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self, let model = self.modelRef else { return }
-                    let hasModal = model.doctorSurface == .panel
-                        || model.scopePickerSurface == .panel
-                        || model.pendingApproval != nil
-                    if !self.isPinned && !hasModal && self.panel?.attachedSheet == nil {
-                        self.hide()
-                    }
+                    guard let self, !self.isProgrammaticMove, let panel = self.panel else { return }
+                    let defaults = UserDefaults.standard
+                    defaults.set(Double(panel.frame.midX), forKey: Self.savedMidXKey)
+                    defaults.set(Double(panel.frame.maxY), forKey: Self.savedTopYKey)
                 }
             }
         }
 
         if !hasPositionedOnce, let panel {
-            positionAtTopCenter(panel)
+            positionInitial(panel)
             hasPositionedOnce = true
         }
 
@@ -202,22 +281,32 @@ final class FloatingComposerController: ObservableObject {
 
     func updateSize(width: CGFloat, height: CGFloat) {
         guard let panel, width.isFinite, height.isFinite, width > 0, height > 0 else { return }
-        let targetW = max(320, min(ceil(width), 460))
-        let targetH = max(38, min(ceil(height), 560))
+        let targetW = max(320, min(ceil(width), 440))
+        let targetH = max(38, min(ceil(height), 480))
         let currentFrame = panel.frame
         if abs(currentFrame.width - targetW) < 1 && abs(currentFrame.height - targetH) < 2 {
             return
         }
-        // Keep top-center anchored so the pill expands smoothly downward.
+        // Keep top-center anchored so inline approval/whisper bars expand smoothly downward.
         let screenFrame = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let midX = currentFrame.midX
-        let topY = currentFrame.maxY
-        var nextX = round(midX - targetW / 2)
+        var nextX = round(currentFrame.midX - targetW / 2)
         nextX = max(screenFrame.minX + 12, min(nextX, screenFrame.maxX - targetW - 12))
-        var nextY = round(topY - targetH)
+        var nextY = round(currentFrame.maxY - targetH)
         nextY = max(screenFrame.minY + 12, min(nextY, screenFrame.maxY - targetH - 6))
+
+        isProgrammaticMove = true
+        defer { isProgrammaticMove = false }
         panel.setFrame(NSRect(x: nextX, y: nextY, width: targetW, height: targetH), display: true, animate: false)
+    }
+
+    func resetPosition() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: Self.savedMidXKey)
+        defaults.removeObject(forKey: Self.savedTopYKey)
+        if let panel {
+            positionAtTopCenter(panel)
+        }
     }
 
     func hide() {
@@ -226,46 +315,88 @@ final class FloatingComposerController: ObservableObject {
         modelRef?.surfaceHidden(.panel)
     }
 
-    func toggle(model: ChatWindowModel, expanded: ExpandedChatController, settings: SettingsWindowController, permissionSetup: PermissionSetupWindowController) {
+    func toggle(
+        model: ChatWindowModel,
+        expanded: ExpandedChatController,
+        settings: SettingsWindowController,
+        doctor: DoctorWindowController,
+        permissionSetup: PermissionSetupWindowController
+    ) {
         if isVisible, panel?.isVisible == true {
             hide()
         } else {
-            show(model: model, expanded: expanded, settings: settings, permissionSetup: permissionSetup)
+            show(
+                model: model,
+                expanded: expanded,
+                settings: settings,
+                doctor: doctor,
+                permissionSetup: permissionSetup
+            )
         }
     }
 
-    func togglePin() {
-        isPinned.toggle()
-        panel?.level = isPinned ? .floating : .normal
+    private func positionInitial(_ panel: NSPanel) {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: Self.savedMidXKey) != nil,
+           defaults.object(forKey: Self.savedTopYKey) != nil {
+            let savedMidX = CGFloat(defaults.double(forKey: Self.savedMidXKey))
+            let savedTopY = CGFloat(defaults.double(forKey: Self.savedTopYKey))
+            let anchor = NSPoint(x: savedMidX, y: savedTopY)
+            if let screen = NSScreen.screens.first(where: { $0.visibleFrame.insetBy(dx: -40, dy: -40).contains(anchor) }) {
+                let sf = screen.visibleFrame
+                let w = panel.frame.width > 0 ? panel.frame.width : 340
+                let h = panel.frame.height > 0 ? panel.frame.height : 40
+                let x = round(max(sf.minX + 12, min(savedMidX - w / 2, sf.maxX - w - 12)))
+                let y = round(max(sf.minY + 12, min(savedTopY - h, sf.maxY - h - 6)))
+                isProgrammaticMove = true
+                defer { isProgrammaticMove = false }
+                panel.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true)
+                return
+            }
+        }
+        positionAtTopCenter(panel)
     }
 
     private func positionAtTopCenter(_ panel: NSPanel) {
         let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let width: CGFloat = 320
-        let height: CGFloat = 40
+        let width: CGFloat = panel.frame.width > 0 ? panel.frame.width : 340
+        let height: CGFloat = panel.frame.height > 0 ? panel.frame.height : 40
         let x = round(screenFrame.midX - width / 2)
         let y = round(screenFrame.maxY - height - 14)
+        isProgrammaticMove = true
+        defer { isProgrammaticMove = false }
         panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
     }
 
     deinit {
-        if let resignObserver {
-            NotificationCenter.default.removeObserver(resignObserver)
+        if let moveObserver {
+            NotificationCenter.default.removeObserver(moveObserver)
         }
     }
 }
 
-/// MenuBarExtra triggers the floating panel and expanded window; the larger window
+/// MenuBarExtra triggers the floating pill and expanded window; the larger window
 /// is a retained projection of the same model, never a second task session.
 @MainActor
 final class ExpandedChatController: ObservableObject {
     private var controller: NSWindowController?
 
-    func show(model: ChatWindowModel, settings: SettingsWindowController, permissionSetup: PermissionSetupWindowController) {
+    func show(
+        model: ChatWindowModel,
+        settings: SettingsWindowController,
+        doctor: DoctorWindowController,
+        permissionSetup: PermissionSetupWindowController
+    ) {
         if controller == nil {
             let host = NSHostingController(
-                rootView: ChatWindow(model: model, surface: .expanded, settingsWindow: settings, permissionSetup: permissionSetup)
+                rootView: ChatWindow(
+                    model: model,
+                    surface: .expanded,
+                    settingsWindow: settings,
+                    doctorWindow: doctor,
+                    permissionSetup: permissionSetup
+                )
             )
             let window = NSWindow(contentViewController: host)
             window.title = "FreeJump"

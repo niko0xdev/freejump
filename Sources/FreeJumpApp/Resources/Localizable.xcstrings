@@ -1058,17 +1058,18 @@
       }
     },
     "status.connecting": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connecting to router…"
+            "value": "Starting agent…"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đang kết nối router…"
+            "value": "Đang khởi chạy agent…"
           }
         }
       }
@@ -1794,17 +1795,18 @@
       }
     },
     "settings.agents.subtitle": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "FreeJump drives the agent CLIs already on this Mac. Each one talks to the router you pick."
+            "value": "FreeJump runs your installed agent CLI using its existing login and configuration."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "FreeJump điều khiển các agent CLI cài sẵn trên Mac qua router bạn chọn."
+            "value": "FreeJump chạy trực tiếp agent CLI đã cài bằng tài khoản và cấu hình sẵn có."
           }
         }
       }
@@ -2877,6 +2879,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Đã cấp quyền thành công!"
+          }
+        }
+      }
+    },
+    "action.drag_bar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag to move"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kéo để di chuyển"
+          }
+        }
+      }
+    },
+    "action.dismiss": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đóng"
           }
         }
       }

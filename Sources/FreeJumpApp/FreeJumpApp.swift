@@ -29,31 +29,45 @@ struct FreeJumpApp: App {
     @StateObject private var windows = ExpandedChatController()
     @StateObject private var floating = FloatingComposerController()
     @StateObject private var settingsWindow = SettingsWindowController()
+    @StateObject private var doctorWindow = DoctorWindowController()
     @StateObject private var permissionSetup = PermissionSetupWindowController()
     @StateObject private var launcher = LaunchCoordinator()
 
     var body: some Scene {
         MenuBarExtra {
             Button(Localizer.string("action.toggle_composer")) {
-                floating.toggle(model: model, expanded: windows, settings: settingsWindow, permissionSetup: permissionSetup)
+                floating.toggle(
+                    model: model,
+                    expanded: windows,
+                    settings: settingsWindow,
+                    doctor: doctorWindow,
+                    permissionSetup: permissionSetup
+                )
             }
             .keyboardShortcut(.space, modifiers: .option)
 
             Button(Localizer.string("action.expand")) {
                 floating.hide()
-                windows.show(model: model, settings: settingsWindow, permissionSetup: permissionSetup)
+                windows.show(
+                    model: model,
+                    settings: settingsWindow,
+                    doctor: doctorWindow,
+                    permissionSetup: permissionSetup
+                )
             }
 
             Divider()
 
-            Button(Localizer.string("action.doctor")) {
-                model.isDrawerExpanded = true
-                floating.show(model: model, expanded: windows, settings: settingsWindow, permissionSetup: permissionSetup)
-                model.doctorSurface = .panel
+            Button(Localizer.string("action.settings")) {
+                settingsWindow.show(
+                    model: model,
+                    permissionSetup: permissionSetup,
+                    initialTab: model.hasMissingCorePermission ? .permissions : .agents
+                )
             }
 
-            Button(Localizer.string("action.settings")) {
-                settingsWindow.show(model: model, permissionSetup: permissionSetup, initialTab: .macControl)
+            Button(Localizer.string("action.doctor")) {
+                doctorWindow.show(model: model, permissionSetup: permissionSetup)
             }
 
             Divider()
@@ -70,6 +84,7 @@ struct FreeJumpApp: App {
                             windows: windows,
                             floating: floating,
                             settings: settingsWindow,
+                            doctor: doctorWindow,
                             permissionSetup: permissionSetup
                         )
                     }
@@ -78,6 +93,7 @@ struct FreeJumpApp: App {
                         windows: windows,
                         floating: floating,
                         settings: settingsWindow,
+                        doctor: doctorWindow,
                         permissionSetup: permissionSetup
                     )
                 }
@@ -96,16 +112,29 @@ final class LaunchCoordinator: ObservableObject {
         windows: ExpandedChatController,
         floating: FloatingComposerController,
         settings: SettingsWindowController,
+        doctor: DoctorWindowController,
         permissionSetup: PermissionSetupWindowController
     ) {
         guard !started else { return }
         started = true
         hotKey = GlobalHotKeyManager {
             Task { @MainActor in
-                floating.toggle(model: model, expanded: windows, settings: settings, permissionSetup: permissionSetup)
+                floating.toggle(
+                    model: model,
+                    expanded: windows,
+                    settings: settings,
+                    doctor: doctor,
+                    permissionSetup: permissionSetup
+                )
             }
         }
-        floating.show(model: model, expanded: windows, settings: settings, permissionSetup: permissionSetup)
+        floating.show(
+            model: model,
+            expanded: windows,
+            settings: settings,
+            doctor: doctor,
+            permissionSetup: permissionSetup
+        )
     }
 }
 
@@ -136,9 +165,8 @@ final class ChatWindowModel: ObservableObject {
     @Published var selectedWindowRefs: Set<String> = []
     @Published var pendingApproval: MacApprovalRequest?
 
-    @Published var doctorSurface: ChatSurface?
     @Published var scopePickerSurface: ChatSurface?
-    @Published var isDrawerExpanded = false
+    @Published var dismissedLastResult = false
 
     static let defaultPermissionModeKey = "io.github.niko0xdev.freejump.default-permission-mode"
 
@@ -246,36 +274,21 @@ final class ChatWindowModel: ObservableObject {
         }
     }
 
-    var activeTurnPrompt: String? { userPromptsInSession.last }
-
-    var activeTurnSteps: [(state: FJStepTimelineRow.StepState, title: String, meta: String?)] {
-        var result: [(FJStepTimelineRow.StepState, String, String?)] = []
-        guard let lastUserIdx = transcript.lastIndex(where: { if case .user = $0.kind { return true }; return false }) else {
-            return []
-        }
-        for item in transcript[(lastUserIdx + 1)...] {
-            switch item.kind {
-            case .toolCall(let call):
-                result.append((.running, call.name, call.inputSummary.isEmpty ? nil : String(call.inputSummary.prefix(24))))
-            case .toolResult(let res):
-                result.append((res.isError ? .error : .done, res.name ?? Localizer.string("label.tool_result"), res.isError ? "error" : "ok"))
-            default:
-                break
-            }
-        }
-        return Array(result.suffix(4))
+    var hasMissingCorePermission: Bool {
+        permissionStatuses.contains { !$0.isGranted && $0.kind.isRequiredForCore }
     }
 
-    var activeAssistantPreview: String {
-        guard let lastUserIdx = transcript.lastIndex(where: { if case .user = $0.kind { return true }; return false }) else {
-            return ""
-        }
-        for item in transcript[(lastUserIdx + 1)...].reversed() {
-            if case .assistant(let text, _, _, _) = item.kind, !text.isEmpty {
-                return text
-            }
-        }
-        return ""
+    var latestStreamingLine: String {
+        FloatingPillStatusFormatter.runningLine(
+            transcript: transcript,
+            fallbackStatus: status,
+            stoppingLabel: Localizer.string("status.stopping"),
+            isStopping: stopping
+        )
+    }
+
+    var latestCompletedSummary: String {
+        FloatingPillStatusFormatter.latestCompletedSummary(transcript: transcript)
     }
 
     var pickersDisabled: Bool {
@@ -360,17 +373,18 @@ final class ChatWindowModel: ObservableObject {
         windowScope.setScopedWindows(Array(selectedWindowRefs))
     }
 
-    func submit(from surface: ChatSurface) {
+    func submit(from surface: ChatSurface, onMissingAgent: (() -> Void)? = nil) {
         guard canSubmit else { return }
         guard let exe = selectedAgentDescriptor?.executablePath else {
             status = Localizer.string("status.missing_agent")
-            doctorSurface = surface
+            onMissingAgent?()
             return
         }
 
         let profile = effectiveProfile
         let prompt = draft
         draft = ""
+        dismissedLastResult = false
         let ws = workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser
 
         Task {
@@ -481,6 +495,7 @@ struct ChatWindow: View {
     let surface: ChatSurface
     var floating: FloatingComposerController? = nil
     var settingsWindow: SettingsWindowController? = nil
+    var doctorWindow: DoctorWindowController? = nil
     var permissionSetup: PermissionSetupWindowController? = nil
     var onExpand: (() -> Void)? = nil
     @State private var confirmClear = false
@@ -499,18 +514,7 @@ struct ChatWindow: View {
         .preferredColorScheme(FJAppearance(rawValue: appearanceRaw)?.colorScheme)
         .background(SurfaceLifecycle(onClose: { model.surfaceHidden(surface) }))
         .sheet(isPresented: Binding(
-            get: { model.doctorSurface == surface },
-            set: { if !$0 && model.doctorSurface == surface { model.doctorSurface = nil } }
-        )) {
-            DoctorView(
-                registry: model.registry,
-                model: model,
-                permissionSetup: permissionSetup,
-                onClose: { model.doctorSurface = nil }
-            )
-        }
-        .sheet(isPresented: Binding(
-            get: { model.scopePickerSurface == surface },
+            get: { !compact && model.scopePickerSurface == surface },
             set: { if !$0 && model.scopePickerSurface == surface { model.scopePickerSurface = nil } }
         )) {
             MacScopePickerSheet(
@@ -537,40 +541,29 @@ struct ChatWindow: View {
         }
     }
 
-    // MARK: - Minimal Top-Center Pill (320×40) -> Expandable Drawer (440pt)
-    private var showDrawer: Bool {
-        model.isDrawerExpanded
-            || model.busy
-            || model.stopping
-            || model.pendingApproval != nil
-            || model.pendingPermission != nil
-            || !model.transcript.isEmpty
-            || model.doctorSurface == .panel
-            || model.scopePickerSurface == .panel
-    }
-
+    // MARK: - Minimal Skydive-style Floating Pill (Idle 340×40 · Running 380×40)
     private var hasDraftText: Bool {
         !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var compactPillView: some View {
-        HStack(spacing: 4) {
-            // Close floating composer (reopen from menu-bar icon or Option+Space)
-            Button {
-                floating?.hide()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(FJTheme.textSecondary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Circle())
+    private func submitAction() {
+        model.submit(from: surface) {
+            if let permissionSetup {
+                doctorWindow?.show(model: model, permissionSetup: permissionSetup)
             }
-            .buttonStyle(.plain)
-            .help(Localizer.string("action.hide_panel"))
-            .accessibilityLabel(Localizer.string("action.hide_panel"))
+        }
+    }
+
+    private var idlePillView: some View {
+        HStack(spacing: 4) {
+            // Subtle 6-dot drag handle (draggable even when inactive)
+            DragGripHandle()
+                .overlay(WindowDragArea(showHandCursor: true))
+                .help(Localizer.string("action.drag_bar"))
+                .accessibilityLabel(Localizer.string("action.drag_bar"))
 
             ZStack(alignment: .leading) {
-                ChatComposer(draft: $model.draft, compactSingleLine: true, onSend: { model.submit(from: surface) })
+                ChatComposer(draft: $model.draft, compactSingleLine: true, onSend: submitAction)
                     .frame(height: 28)
                 if model.draft.isEmpty {
                     Text(Localizer.string("panel.pill_placeholder"))
@@ -584,28 +577,29 @@ struct ChatWindow: View {
 
             if hasDraftText {
                 sendIconButton
-            } else {
-                Button {
-                    model.isDrawerExpanded = true
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(FJTheme.textSecondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help(Localizer.string("action.toggle_drawer"))
-                .accessibilityLabel(Localizer.string("action.toggle_drawer"))
             }
+
+            Button {
+                floating?.hide()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(FJTheme.textSecondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(Localizer.string("action.hide_panel"))
+            .accessibilityLabel(Localizer.string("action.hide_panel"))
         }
-        .padding(.leading, 8)
+        .padding(.leading, 6)
         .padding(.trailing, 7)
-        .frame(width: 320, height: 40)
+        .frame(width: 340, height: 40)
         .background(
             ZStack {
                 Capsule().fill(.ultraThinMaterial)
                 Capsule().fill(FJTheme.bgPopover.opacity(0.55))
+                WindowDragArea(showHandCursor: false)
             }
         )
         .overlay(
@@ -613,15 +607,111 @@ struct ChatWindow: View {
         )
     }
 
+    private var runningPillView: some View {
+        HStack(spacing: 8) {
+            // Entire status region drags the floating bar cleanly
+            HStack(spacing: 8) {
+                RunningPulseDot(isStopping: model.stopping)
+                Text(model.latestStreamingLine)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(FJTheme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .id(model.latestStreamingLine)
+                    .transition(.opacity)
+                Spacer(minLength: 4)
+            }
+            .contentShape(Rectangle())
+            .overlay(WindowDragArea(showHandCursor: true))
+            .help(Localizer.string("action.drag_bar"))
+            .animation(.easeInOut(duration: 0.16), value: model.latestStreamingLine)
+
+            runningStopButton
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 7)
+        .frame(width: 380, height: 40)
+        .background(
+            ZStack {
+                Capsule().fill(.ultraThinMaterial)
+                Capsule().fill(FJTheme.bgPopover.opacity(0.62))
+                WindowDragArea(showHandCursor: false)
+            }
+        )
+        .overlay(
+            Capsule().strokeBorder(FJTheme.borderEmphasized.opacity(0.55), lineWidth: 1)
+        )
+    }
+
+    private func completedWhisperBar(_ text: String) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Button {
+                onExpand?()
+            } label: {
+                Text(text)
+                    .font(.system(size: 12))
+                    .foregroundStyle(FJTheme.textPrimary)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(Localizer.string("action.expand"))
+
+            Button {
+                model.dismissedLastResult = true
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(FJTheme.textTertiary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(Localizer.string("action.dismiss"))
+            .accessibilityLabel(Localizer.string("action.dismiss"))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(width: 360)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(FJTheme.bgPopover.opacity(0.62))
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(FJTheme.borderDefault.opacity(0.9), lineWidth: 1)
+        )
+    }
+
     private var panelLayout: some View {
-        Group {
-            if showDrawer {
-                expandedDrawerLayout
+        VStack(spacing: 6) {
+            if model.busy || model.stopping || model.pendingApproval != nil || model.pendingPermission != nil {
+                runningPillView
             } else {
-                compactPillView
+                idlePillView
+            }
+
+            if let approval = model.pendingApproval {
+                macApprovalCard(approval, compact: true)
+                    .frame(width: 380)
+            } else if let perm = model.pendingPermission {
+                panelPermissionCard(perm)
+                    .frame(width: 380)
+            } else if !model.busy && !model.stopping && !model.dismissedLastResult && model.draft.isEmpty && !model.latestCompletedSummary.isEmpty {
+                completedWhisperBar(model.latestCompletedSummary)
             }
         }
         .fixedSize()
+        .onChange(of: model.draft) { _, newValue in
+            if !newValue.isEmpty {
+                model.dismissedLastResult = true
+            }
+        }
         .background(
             GeometryReader { geo in
                 Color.clear.preference(key: PanelSizeKey.self, value: geo.size)
@@ -630,115 +720,6 @@ struct ChatWindow: View {
         .onPreferenceChange(PanelSizeKey.self) { size in
             floating?.updateSize(width: size.width, height: size.height)
         }
-    }
-
-    private var expandedDrawerLayout: some View {
-        let badge = model.badgeState()
-        return VStack(alignment: .leading, spacing: 12) {
-            // Header
-            HStack(spacing: 6) {
-                FreeJumpBrandMark(size: 20)
-                Text("FreeJump")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(FJTheme.textPrimary)
-                FJStatusBadge(text: badge.text, tone: badge.tone, showDot: badge.dot)
-                    .accessibilityLabel(Localizer.format("accessibility.status", badge.text))
-                Spacer()
-                if let floating {
-                    iconToolbarButton(
-                        floating.isPinned ? "pin.fill" : "pin",
-                        help: floating.isPinned ? "action.unpin" : "action.pin",
-                        tinted: floating.isPinned
-                    ) {
-                        floating.togglePin()
-                    }
-                }
-                iconToolbarButton("square.and.pencil", help: "action.new_chat") {
-                    if model.draft.isEmpty { model.stop(clear: true) } else { confirmClear = true }
-                }
-                .disabled(model.stopping)
-                iconToolbarButton("stethoscope", help: "action.doctor") {
-                    model.doctorSurface = surface
-                }
-                iconToolbarButton("gearshape", help: "action.settings") {
-                    if let permissionSetup {
-                        settingsWindow?.show(model: model, permissionSetup: permissionSetup, initialTab: .agents)
-                    }
-                }
-                if let onExpand {
-                    iconToolbarButton("arrow.up.left.and.arrow.down.right", help: "action.expand", action: onExpand)
-                }
-                iconToolbarButton("chevron.up", help: "action.collapse_panel") {
-                    model.isDrawerExpanded = false
-                }
-                if let floating {
-                    iconToolbarButton("xmark", help: "action.hide_panel") {
-                        floating.hide()
-                    }
-                }
-            }
-
-            // Minimalist Composer card (no agent/router pickers, no helper text)
-            composerCard(compact: true)
-
-            // Active state body only (no idle helper copy)
-            if let approval = model.pendingApproval {
-                macApprovalCard(approval, compact: true)
-            } else if let perm = model.pendingPermission {
-                panelPermissionCard(perm)
-            } else if model.busy || !model.activeTurnSteps.isEmpty {
-                panelWorkingCard
-            }
-        }
-        .padding(14)
-        .frame(width: 440)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(FJTheme.bgPopover, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
-        )
-    }
-
-    private var panelWorkingCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let prompt = model.activeTurnPrompt {
-                HStack {
-                    Text(prompt)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(FJTheme.textPrimary)
-                        .lineLimit(1)
-                    Spacer()
-                    if let start = model.turnStartedAt {
-                        TimelineView(.periodic(from: start, by: 1)) { ctx in
-                            let elapsed = max(0, Int(ctx.date.timeIntervalSince(start)))
-                            Text(String(format: "%d:%02d", elapsed / 60, elapsed % 60))
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(FJTheme.textTertiary)
-                        }
-                    }
-                }
-            }
-
-            ForEach(Array(model.activeTurnSteps.enumerated()), id: \.offset) { _, step in
-                FJStepTimelineRow(state: step.state, title: step.title, meta: step.meta)
-            }
-
-            let preview = model.activeAssistantPreview
-            if !preview.isEmpty {
-                Text(preview)
-                    .font(.system(size: 12))
-                    .foregroundStyle(FJTheme.textSecondary)
-                    .lineLimit(3)
-                    .padding(.top, 2)
-            }
-        }
-        .padding(12)
-        .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
-        )
     }
 
     private func panelPermissionCard(_ request: PermissionRequestEvent) -> some View {
@@ -833,7 +814,9 @@ struct ChatWindow: View {
                 Divider()
                 HStack(spacing: 6) {
                     Button {
-                        model.doctorSurface = surface
+                        if let permissionSetup {
+                            doctorWindow?.show(model: model, permissionSetup: permissionSetup)
+                        }
                     } label: {
                         Label(Localizer.string("action.doctor"), systemImage: "stethoscope")
                             .font(.system(size: 12))
@@ -915,7 +898,7 @@ struct ChatWindow: View {
     private func composerCard(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topLeading) {
-                ChatComposer(draft: $model.draft, onSend: { model.submit(from: surface) })
+                ChatComposer(draft: $model.draft, onSend: submitAction)
                     .frame(minHeight: compact ? 48 : 60, maxHeight: compact ? 84 : 112)
                 if model.draft.isEmpty {
                     Text(
@@ -982,12 +965,12 @@ struct ChatWindow: View {
 
     private var sendIconButton: some View {
         Button {
-            model.submit(from: surface)
+            submitAction()
         } label: {
             Image(systemName: "arrow.up")
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: 11.5, weight: .bold))
                 .foregroundStyle(FJTheme.accentOn)
-                .frame(width: 26, height: 26)
+                .frame(width: 24, height: 24)
                 .background(
                     FJTheme.accentDefault.opacity(model.canSubmit ? 1.0 : 0.3),
                     in: Circle()
@@ -997,6 +980,29 @@ struct ChatWindow: View {
         .disabled(!model.canSubmit)
         .help(Localizer.string("action.send"))
         .accessibilityLabel(Localizer.string("action.send"))
+    }
+
+    private var runningStopButton: some View {
+        Button {
+            model.stop()
+        } label: {
+            ZStack {
+                if !model.stopping {
+                    RunningPulseRing()
+                }
+                Circle()
+                    .fill(FJTheme.statusError.opacity(model.stopping ? 0.45 : 1.0))
+                    .frame(width: 26, height: 26)
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 28, height: 28)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.stopping)
+        .help(Localizer.string(model.stopping ? "action.stopping" : "action.stop"))
+        .accessibilityLabel(Localizer.string(model.stopping ? "action.stopping" : "action.stop"))
     }
 
     private var stopIconButton: some View {
@@ -1241,5 +1247,60 @@ private struct MacScopePickerSheet: View {
         .padding(18)
         .frame(width: 400)
         .background(FJTheme.bgPopover)
+    }
+}
+
+// MARK: - Floating Pill Micro-Controls
+private struct DragGripHandle: View {
+    var body: some View {
+        VStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { _ in
+                HStack(spacing: 3) {
+                    Circle().fill(FJTheme.textTertiary.opacity(0.75)).frame(width: 2.5, height: 2.5)
+                    Circle().fill(FJTheme.textTertiary.opacity(0.75)).frame(width: 2.5, height: 2.5)
+                }
+            }
+        }
+        .frame(width: 18, height: 28)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct RunningPulseDot: View {
+    let isStopping: Bool
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            if !isStopping {
+                Circle()
+                    .fill(FJTheme.statusLive.opacity(pulse ? 0.12 : 0.35))
+                    .frame(width: pulse ? 16 : 11, height: pulse ? 16 : 11)
+            }
+            Circle()
+                .fill(isStopping ? FJTheme.textTertiary : FJTheme.statusLive)
+                .frame(width: 8, height: 8)
+        }
+        .frame(width: 16, height: 16)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+
+private struct RunningPulseRing: View {
+    @State private var expanded = false
+
+    var body: some View {
+        Circle()
+            .stroke(FJTheme.statusError.opacity(expanded ? 0.0 : 0.55), lineWidth: 2)
+            .frame(width: expanded ? 34 : 26, height: expanded ? 34 : 26)
+            .onAppear {
+                withAnimation(.easeOut(duration: 1.1).repeatForever(autoreverses: false)) {
+                    expanded = true
+                }
+            }
     }
 }
