@@ -1,0 +1,35 @@
+import SwiftUI
+
+// Adapted from the deterministic FixtureModel.search behavior and its accessible
+// query/result controls in Freefall app/Sources/FixtureApp/main.swift.
+// Copyright (c) 2026 Freefall contributors. See ThirdParty/Freefall-MIT.txt.
+// No network, telemetry, file operations, global input observation or injection.
+@main
+struct FreeJumpFixtureApp: App {
+    var body: some Scene {
+        WindowGroup("FreeJump Fixture") { FixtureView() }
+    }
+}
+
+struct FixtureView: View {
+    @State private var query = ""
+    @State private var result = "No search yet"
+    @State private var count = 0
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("FreeJump Fixture").font(.headline)
+            TextField("Fixture query", text: $query)
+                .accessibilityIdentifier("freejump-fixture-query")
+                .onSubmit(search)
+            Button("Check fixture") { search() }
+                .accessibilityIdentifier("freejump-fixture-check")
+            Text(result).accessibilityIdentifier("freejump-fixture-result")
+            Text("Checks: \(count)").accessibilityIdentifier("freejump-fixture-count")
+        }.padding(24).frame(minWidth: 350, minHeight: 170)
+    }
+
+    private func search() {
+        count += 1
+        result = query.isEmpty ? "Type something first" : "Results for \(query)"
+    }
+}
