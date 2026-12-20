@@ -13,8 +13,15 @@ public struct MacProposal: Identifiable, Equatable, Sendable {
     public let text: String
 }
 
+/// A one-use, app-issued reference to the exact native ticket captured before inference.
+public struct MacModelScope: Equatable, Sendable {
+    public let targetRef: String
+    public let snapshotID: String
+    public let turnID: String
+}
+
 public enum MacResult: Equatable, Sendable { case verified, refused, uncertain }
-public enum MacControlError: Error { case unavailable, invalidText }
+public enum MacControlError: Error { case unavailable, invalidText, invalidModelProposal }
 
 @MainActor protocol MacTargetDriver: AnyObject {
     var trusted: Bool { get }
@@ -31,6 +38,8 @@ public enum MacControlError: Error { case unavailable, invalidText }
     private var selected: MacTarget?
     private var pending: (proposal: MacProposal, target: UUID, ticket: UUID, expiry: ContinuousClock.Instant)?
 
+    private var inFlightModel: (scope: MacModelScope, target: UUID, ticket: UUID, expiry: ContinuousClock.Instant)?
+
     public convenience init() { self.init(driver: TextEditAXDriver()) }
     init(driver: any MacTargetDriver) { self.driver = driver }
     public var trusted: Bool { driver.trusted }
@@ -44,6 +53,7 @@ public enum MacControlError: Error { case unavailable, invalidText }
 
     public func select(_ targetID: UUID) throws {
         pending = nil
+        inFlightModel = nil
         selected = nil
         driver.invalidate()
         guard driver.trusted, let item = listed.first(where: { $0.id == targetID }) else {
@@ -53,19 +63,85 @@ public enum MacControlError: Error { case unavailable, invalidText }
     }
 
     public func prepare(text: String) throws -> MacProposal {
-        pending = nil
-        driver.invalidate()
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              text.utf8.count <= 256,
-              text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) || $0 == "\n" || $0 == "\t" }) else {
-            throw MacControlError.invalidText
-        }
+        clearPreparation()
+        guard Self.validText(text) else { throw MacControlError.invalidText }
         guard driver.trusted, let selected, let ticket = driver.prepare(selected.id) else {
             throw MacControlError.unavailable
         }
-        let proposal = MacProposal(id: UUID(), targetLabel: selected.label, text: text)
-        pending = (proposal, selected.id, ticket, clock.now.advanced(by: .seconds(15)))
+        return stage(text: text, target: selected, ticket: ticket, expiry: clock.now.advanced(by: .seconds(15)))
+    }
+
+    /// Call before sending a dedicated, separately consented, scope-bound model request.
+    /// Exposes only opaque references; do not send native identifiers or document contents.
+    public func beginModelProposal() throws -> MacModelScope {
+        clearPreparation()
+        guard driver.trusted, let selected, let ticket = driver.prepare(selected.id) else {
+            throw MacControlError.unavailable
+        }
+        let scope = MacModelScope(targetRef: "fj_" + UUID().uuidString.lowercased(),
+                                  snapshotID: UUID().uuidString.lowercased(),
+                                  turnID: UUID().uuidString.lowercased())
+        inFlightModel = (scope, selected.id, ticket, clock.now.advanced(by: .seconds(75)))
+        return scope
+    }
+
+    /// Validate untrusted model text and stage a preview only. The native approval
+    /// button remains the only way to apply, reusing the original native ticket.
+    public func prepare(modelJSON: String, for scope: MacModelScope) throws -> MacProposal {
+        guard let active = inFlightModel, active.scope == scope else {
+            throw MacControlError.invalidModelProposal
+        }
+        inFlightModel = nil // Even malformed responses cannot replay the active context.
+        let now = clock.now
+        guard now < active.expiry, driver.trusted, let selected, selected.id == active.target,
+              let values = Self.decodeFlatProposal(modelJSON),
+              values["kind"] == "fill_blank_text", values["target_ref"] == scope.targetRef,
+              values["snapshot_id"] == scope.snapshotID, values["turn_id"] == scope.turnID,
+              let reason = values["reason"], Self.validText(reason, maxBytes: 280),
+              let text = values["text"], Self.validText(text) else {
+            driver.invalidate()
+            throw MacControlError.invalidModelProposal
+        }
+        return stage(text: text, target: selected, ticket: active.ticket,
+                     expiry: min(active.expiry, now.advanced(by: .seconds(15))))
+    }
+
+    private func clearPreparation() {
+        pending = nil
+        inFlightModel = nil
+        driver.invalidate()
+    }
+
+    private func stage(text: String, target: MacTarget, ticket: UUID,
+                       expiry: ContinuousClock.Instant) -> MacProposal {
+        let proposal = MacProposal(id: UUID(), targetLabel: target.label, text: text)
+        pending = (proposal, target.id, ticket, expiry)
         return proposal
+    }
+
+    private static func validText(_ text: String, maxBytes: Int = 256) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        text.utf8.count <= maxBytes &&
+        text.unicodeScalars.allSatisfy {
+            // Do not let invisible directional overrides change what the native preview communicates.
+            !(0x202A...0x202E).contains($0.value) && !(0x2066...0x2069).contains($0.value) &&
+            (!CharacterSet.controlCharacters.contains($0) || $0.value == 10 || $0.value == 9)
+        }
+    }
+
+    private static func decodeFlatProposal(_ raw: String) -> [String: String]? {
+        guard raw.utf8.count <= 4096 else { return nil }
+        // Every value must be one JSON string; count members before JSONSerialization
+        // so duplicate keys cannot be collapsed into an apparently valid dictionary.
+        let token = #""(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*""#
+        let pair = token + #"\s*:\s*"# + token
+        let pattern = #"\A\s*\{\s*"# + pair + #"(?:\s*,\s*"# + pair + #"){5}\s*\}\s*\z"#
+        guard raw.range(of: pattern, options: .regularExpression) != nil,
+              let object = try? JSONSerialization.jsonObject(with: Data(raw.utf8)),
+              let values = object as? [String: String],
+              Set(values.keys) == Set(["kind", "target_ref", "snapshot_id", "turn_id", "reason", "text"])
+        else { return nil }
+        return values
     }
 
     /// Call only from a distinct, explicit native user-confirmation button.
@@ -80,6 +156,7 @@ public enum MacControlError: Error { case unavailable, invalidText }
 
     public func stop() {
         pending = nil
+        inFlightModel = nil
         selected = nil
         listed = []
         driver.invalidate()
