@@ -153,6 +153,11 @@ public enum MacControlError: Error { case unavailable, invalidText }
         guard AXUIElementSetMessagingTimeout(root, 0.2) == .success,
               let active = attribute(root, kAXWindowsAttribute) as? [AXUIElement],
               active.count <= 20, active.contains(where: { CFEqual($0, window.ref) }),
+              // Check TextEdit's own focus, not global frontmost status. The
+              // FreeJump confirmation UI is allowed to own global focus.
+              let focused = attribute(root, kAXFocusedWindowAttribute),
+              CFGetTypeID(focused) == AXUIElementGetTypeID(),
+              CFEqual(focused, window.ref),
               attribute(window.ref, kAXRoleAttribute) as? String == kAXWindowRole,
               attribute(window.ref, kAXMinimizedAttribute) as? Bool == false,
               let document = attribute(window.ref, kAXDocumentAttribute) as? String,

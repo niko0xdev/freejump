@@ -7,12 +7,13 @@ import Testing
     let target = MacTarget(id: UUID(), label: "Fixture")
     let token = UUID()
     var stale = false
+    var focusedTarget: UUID?
     var didApply = 0
     var outcome = MacResult.verified
-    func windows() -> [MacTarget] { [target] }
+    func windows() -> [MacTarget] { focusedTarget = target.id; return [target] }
     func prepare(_ target: UUID) -> UUID? { target == self.target.id ? token : nil }
     func apply(_ ticket: UUID, to target: UUID, text: String) -> MacResult {
-        guard !stale, target == self.target.id, ticket == token, text == "fixture" else { return .refused }
+        guard !stale, focusedTarget == target, target == self.target.id, ticket == token, text == "fixture" else { return .refused }
         didApply += 1
         return outcome
     }
@@ -30,7 +31,7 @@ import Testing
         #expect(control.approve(action.id) == .refused)
         #expect(fixture.didApply == 1)
     }
-    @Test(arguments: ["stop", "stale", "trust"]) func guardChangesDeny(reason: String) throws {
+    @Test(arguments: ["stop", "stale", "trust", "focus", "focus-missing"]) func guardChangesDeny(reason: String) throws {
         let fixture = FixtureDriver(), control = MacControl(driver: fixture)
         let target = try #require(control.windows().first)
         try control.select(target.id)
@@ -38,6 +39,8 @@ import Testing
         if reason == "stop" { control.stop() }
         if reason == "stale" { fixture.stale = true }
         if reason == "trust" { fixture.trusted = false }
+        if reason == "focus" { fixture.focusedTarget = UUID() }
+        if reason == "focus-missing" { fixture.focusedTarget = nil }
         #expect(control.approve(action.id) == .refused)
         #expect(fixture.didApply == 0)
     }
