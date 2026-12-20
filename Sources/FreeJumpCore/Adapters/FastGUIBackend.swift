@@ -73,27 +73,41 @@ public actor FastGUIBackend: AgentBackend {
     private var busy = false
     private var cancelled = false
 
-    public static let systemPrompt = """
-    You are FreeJump, a fast macOS desktop agent that operates the computer directly by emitting one short command per line. Each line executes IMMEDIATELY as soon as you finish writing it.
+    // Per-turn perception state for exact coordinate mapping, #N elements, and inspect zoom.
+    private var latestMapping: ScreenMapping?
+    private var latestImagePath: String?
+    private var latestElementTable: ActionableElementSnapshot?
+    private var pendingInspectJPEG: String?
 
-    Commands (coordinates are logical screen points, origin top-left):
+    public static let systemPrompt = """
+    You are FreeJump, a fast macOS desktop agent that operates the computer directly by emitting short command lines (one command per line). Each line executes IMMEDIATELY as soon as you finish writing it.
+
+    Commands (when a screenshot is attached, X Y are screenshot pixels and are mapped automatically to logical screen points):
     open "Google Chrome"
     open_url "https://www.google.com/search?q=BTC+price" "Google Chrome"
+    click #N | press #N       (preferred: act on numbered element #N from the table)
+    focus #N                  (focus element #N)
+    type #N "text"            (focus & type into #N; append \\n inside quotes to press Return)
     click X Y [left|right] [x2]
-    type "text"               (append \\n inside quotes to press Return)
-    press KEY[+KEY]           (e.g. press cmd+l, press cmd+t, press return, press escape)
+    double X Y
+    move X Y
+    drag X1 Y1 X2 Y2
+    type "text"               (types into focused field; append \\n inside quotes to press Return)
+    press KEY[+KEY]           (e.g. press cmd+l, press cmd+t, press cmd+k, press return, press escape)
     scroll X Y DX DY          (DY > 0 scrolls down)
+    inspect X Y W H           (zoom 2x into a screenshot region for next step)
     wait MS                   (50-10000)
     say "short status"
     done "final answer"
 
     Rules:
-    - For plain factual, math, translation, or coding questions that do NOT ask to open or interact with an app, answer immediately with: done "your answer"
-    - When the user asks to open an app/browser (Chrome, Safari, Notes...) or check something in Chrome/an app, ALWAYS emit open_url "https://..." "Google Chrome" or open "App Name" IMMEDIATELY. Never refuse or simulate headless output.
-    - After emitting open or open_url, STOP the turn so you receive updated window text (and a screenshot when Screen Recording is enabled).
-    - You receive the visible text of the frontmost window (and a screenshot when Screen Recording is enabled). Use them to read real-time information (such as BTC price in Chrome) and ALWAYS finish with done "concise answer in the user's language".
+    - Prefer element commands (click #N, press #N, type #N "text") when the target is in the numbered table — they are faster and exact even without Screen Recording.
+    - Emit up to 6 confident commands per turn (e.g. click #2 then type "BTC\\n"), and stop after actions that change the screen (open, open_url, submit, dialog).
+    - For plain factual, math, translation, or coding questions that do NOT ask to open or interact with an app, answer immediately with: done "your answer".
+    - When asked to open an app/browser (Chrome, Safari, Slack, Notes...) or check something visually, ALWAYS emit open_url / open immediately. Never simulate headless output.
+    - Use the numbered element table, visible window text, and screenshot (when available) together, and ALWAYS finish with done "concise answer in the user's language".
     - Never touch password managers (1Password, Keychain Access, Passwords, Bitwarden) or type into password fields.
-    - Reply with command lines only. Keep answers concise and formatted clearly (you may use short Markdown inside done "...").
+    - Reply with command lines only. Keep answers concise (short Markdown is allowed inside done "...").
     """
 
     public init(
@@ -170,6 +184,8 @@ public actor FastGUIBackend: AgentBackend {
         let secret = provider.secret
         var executedAnyActionOverall = false
         var lastObservations: [String] = []
+        var consecutiveAllRefusedSteps = 0
+        pendingInspectJPEG = nil
 
         defer {
             busy = false
@@ -183,6 +199,7 @@ public actor FastGUIBackend: AgentBackend {
             }
 
             let screenContext = await captureContextIfAvailable()
+            let preActionSignature = uiStateSignature()
             let userContent: String
             if step == 1 {
                 userContent = "\(screenContext.textSummary)\n\nUser request: \(turn.prompt)"
@@ -193,10 +210,12 @@ public actor FastGUIBackend: AgentBackend {
                 userContent = "\(screenContext.textSummary)\n\nAction results from previous step:\n\(obsText)\n\nContinue until the task is complete, then emit done \"...\"."
             }
 
+            let stepImage = pendingInspectJPEG ?? screenContext.jpegBase64
+            pendingInspectJPEG = nil
             history.append(FastGUIMessage(
                 role: "user",
                 text: userContent,
-                imageBase64JPEG: screenContext.jpegBase64
+                imageBase64JPEG: stepImage
             ))
 
             // Keep only the latest 2 screenshots in history to keep token cost and latency tiny.
@@ -225,7 +244,7 @@ public actor FastGUIBackend: AgentBackend {
                         await actor.appendStepRaw(delta, into: execQueue)
                         for cmd in cmds {
                             if let result = await actor.handleCommand(cmd, turnID: turnID, secret: secret) {
-                                await execQueue.record(command: cmd, observation: result.observation, done: result.doneText, waitMS: result.waitMS)
+                                await execQueue.record(command: cmd, observation: result.observation, done: result.doneText, waitMS: result.waitMS, isError: result.isError)
                             }
                         }
                     } else {
@@ -282,7 +301,7 @@ public actor FastGUIBackend: AgentBackend {
             var flushed = await execQueue.flush()
             for cmd in flushed.commands {
                 if let result = await handleCommand(cmd, turnID: turnID, secret: secret) {
-                    await execQueue.record(command: cmd, observation: result.observation, done: result.doneText, waitMS: result.waitMS)
+                    await execQueue.record(command: cmd, observation: result.observation, done: result.doneText, waitMS: result.waitMS, isError: result.isError)
                 }
             }
 
@@ -300,7 +319,7 @@ public actor FastGUIBackend: AgentBackend {
                 flushed = await execQueue.flush()
                 for cmd in flushed.commands {
                     if let result = await handleCommand(cmd, turnID: turnID, secret: secret) {
-                        await execQueue.record(command: cmd, observation: result.observation, done: result.doneText, waitMS: result.waitMS)
+                        await execQueue.record(command: cmd, observation: result.observation, done: result.doneText, waitMS: result.waitMS, isError: result.isError)
                     }
                 }
                 summary = await execQueue.snapshot()
@@ -323,12 +342,27 @@ public actor FastGUIBackend: AgentBackend {
 
             let executedActionThisStep = stepCommands.contains { cmd in
                 switch cmd {
-                case .openApp, .openURL, .click, .typeText, .pressKey, .scroll: return true
-                case .wait, .say, .done: return false
+                case .openApp, .openURL, .move, .click, .drag, .typeText, .pressKey, .scroll, .inspect, .elementPress, .elementFocus, .elementType:
+                    return true
+                case .wait, .say, .done:
+                    return false
                 }
             }
             if executedActionThisStep {
                 executedAnyActionOverall = true
+                let allRefused = !summary.hadSuccess && summary.hadError
+                if allRefused {
+                    consecutiveAllRefusedSteps += 1
+                    if consecutiveAllRefusedSteps >= 3 {
+                        let reason = summary.observations.last ?? "Repeated action refusals."
+                        let safe = SecretRedactor.redact("Stopped after 3 refused steps: \(reason)", secret: secret)
+                        continuation.yield(.textDelta(safe))
+                        continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .success(finalText: safe))))
+                        return
+                    }
+                } else {
+                    consecutiveAllRefusedSteps = 0
+                }
             }
 
             if !executedActionThisStep {
@@ -347,9 +381,16 @@ public actor FastGUIBackend: AgentBackend {
             }
 
             lastObservations = stepObservations
-            let openedURLThisStep = stepCommands.contains { if case .openURL = $0 { return true }; return false }
-            if openedURLThisStep && actionSettleOverride == nil {
-                await smartSettleAfterOpenURL()
+            let onlyInspect = stepCommands.allSatisfy {
+                if case .inspect = $0 { return true }
+                if case .say = $0 { return true }
+                return false
+            }
+            if onlyInspect {
+                continue
+            }
+            if actionSettleOverride == nil {
+                await smartSettleAfterActions(stepCommands, previousSignature: preActionSignature)
             } else {
                 let settleMS = max(longestWaitMS, defaultSettleMS(for: stepCommands))
                 if settleMS > 0 {
@@ -370,6 +411,12 @@ public actor FastGUIBackend: AgentBackend {
         let observation: String
         let doneText: String?
         let waitMS: Int
+        let isError: Bool
+    }
+
+    private func mapPoint(x: Double, y: Double) -> (x: Double, y: Double) {
+        guard let mapping = latestMapping else { return (x, y) }
+        return mapping.toGlobal(shotX: x, shotY: y)
     }
 
     private func handleCommand(_ cmd: FastGUICommand, turnID: UUID, secret: String) async -> CommandExecutionOutcome? {
@@ -378,14 +425,14 @@ public actor FastGUIBackend: AgentBackend {
         case .say(let text):
             let safe = SecretRedactor.redact(text, secret: secret)
             continuation.yield(.textDelta(safe + "\n"))
-            return CommandExecutionOutcome(observation: "Said: \(safe)", doneText: nil, waitMS: 0)
+            return CommandExecutionOutcome(observation: "Said: \(safe)", doneText: nil, waitMS: 0, isError: false)
 
         case .done(let text):
-            return CommandExecutionOutcome(observation: "Done.", doneText: text, waitMS: 0)
+            return CommandExecutionOutcome(observation: "Done.", doneText: text, waitMS: 0, isError: false)
 
         case .wait(let ms):
             try? await Task.sleep(for: .milliseconds(ms))
-            return CommandExecutionOutcome(observation: "Waited \(ms)ms.", doneText: nil, waitMS: 0)
+            return CommandExecutionOutcome(observation: "Waited \(ms)ms.", doneText: nil, waitMS: 0, isError: false)
 
         case .openApp(let name):
             return await runTool(name: "open_app", args: ["app_name": name], summary: name, secret: secret, waitMS: 600)
@@ -395,14 +442,68 @@ public actor FastGUIBackend: AgentBackend {
             if let appName { args["app_name"] = appName }
             return await runTool(name: "open_url", args: args, summary: url, secret: secret, waitMS: 1600)
 
+        case .move(let x, let y):
+            let pt = mapPoint(x: x, y: y)
+            return await runTool(name: "move_mouse", args: ["x": pt.x, "y": pt.y], summary: "(\(Int(pt.x)), \(Int(pt.y)))", secret: secret, waitMS: 150)
+
         case .click(let x, let y, let button, let clicks):
+            let pt = mapPoint(x: x, y: y)
             return await runTool(
                 name: "click",
-                args: ["x": x, "y": y, "button": button, "clicks": clicks],
-                summary: "(\(Int(x)), \(Int(y)))",
+                args: ["x": pt.x, "y": pt.y, "button": button, "clicks": clicks],
+                summary: "(\(Int(pt.x)), \(Int(pt.y)))",
                 secret: secret,
                 waitMS: 350
             )
+
+        case .drag(let x1, let y1, let x2, let y2):
+            let p1 = mapPoint(x: x1, y: y1)
+            let p2 = mapPoint(x: x2, y: y2)
+            return await runTool(
+                name: "drag",
+                args: ["x1": p1.x, "y1": p1.y, "x2": p2.x, "y2": p2.y],
+                summary: "(\(Int(p1.x)), \(Int(p1.y))) → (\(Int(p2.x)), \(Int(p2.y)))",
+                secret: secret,
+                waitMS: 350
+            )
+
+        case .inspect(let x, let y, let w, let h):
+            guard let path = latestImagePath,
+                  let cropped = guiDriver.cropInspectRegion(imagePath: path, x: x, y: y, w: w, h: h) else {
+                return CommandExecutionOutcome(observation: "inspect: no screenshot available to zoom", doneText: nil, waitMS: 0, isError: true)
+            }
+            pendingInspectJPEG = cropped
+            return CommandExecutionOutcome(observation: "inspect: zoomed region (\(x), \(y), \(w)×\(h)) attached for next step", doneText: nil, waitMS: 0, isError: false)
+
+        case .elementPress(let id):
+            let callID = UUID().uuidString
+            let el = latestElementTable?.element(id: id)
+            let label = el.map { "#\(id) \($0.shortRole) \"\($0.label)\"" } ?? "#\(id)"
+            continuation.yield(.toolCall(ToolCallEvent(callID: callID, name: "press", inputSummary: SecretRedactor.redact(label, secret: secret))))
+            let result = await executor.executeElementAction(id: id, action: .press, element: el)
+            let msg = SecretRedactor.redact((result.payload["message"] as? String) ?? "ok", secret: secret)
+            continuation.yield(.toolResult(ToolResultEvent(callID: callID, name: "press", outputSummary: msg, isError: result.isError)))
+            return CommandExecutionOutcome(observation: "press #\(id): \(msg)", doneText: nil, waitMS: result.isError ? 0 : 350, isError: result.isError)
+
+        case .elementFocus(let id):
+            let callID = UUID().uuidString
+            let el = latestElementTable?.element(id: id)
+            let label = el.map { "#\(id) \($0.shortRole) \"\($0.label)\"" } ?? "#\(id)"
+            continuation.yield(.toolCall(ToolCallEvent(callID: callID, name: "focus", inputSummary: SecretRedactor.redact(label, secret: secret))))
+            let result = await executor.executeElementAction(id: id, action: .focus, element: el)
+            let msg = SecretRedactor.redact((result.payload["message"] as? String) ?? "ok", secret: secret)
+            continuation.yield(.toolResult(ToolResultEvent(callID: callID, name: "focus", outputSummary: msg, isError: result.isError)))
+            return CommandExecutionOutcome(observation: "focus #\(id): \(msg)", doneText: nil, waitMS: result.isError ? 0 : 150, isError: result.isError)
+
+        case .elementType(let id, let text, let submit):
+            let callID = UUID().uuidString
+            let el = latestElementTable?.element(id: id)
+            let label = "#\(id) \"\(text.prefix(40))\""
+            continuation.yield(.toolCall(ToolCallEvent(callID: callID, name: "type", inputSummary: SecretRedactor.redact(label, secret: secret))))
+            let result = await executor.executeElementAction(id: id, action: .type(text: text, submit: submit), element: el)
+            let msg = SecretRedactor.redact((result.payload["message"] as? String) ?? "ok", secret: secret)
+            continuation.yield(.toolResult(ToolResultEvent(callID: callID, name: "type", outputSummary: msg, isError: result.isError)))
+            return CommandExecutionOutcome(observation: "type #\(id): \(msg)", doneText: nil, waitMS: result.isError ? 0 : (submit ? 900 : 250), isError: result.isError)
 
         case .typeText(let text, let submit):
             return await runTool(
@@ -417,10 +518,14 @@ public actor FastGUIBackend: AgentBackend {
             return await runTool(name: "press_key", args: ["combo": combo], summary: combo, secret: secret, waitMS: 350)
 
         case .scroll(let x, let y, let dx, let dy):
+            let pt = mapPoint(x: x, y: y)
+            let scaled: (dx: Double, dy: Double) = latestMapping?.scaleDelta(dx: Double(dx), dy: Double(dy)) ?? (Double(dx), Double(dy))
+            let sdx = max(-2000, min(2000, Int(scaled.dx.rounded())))
+            let sdy = max(-2000, min(2000, Int(scaled.dy.rounded())))
             return await runTool(
                 name: "scroll",
-                args: ["x": x, "y": y, "dx": dx, "dy": dy],
-                summary: "(\(dx), \(dy))",
+                args: ["x": pt.x, "y": pt.y, "dx": sdx, "dy": sdy],
+                summary: "(\(sdx), \(sdy))",
                 secret: secret,
                 waitMS: 300
             )
@@ -439,7 +544,7 @@ public actor FastGUIBackend: AgentBackend {
         let result = await executor.executeTool(name: name, arguments: args)
         let msg = SecretRedactor.redact((result.payload["message"] as? String) ?? (result.payload["status"] as? String) ?? "ok", secret: secret)
         continuation.yield(.toolResult(ToolResultEvent(callID: callID, name: name, outputSummary: msg, isError: result.isError)))
-        return CommandExecutionOutcome(observation: "\(name): \(msg)", doneText: nil, waitMS: result.isError ? 0 : waitMS)
+        return CommandExecutionOutcome(observation: "\(name): \(msg)", doneText: nil, waitMS: result.isError ? 0 : waitMS, isError: result.isError)
     }
 
     private func defaultSettleMS(for commands: [FastGUICommand]) -> Int {
@@ -451,40 +556,78 @@ public actor FastGUIBackend: AgentBackend {
             switch cmd {
             case .openURL: maxMS = max(maxMS, 1600)
             case .openApp: maxMS = max(maxMS, 600)
-            case .typeText(_, true): maxMS = max(maxMS, 900)
-            case .click, .pressKey, .scroll, .typeText(_, false): maxMS = max(maxMS, 350)
-            case .wait, .say, .done: break
+            case .typeText(_, true), .elementType(_, _, true): maxMS = max(maxMS, 900)
+            case .click, .drag, .pressKey, .scroll, .typeText(_, false), .elementPress, .elementType(_, _, false): maxMS = max(maxMS, 350)
+            case .move, .elementFocus: maxMS = max(maxMS, 150)
+            case .wait, .say, .done, .inspect: break
             }
         }
         return maxMS
     }
 
-    private func smartSettleAfterOpenURL() async {
-        // Give the browser a moment to switch/start loading, then poll AX text up to 3.0s total.
-        try? await Task.sleep(for: .milliseconds(1000))
-        let deadline = Date().addingTimeInterval(2.0)
-        while Date() < deadline && !Task.isCancelled && !cancelled {
-            let text = guiDriver.frontmostWindowText(maxChars: 600)
-            if text.count > 80 {
+    private func uiStateSignature() -> String {
+        let front = guiDriver.frontmostAppInfo()
+        let textPreview = guiDriver.frontmostWindowText(maxChars: 300)
+        return "\(front.appName)|\(front.windowTitle)|\(textPreview.hashValue)"
+    }
+
+    private func smartSettleAfterActions(_ commands: [FastGUICommand], previousSignature: String) async {
+        let openedURL = commands.contains { if case .openURL = $0 { return true }; return false }
+        let openedApp = commands.contains { if case .openApp = $0 { return true }; return false }
+        let minMS = openedURL ? 800 : (openedApp ? 350 : 220)
+        let maxMS = openedURL ? 3000 : (openedApp ? 1500 : 1000)
+
+        try? await Task.sleep(for: .milliseconds(minMS))
+        var waited = minMS
+        var lastSig = uiStateSignature()
+        while waited < maxMS && !Task.isCancelled && !cancelled {
+            let currentText = guiDriver.frontmostWindowText(maxChars: 600)
+            if lastSig != previousSignature && (!openedURL || currentText.count > 80) {
                 return
             }
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(for: .milliseconds(150))
+            waited += 150
+            let nextSig = uiStateSignature()
+            if nextSig != lastSig {
+                lastSig = nextSig
+                if !openedURL || currentText.count > 80 {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    return
+                }
+            }
         }
     }
 
     private func captureContextIfAvailable() async -> (textSummary: String, jpegBase64: String?) {
         let front = guiDriver.frontmostAppInfo()
         let windowText = guiDriver.frontmostWindowText(maxChars: 2400)
-        let textSection = windowText.isEmpty ? "" : "\nVisible page/window text:\n\(windowText)"
-        if guiDriver.isScreenCaptureGranted {
-            if case .success(let cap) = await guiDriver.captureScreen(windowPID: nil, maxWidth: 1280) {
-                let text = "Screen: \(Int(cap.screenWidth))x\(Int(cap.screenHeight)) pts | Frontmost app: \(cap.frontmostApp) | Window: \(cap.frontmostTitle)\(textSection)"
-                return (text, cap.jpegBase64)
-            }
+        let elements = guiDriver.frontmostElementTable(limit: 60)
+        self.latestElementTable = elements
+
+        var jpeg: String? = nil
+        var screenHeader: String
+        if guiDriver.isScreenCaptureGranted,
+           case .success(let cap) = await guiDriver.captureScreen(windowPID: nil, maxWidth: 1280) {
+            self.latestMapping = cap.mapping
+            self.latestImagePath = cap.imagePath
+            jpeg = cap.jpegBase64
+            screenHeader = "Screenshot: \(cap.width)x\(cap.height) px (display \(Int(cap.screenWidth))x\(Int(cap.screenHeight)) pts) | Frontmost app: \(cap.frontmostApp) | Window: \(cap.frontmostTitle)"
+        } else {
+            self.latestMapping = nil
+            self.latestImagePath = nil
+            let note = guiDriver.isScreenCaptureGranted ? "screenshot unavailable" : "Screen Recording not granted"
+            screenHeader = "Frontmost app: \(front.appName) | Window: \(front.windowTitle) | (\(note))"
         }
-        let note = guiDriver.isScreenCaptureGranted ? "screenshot unavailable" : "Screen Recording not granted"
-        let text = "Frontmost app: \(front.appName) | Window: \(front.windowTitle) | (\(note))\(textSection)"
-        return (text, nil)
+
+        var sections = [screenHeader]
+        let tableText = elements.promptTable(mapping: latestMapping)
+        if !tableText.isEmpty {
+            sections.append("Elements (#id role \"label\" [x, y]):\n\(tableText)")
+        }
+        if !windowText.isEmpty {
+            sections.append("Visible page/window text:\n\(windowText)")
+        }
+        return (sections.joined(separator: "\n\n"), jpeg)
     }
 
     private func pruneOldImages(keepLast: Int) {
@@ -658,6 +801,8 @@ private actor CommandQueueBox {
     private var flushedProse = ""
     private var doneText: String? = nil
     private var maxWaitMS = 0
+    private var hadSuccess = false
+    private var hadError = false
 
     func ingest(_ delta: String) -> [FastGUICommand] {
         parser.consume(delta)
@@ -667,9 +812,10 @@ private actor CommandQueueBox {
         rawText.append(delta)
     }
 
-    func record(command: FastGUICommand, observation: String, done: String?, waitMS: Int) {
+    func record(command: FastGUICommand, observation: String, done: String?, waitMS: Int, isError: Bool = false) {
         commands.append(command)
         observations.append(observation)
+        if isError { hadError = true } else { hadSuccess = true }
         if let done, doneText == nil {
             doneText = done
         }
@@ -692,11 +838,13 @@ private actor CommandQueueBox {
         flushedProse = ""
         doneText = nil
         maxWaitMS = 0
+        hadSuccess = false
+        hadError = false
     }
 
-    func snapshot() -> (rawText: String, commands: [FastGUICommand], observations: [String], doneText: String?, maxWaitMS: Int, prose: String) {
+    func snapshot() -> (rawText: String, commands: [FastGUICommand], observations: [String], doneText: String?, maxWaitMS: Int, prose: String, hadSuccess: Bool, hadError: Bool) {
         let res = parser.flush()
         let prose = !res.prose.isEmpty ? res.prose : flushedProse
-        return (rawText, commands, observations, doneText, maxWaitMS, prose)
+        return (rawText, commands, observations, doneText, maxWaitMS, prose, hadSuccess, hadError)
     }
 }

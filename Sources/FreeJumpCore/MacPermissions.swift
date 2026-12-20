@@ -137,6 +137,15 @@ public enum MacPermissionService {
         return status(for: kind)
     }
 
+    public static func accessibilityPaneDisplayName(
+        osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> String {
+        if osVersion.majorVersion > 27 || (osVersion.majorVersion == 27 && osVersion.minorVersion >= 2) {
+            return "Device Control and Data Access"
+        }
+        return "Accessibility"
+    }
+
     @MainActor
     public static func openSystemSettings(for kind: MacPermissionKind) {
         guard let url = URL(string: kind.settingsURLString) else { return }

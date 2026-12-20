@@ -107,7 +107,7 @@ struct FreeJumpApp: App {
 final class LaunchCoordinator: ObservableObject {
     private var started = false
     private var hotKey: GlobalHotKeyManager?
-    private var escapeKillSwitch: GlobalEscapeKillSwitch?
+    private var takeoverMonitor: GlobalTakeoverMonitor?
 
     func startIfNeeded(
         model: ChatWindowModel,
@@ -130,14 +130,20 @@ final class LaunchCoordinator: ObservableObject {
                 )
             }
         }
-        escapeKillSwitch = GlobalEscapeKillSwitch { [weak model] in
-            Task { @MainActor in
-                guard let model else { return }
-                if model.busy || model.pendingApproval != nil || model.pendingPermission != nil {
-                    model.stop()
+        takeoverMonitor = GlobalTakeoverMonitor(
+            isAgentActing: { [weak model] in
+                guard let model else { return false }
+                return model.busy && model.pendingApproval == nil && model.pendingPermission == nil
+            },
+            onEmergencyStop: { [weak model] in
+                Task { @MainActor in
+                    guard let model else { return }
+                    if model.busy || model.pendingApproval != nil || model.pendingPermission != nil {
+                        model.stop()
+                    }
                 }
             }
-        }
+        )
         floating.show(
             model: model,
             expanded: windows,
@@ -228,6 +234,11 @@ final class ChatWindowModel: ObservableObject {
                 guard let self else { return false }
                 return await MainActor.run {
                     self.defaultPermissionMode == .auto
+                }
+            },
+            onVisualFeedback: { point, label in
+                Task { @MainActor in
+                    TargetOverlayController.shared.showAction(quartzPoint: point, label: label)
                 }
             }
         )

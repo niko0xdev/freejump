@@ -38,19 +38,22 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
     private let guiDriver: any MacGUIDriver
     private let generationProvider: @Sendable () async -> UInt64
     private let autoApproveSafeActionsProvider: @Sendable () async -> Bool
+    private let onVisualFeedback: (@Sendable (_ point: (Double, Double)?, _ label: String) -> Void)?
 
     public init(
         scope: WindowScopeManager,
         approvalGate: ApprovalGate,
         guiDriver: any MacGUIDriver = LiveMacGUIDriver(),
         generationProvider: @escaping @Sendable () async -> UInt64,
-        autoApproveSafeActionsProvider: @escaping @Sendable () async -> Bool = { false }
+        autoApproveSafeActionsProvider: @escaping @Sendable () async -> Bool = { false },
+        onVisualFeedback: (@Sendable (_ point: (Double, Double)?, _ label: String) -> Void)? = nil
     ) {
         self.scope = scope
         self.approvalGate = approvalGate
         self.guiDriver = guiDriver
         self.generationProvider = generationProvider
         self.autoApproveSafeActionsProvider = autoApproveSafeActionsProvider
+        self.onVisualFeedback = onVisualFeedback
     }
 
     private func approveOrAutoApprove(
@@ -251,6 +254,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let outcome = guiDriver.openApp(name: appName)
+            if !outcome.isError { onVisualFeedback?(nil, "Open \(appName)") }
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
 
         case .openURL(let urlString, let appName):
@@ -276,6 +280,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let outcome = guiDriver.openURL(url, appName: appName)
+            if !outcome.isError { onVisualFeedback?(nil, "Open \(url.host ?? "URL")") }
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
 
         case .captureScreen(let windowRef, let maxWidth):
@@ -321,6 +326,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let outcome = guiDriver.click(x: x, y: y, button: button, clicks: clicks)
+            if !outcome.isError { onVisualFeedback?((x, y), clicks == 2 ? "Double click" : (button == "right" ? "Right click" : "Click")) }
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
 
         case .typeText(let text, let submit):
@@ -385,8 +391,102 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let outcome = guiDriver.scroll(x: x, y: y, dx: dx, dy: dy)
+            if !outcome.isError { onVisualFeedback?((x, y), "Scroll") }
+            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+
+        case .drag(let x1, let y1, let x2, let y2):
+            let startGen = await generationProvider()
+            let front = guiDriver.frontmostAppInfo()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: front.appName.isEmpty ? "Screen" : front.appName,
+                windowTitle: front.windowTitle,
+                operationLabel: "Drag (\(Int(x1)), \(Int(y1))) → (\(Int(x2)), \(Int(y2)))"
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let outcome = guiDriver.drag(x1: x1, y1: y1, x2: x2, y2: y2)
+            if !outcome.isError { onVisualFeedback?((x2, y2), "Drag") }
+            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+
+        case .moveMouse(let x, let y):
+            let startGen = await generationProvider()
+            let front = guiDriver.frontmostAppInfo()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: front.appName.isEmpty ? "Screen" : front.appName,
+                windowTitle: front.windowTitle,
+                operationLabel: "Move mouse (\(Int(x)), \(Int(y)))"
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let outcome = guiDriver.moveMouse(x: x, y: y)
+            if !outcome.isError { onVisualFeedback?((x, y), "Move") }
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
         }
+    }
+
+    /// Executes a numbered actionable element command (`click #N`, `press #N`, `focus #N`, `type #N "text"`)
+    /// through the same Smart Auto-Approval / one-use ApprovalGate and visual feedback pipeline.
+    public func executeElementAction(
+        id: Int,
+        action: ElementActionKind,
+        element: ActionableElement?
+    ) async -> (isError: Bool, payload: [String: Any]) {
+        guard let element else {
+            return (true, ["status": "refused", "error": "stale_element_ref", "message": "Element #\(id) is not in the latest element table."])
+        }
+        let startGen = await generationProvider()
+        let syntheticCall: ValidatedMacToolCall
+        let opLabel: String
+        let exactText: String?
+        switch action {
+        case .press:
+            syntheticCall = .press(elementRef: "el_table_\(id)")
+            opLabel = "Press #\(id) \(element.shortRole)"
+            exactText = nil
+        case .focus:
+            syntheticCall = .press(elementRef: "el_table_\(id)")
+            opLabel = "Focus #\(id) \(element.shortRole)"
+            exactText = nil
+        case .type(let text, let submit):
+            syntheticCall = .typeText(text: text, submit: submit)
+            opLabel = submit ? "Type into #\(id) and press Return" : "Type into #\(id)"
+            exactText = text
+        }
+        let front = guiDriver.frontmostAppInfo()
+        let decision = await approveOrAutoApprove(
+            generation: startGen,
+            call: syntheticCall,
+            appName: front.appName.isEmpty ? "Screen" : front.appName,
+            windowTitle: front.windowTitle,
+            elementRole: element.role,
+            elementLabel: element.label,
+            operationLabel: opLabel,
+            exactText: exactText
+        )
+        guard decision == .approved else {
+            return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+        }
+        guard await generationProvider() == startGen else {
+            return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+        }
+        let outcome = guiDriver.actOnElement(id: id, action: action)
+        if !outcome.isError {
+            let short = element.label.isEmpty ? "#\(id)" : "#\(id) \(element.label.prefix(18))"
+            onVisualFeedback?((element.centerX, element.centerY), short)
+        }
+        return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
     }
 
     private static func decisionMessage(_ decision: MacApprovalDecision) -> String {

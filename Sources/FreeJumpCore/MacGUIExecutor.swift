@@ -13,6 +13,7 @@ public struct ScreenCaptureResult: Equatable, Sendable {
     public let frontmostApp: String
     public let frontmostTitle: String
     public let imagePath: String
+    public let mapping: ScreenMapping
 
     public init(
         jpegBase64: String,
@@ -22,7 +23,8 @@ public struct ScreenCaptureResult: Equatable, Sendable {
         screenHeight: Double,
         frontmostApp: String,
         frontmostTitle: String,
-        imagePath: String
+        imagePath: String,
+        mapping: ScreenMapping? = nil
     ) {
         self.jpegBase64 = jpegBase64
         self.width = width
@@ -32,6 +34,14 @@ public struct ScreenCaptureResult: Equatable, Sendable {
         self.frontmostApp = frontmostApp
         self.frontmostTitle = frontmostTitle
         self.imagePath = imagePath
+        self.mapping = mapping ?? ScreenMapping(
+            shotWidth: width,
+            shotHeight: height,
+            displayOriginX: 0,
+            displayOriginY: 0,
+            displayWidthPt: screenWidth,
+            displayHeightPt: screenHeight
+        )
     }
 }
 
@@ -53,11 +63,29 @@ public protocol MacGUIDriver: AnyObject, Sendable {
     func typeText(_ text: String, submit: Bool) -> VerifiedActionOutcome
     func pressKey(combo: String) -> VerifiedActionOutcome
     func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome
+    func drag(x1: Double, y1: Double, x2: Double, y2: Double) -> VerifiedActionOutcome
+    func moveMouse(x: Double, y: Double) -> VerifiedActionOutcome
     func frontmostWindowText(maxChars: Int) -> String
+    func frontmostElementTable(limit: Int) -> ActionableElementSnapshot
+    func actOnElement(id: Int, action: ElementActionKind) -> VerifiedActionOutcome
+    func cropInspectRegion(imagePath: String, x: Int, y: Int, w: Int, h: Int) -> String?
 }
 
 public extension MacGUIDriver {
+    func drag(x1: Double, y1: Double, x2: Double, y2: Double) -> VerifiedActionOutcome {
+        .refused(reason: "Drag not supported by driver.")
+    }
+    func moveMouse(x: Double, y: Double) -> VerifiedActionOutcome {
+        .refused(reason: "Move mouse not supported by driver.")
+    }
     func frontmostWindowText(maxChars: Int = 2400) -> String { "" }
+    func frontmostElementTable(limit: Int = 60) -> ActionableElementSnapshot {
+        ActionableElementSnapshot(appName: "", windowTitle: "", elements: [], truncated: false)
+    }
+    func actOnElement(id: Int, action: ElementActionKind) -> VerifiedActionOutcome {
+        .refused(reason: "Element actions not supported by driver.")
+    }
+    func cropInspectRegion(imagePath: String, x: Int, y: Int, w: Int, h: Int) -> String? { nil }
 }
 
 /// Native macOS GUI driver using NSWorkspace, ScreenCaptureKit, and CGEvent.
@@ -105,6 +133,9 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         "f4": 118, "end": 119, "f2": 120, "pagedown": 121, "f1": 122,
         "left": 123, "right": 124, "down": 125, "up": 126
     ]
+
+    private let elementLock = NSLock()
+    private var cachedElements: [Int: (element: AXUIElement, snapshot: ActionableElement, appName: String, bundleID: String?)] = [:]
 
     public init() {}
 
@@ -337,15 +368,26 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             _ = chmod(imagePath, 0o600)
 
             let screenSize = NSScreen.main?.frame.size ?? CGSize(width: logicalWidth, height: logicalHeight)
+            let displayWidth = Double(windowPID == nil ? screenSize.width : logicalWidth)
+            let displayHeight = Double(windowPID == nil ? screenSize.height : logicalHeight)
+            let mapping = ScreenMapping(
+                shotWidth: outWidth,
+                shotHeight: outHeight,
+                displayOriginX: 0,
+                displayOriginY: 0,
+                displayWidthPt: displayWidth,
+                displayHeightPt: displayHeight
+            )
             return .success(ScreenCaptureResult(
                 jpegBase64: jpegData.base64EncodedString(),
                 width: outWidth,
                 height: outHeight,
-                screenWidth: Double(windowPID == nil ? screenSize.width : logicalWidth),
-                screenHeight: Double(windowPID == nil ? screenSize.height : logicalHeight),
+                screenWidth: displayWidth,
+                screenHeight: displayHeight,
                 frontmostApp: front.appName,
                 frontmostTitle: front.windowTitle,
-                imagePath: imagePath
+                imagePath: imagePath,
+                mapping: mapping
             ))
         } catch {
             return .failure(.captureFailed)
@@ -371,6 +413,10 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
               let moveEvent = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: mouseButton) else {
             return .refused(reason: "Could not create macOS pointer event.")
         }
+        InjectedInputTracker.shared.begin()
+        defer { InjectedInputTracker.shared.end() }
+
+        InjectedInputTracker.tag(moveEvent)
         moveEvent.post(tap: .cghidEventTap)
         usleep(12_000)
 
@@ -381,6 +427,8 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             }
             down.setIntegerValueField(.mouseEventClickState, value: Int64(state))
             up.setIntegerValueField(.mouseEventClickState, value: Int64(state))
+            InjectedInputTracker.tag(down)
+            InjectedInputTracker.tag(up)
             down.post(tap: .cghidEventTap)
             usleep(18_000)
             up.post(tap: .cghidEventTap)
@@ -406,6 +454,9 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return .refused(reason: "Could not create macOS keyboard event source.")
         }
 
+        InjectedInputTracker.shared.begin()
+        defer { InjectedInputTracker.shared.end() }
+
         let utf16 = Array(text.utf16)
         let chunkSize = 16
         var offset = 0
@@ -420,6 +471,8 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 down.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: buf.baseAddress)
                 up.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: buf.baseAddress)
             }
+            InjectedInputTracker.tag(down)
+            InjectedInputTracker.tag(up)
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
             offset = end
@@ -434,6 +487,8 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                   let enterUp = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false) else {
                 return .uncertain(reason: "Typed text, but failed to press Return.")
             }
+            InjectedInputTracker.tag(enterDown)
+            InjectedInputTracker.tag(enterUp)
             enterDown.post(tap: .cghidEventTap)
             enterUp.post(tap: .cghidEventTap)
         }
@@ -472,8 +527,13 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
             return .refused(reason: "Could not create keyboard events.")
         }
+        InjectedInputTracker.shared.begin()
+        defer { InjectedInputTracker.shared.end() }
+
         down.flags = flags
         up.flags = flags
+        InjectedInputTracker.tag(down)
+        InjectedInputTracker.tag(up)
         down.post(tap: .cghidEventTap)
         usleep(12_000)
         up.post(tap: .cghidEventTap)
@@ -610,9 +670,310 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
               ) else {
             return .refused(reason: "Could not create scroll event.")
         }
+        InjectedInputTracker.shared.begin()
+        defer { InjectedInputTracker.shared.end() }
+
+        InjectedInputTracker.tag(move)
+        InjectedInputTracker.tag(scrollEv)
         move.post(tap: .cghidEventTap)
         scrollEv.post(tap: .cghidEventTap)
         return .verified(detail: "Scrolled (\(dx), \(dy)) at (\(Int(x)), \(Int(y))).")
+    }
+
+    public func drag(x1: Double, y1: Double, x2: Double, y2: Double) -> VerifiedActionOutcome {
+        guard isAccessibilityTrusted else {
+            return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
+        }
+        let start = CGPoint(x: x1, y: y1)
+        let end = CGPoint(x: x2, y: y2)
+        if let blocker = windowOwnerBlocking(at: start) ?? windowOwnerBlocking(at: end) {
+            return .refused(reason: blocker)
+        }
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: .left),
+              let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left) else {
+            return .refused(reason: "Could not create drag pointer events.")
+        }
+
+        InjectedInputTracker.shared.begin()
+        defer { InjectedInputTracker.shared.end() }
+
+        InjectedInputTracker.tag(move)
+        InjectedInputTracker.tag(down)
+        move.post(tap: .cghidEventTap)
+        usleep(12_000)
+        down.post(tap: .cghidEventTap)
+        usleep(18_000)
+
+        let steps = 10
+        for step in 1...steps {
+            let t = Double(step) / Double(steps)
+            let pt = CGPoint(x: x1 + (x2 - x1) * t, y: y1 + (y2 - y1) * t)
+            if let dragEv = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: pt, mouseButton: .left) {
+                InjectedInputTracker.tag(dragEv)
+                dragEv.post(tap: .cghidEventTap)
+            }
+            usleep(8_000)
+        }
+
+        InjectedInputTracker.tag(up)
+        up.post(tap: .cghidEventTap)
+        return .verified(detail: "Dragged from (\(Int(x1)), \(Int(y1))) to (\(Int(x2)), \(Int(y2))).")
+    }
+
+    public func moveMouse(x: Double, y: Double) -> VerifiedActionOutcome {
+        guard isAccessibilityTrusted else {
+            return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
+        }
+        let point = CGPoint(x: x, y: y)
+        if let blocker = windowOwnerBlocking(at: point, allowOwnWindow: true) {
+            return .refused(reason: blocker)
+        }
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else {
+            return .refused(reason: "Could not create move event.")
+        }
+        InjectedInputTracker.shared.begin()
+        defer { InjectedInputTracker.shared.end() }
+        InjectedInputTracker.tag(move)
+        move.post(tap: .cghidEventTap)
+        return .verified(detail: "Moved mouse to (\(Int(x)), \(Int(y))).")
+    }
+
+    public func frontmostElementTable(limit: Int = 60) -> ActionableElementSnapshot {
+        guard isAccessibilityTrusted, limit > 0 else {
+            clearElementCache()
+            return ActionableElementSnapshot(appName: "", windowTitle: "", elements: [], truncated: false)
+        }
+        guard let app = NSWorkspace.shared.frontmostApplication else {
+            clearElementCache()
+            return ActionableElementSnapshot(appName: "", windowTitle: "", elements: [], truncated: false)
+        }
+        let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
+        let bundleID = app.bundleIdentifier
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleID, appName: appName) || app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            clearElementCache()
+            return ActionableElementSnapshot(appName: appName, windowTitle: "", elements: [], truncated: false)
+        }
+
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        _ = AXUIElementSetMessagingTimeout(root, 0.2)
+        _ = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+
+        var targetWindow: AXUIElement?
+        var focusedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
+           let focused = focusedRef, CFGetTypeID(focused) == AXUIElementGetTypeID() {
+            targetWindow = (focused as! AXUIElement)
+        } else {
+            var winsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &winsRef) == .success,
+               let wins = winsRef as? [AXUIElement], let first = wins.first {
+                targetWindow = first
+            }
+        }
+        guard let window = targetWindow else {
+            clearElementCache()
+            return ActionableElementSnapshot(appName: appName, windowTitle: "", elements: [], truncated: false)
+        }
+        var titleRef: CFTypeRef?
+        let windowTitle = (AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &titleRef) == .success ? (titleRef as? String) : nil) ?? ""
+
+        let attrs = [
+            kAXRoleAttribute,
+            kAXSubroleAttribute,
+            kAXTitleAttribute,
+            kAXDescriptionAttribute,
+            kAXValueAttribute,
+            kAXEnabledAttribute,
+            kAXPositionAttribute,
+            kAXSizeAttribute,
+            kAXChildrenAttribute
+        ] as CFArray
+
+        var queue: [AXUIElement] = [window]
+        var seen = 0
+        var items: [ActionableElement] = []
+        var nextCache: [Int: (element: AXUIElement, snapshot: ActionableElement, appName: String, bundleID: String?)] = [:]
+        var truncated = false
+        let maxVisited = 650
+
+        while !queue.isEmpty && seen < maxVisited {
+            let el = queue.removeFirst()
+            seen += 1
+            var valsRef: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(el, attrs, [], &valsRef) == .success,
+                  let arr = valsRef as? [AnyObject], arr.count == 9 else {
+                continue
+            }
+            let role = (arr[0] as? String) ?? ""
+            let subrole = (arr[1] as? String) ?? ""
+            // STRICT: Never list password fields or anything beneath them.
+            if subrole == kAXSecureTextFieldSubrole || role == kAXSecureTextFieldSubrole {
+                continue
+            }
+
+            if ActionableElementSnapshot.actionableRoles.contains(role),
+               let frame = extractRect(posObj: arr[6], sizeObj: arr[7]),
+               frame.width >= 6, frame.height >= 6 {
+                let title = (arr[2] as? String) ?? ""
+                let desc = (arr[3] as? String) ?? ""
+                let label = (title.isEmpty ? desc : title)
+                    .components(separatedBy: .whitespacesAndNewlines)
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                let valStr = (arr[4] as? String)?
+                    .components(separatedBy: .whitespacesAndNewlines)
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                let isEnabled = (arr[5] as? Bool) ?? true
+
+                // Skip anonymous layout rows/cells with no label or value.
+                if !label.isEmpty || (valStr?.isEmpty == false) || role == "AXTextField" || role == "AXSearchField" || role == "AXTextArea" {
+                    let nextID = items.count + 1
+                    let item = ActionableElement(
+                        id: nextID,
+                        role: role,
+                        label: label,
+                        value: valStr,
+                        centerX: Double(frame.midX),
+                        centerY: Double(frame.midY),
+                        width: Double(frame.width),
+                        height: Double(frame.height),
+                        enabled: isEnabled
+                    )
+                    items.append(item)
+                    nextCache[nextID] = (element: el, snapshot: item, appName: appName, bundleID: bundleID)
+                    if items.count >= limit {
+                        truncated = !queue.isEmpty
+                        break
+                    }
+                }
+            }
+
+            if let children = arr[8] as? [AXUIElement] {
+                for child in children {
+                    queue.append(child)
+                }
+            }
+        }
+        if !queue.isEmpty && items.count < limit {
+            truncated = true
+        }
+
+        elementLock.lock()
+        cachedElements = nextCache
+        elementLock.unlock()
+
+        return ActionableElementSnapshot(appName: appName, windowTitle: windowTitle, elements: items, truncated: truncated)
+    }
+
+    public func actOnElement(id: Int, action: ElementActionKind) -> VerifiedActionOutcome {
+        guard isAccessibilityTrusted else {
+            return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
+        }
+        elementLock.lock()
+        let entry = cachedElements[id]
+        elementLock.unlock()
+        guard let entry else {
+            return .refused(reason: "Element #\(id) is missing or expired from the latest table.")
+        }
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: entry.bundleID, appName: entry.appName) {
+            return .refused(reason: "Refused to interact with blocked password manager app: \(entry.appName).")
+        }
+        var subroleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(entry.element, kAXSubroleAttribute as CFString, &subroleRef) == .success,
+           (subroleRef as? String) == kAXSecureTextFieldSubrole {
+            return .refused(reason: "Refused to interact with a secure text field.")
+        }
+
+        switch action {
+        case .press:
+            let err = AXUIElementPerformAction(entry.element, kAXPressAction as CFString)
+            if err == .success {
+                return .verified(detail: "Pressed #\(id) (\(entry.snapshot.shortRole) \"\(entry.snapshot.label)\").")
+            }
+            // Fallback to center click for Electron/Slack/Chrome elements that reject AXPress.
+            return click(x: entry.snapshot.centerX, y: entry.snapshot.centerY, button: "left", clicks: 1)
+
+        case .focus:
+            let err = AXUIElementSetAttributeValue(entry.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            if err == .success {
+                return .verified(detail: "Focused #\(id) (\(entry.snapshot.shortRole) \"\(entry.snapshot.label)\").")
+            }
+            return click(x: entry.snapshot.centerX, y: entry.snapshot.centerY, button: "left", clicks: 1)
+
+        case .type(let text, let submit):
+            _ = AXUIElementSetAttributeValue(entry.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            let focusClick = click(x: entry.snapshot.centerX, y: entry.snapshot.centerY, button: "left", clicks: 1)
+            if case .refused = focusClick {
+                return focusClick
+            }
+            usleep(60_000)
+            return typeText(text, submit: submit)
+        }
+    }
+
+    public func cropInspectRegion(imagePath: String, x: Int, y: Int, w: Int, h: Int) -> String? {
+        guard w > 0, h > 0,
+              let data = try? Data(contentsOf: URL(fileURLWithPath: imagePath)),
+              let nsImage = NSImage(data: data),
+              let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        let imgW = cgImage.width
+        let imgH = cgImage.height
+        let cx = max(0, min(x, imgW - 1))
+        let cy = max(0, min(y, imgH - 1))
+        let cw = max(16, min(w, imgW - cx))
+        let ch = max(16, min(h, imgH - cy))
+        guard let cropped = cgImage.cropping(to: CGRect(x: cx, y: cy, width: cw, height: ch)) else {
+            return nil
+        }
+        // Upscale up to 2× (capped at 1280px) so small UI text becomes sharp for inspection.
+        let maxEdge = 1280.0
+        let scale = min(2.0, maxEdge / max(Double(cw), Double(ch)))
+        let outW = max(1, Int((Double(cw) * scale).rounded()))
+        let outH = max(1, Int((Double(ch) * scale).rounded()))
+        guard let ctx = CGContext(
+            data: nil,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: outW, height: outH))
+        guard let scaled = ctx.makeImage(),
+              let jpeg = NSBitmapImageRep(cgImage: scaled).representation(using: .jpeg, properties: [.compressionFactor: 0.78]) else {
+            return nil
+        }
+        return jpeg.base64EncodedString()
+    }
+
+    private func clearElementCache() {
+        elementLock.lock()
+        cachedElements = [:]
+        elementLock.unlock()
+    }
+
+    private func extractRect(posObj: AnyObject, sizeObj: AnyObject) -> CGRect? {
+        guard CFGetTypeID(posObj) == AXValueGetTypeID(),
+              CFGetTypeID(sizeObj) == AXValueGetTypeID() else {
+            return nil
+        }
+        var pt = CGPoint.zero
+        var sz = CGSize.zero
+        guard AXValueGetValue(posObj as! AXValue, .cgPoint, &pt),
+              AXValueGetValue(sizeObj as! AXValue, .cgSize, &sz) else {
+            return nil
+        }
+        return CGRect(origin: pt, size: sz)
     }
 
     private func windowOwnerBlocking(at point: CGPoint, allowOwnWindow: Bool = false) -> String? {

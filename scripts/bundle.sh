@@ -94,12 +94,12 @@ else
     case "$identity" in
         "Developer ID Application: "*)
             /usr/bin/codesign --force --options runtime --timestamp --sign "$identity" "$temp/Contents/MacOS/FreeJumpMCP"
-            /usr/bin/codesign --force --options runtime --timestamp --sign "$identity" "$temp"
-            echo "Signature: Developer ID Application (Hardened Runtime, timestamped)"
+            /usr/bin/codesign --force --options runtime --timestamp --entitlements "$root/Resources/FreeJump.entitlements" --sign "$identity" "$temp"
+            echo "Signature: Developer ID Application (Hardened Runtime, timestamped, entitled)"
             ;;
         "Apple Development: "*)
             /usr/bin/codesign --force --sign "$identity" --timestamp=none "$temp/Contents/MacOS/FreeJumpMCP"
-            /usr/bin/codesign --force --sign "$identity" --timestamp=none "$temp"
+            /usr/bin/codesign --force --entitlements "$root/Resources/FreeJump.entitlements" --sign "$identity" --timestamp=none "$temp"
             echo "Signature: Apple Development (not notarized)"
             ;;
         *)

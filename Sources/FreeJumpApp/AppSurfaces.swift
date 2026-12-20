@@ -4,9 +4,28 @@ import FreeJumpCore
 import SwiftUI
 
 /// Borderless floating panel for the Skydive-style sticky Composer pill.
+/// Excluded from ScreenCaptureKit (`sharingType = .none`) and ignores injected events
+/// posted by FreeJump itself so the agent can never click its own approval buttons or pill.
 final class FloatingComposerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if Self.isInputEvent(event.type) && InjectedInputTracker.isInjected(event.cgEvent) {
+            return
+        }
+        super.sendEvent(event)
+    }
+
+    private static func isInputEvent(_ type: NSEvent.EventType) -> Bool {
+        switch type {
+        case .keyDown, .keyUp, .flagsChanged,
+             .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 /// AppKit drag handle overlay that lets users drag the floating pill to any position
@@ -315,6 +334,7 @@ final class FloatingComposerController: ObservableObject {
             win.isMovableByWindowBackground = true
             win.hidesOnDeactivate = false
             win.isReleasedWhenClosed = false
+            win.sharingType = .none
             panel = win
 
             moveObserver = NotificationCenter.default.addObserver(
@@ -506,25 +526,35 @@ struct SurfaceLifecycle: NSViewRepresentable {
     }
 }
 
-/// Global emergency kill-switch: pressing Escape twice within 0.8s stops any running turn.
-final class GlobalEscapeKillSwitch {
-    private var globalMonitor: Any?
-    private var localMonitor: Any?
+/// Global human-takeover & emergency kill-switch monitor (Skydive / FreeFall-style):
+/// - Pressing Escape twice within 0.8s immediately stops any running turn.
+/// - Clicking outside FreeJump's own windows while the agent is acting (and not our own injected event)
+///   immediately yields control back to the human.
+final class GlobalTakeoverMonitor {
+    private var globalKeyMonitor: Any?
+    private var localKeyMonitor: Any?
+    private var globalMouseMonitor: Any?
     private var lastEscapeAt: Date?
+    private let isAgentActing: () -> Bool
     private let onEmergencyStop: () -> Void
 
-    init(onEmergencyStop: @escaping () -> Void) {
+    init(isAgentActing: @escaping () -> Bool, onEmergencyStop: @escaping () -> Void) {
+        self.isAgentActing = isAgentActing
         self.onEmergencyStop = onEmergencyStop
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            self?.handle(event)
+        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.handleKey(event)
         }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            self?.handle(event)
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.handleKey(event)
             return event
+        }
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            self?.handleGlobalMouseDown(event)
         }
     }
 
-    private func handle(_ event: NSEvent) {
+    private func handleKey(_ event: NSEvent) {
+        guard !InjectedInputTracker.isInjected(event.cgEvent) else { return }
         guard event.keyCode == 53 else { return } // Escape
         let now = Date()
         if let last = lastEscapeAt, now.timeIntervalSince(last) <= 0.8 {
@@ -537,8 +567,24 @@ final class GlobalEscapeKillSwitch {
         }
     }
 
+    private func handleGlobalMouseDown(_ event: NSEvent) {
+        guard !InjectedInputTracker.shared.isPosting,
+              !InjectedInputTracker.isInjected(event.cgEvent) else {
+            return
+        }
+        // Only treat physical clicks outside FreeJump's own windows as human takeover.
+        let loc = NSEvent.mouseLocation
+        let hitOwnWindow = NSApp.windows.contains { $0.isVisible && $0.frame.contains(loc) }
+        guard !hitOwnWindow else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isAgentActing() else { return }
+            self.onEmergencyStop()
+        }
+    }
+
     deinit {
-        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
-        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        if let globalKeyMonitor { NSEvent.removeMonitor(globalKeyMonitor) }
+        if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
+        if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
     }
 }

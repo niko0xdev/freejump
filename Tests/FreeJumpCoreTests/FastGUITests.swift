@@ -13,6 +13,10 @@ final class MockMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     var typedTexts: [(String, Bool)] = []
     var pressedKeys: [String] = []
     var scrolls: [(Double, Double, Int, Int)] = []
+    var drags: [(Double, Double, Double, Double)] = []
+    var moves: [(Double, Double)] = []
+    var elementTable = ActionableElementSnapshot(appName: "", windowTitle: "", elements: [], truncated: false)
+    var elementActions: [(Int, ElementActionKind)] = []
     var captureResult: Result<ScreenCaptureResult, MacGUIError> = .success(
         ScreenCaptureResult(
             jpegBase64: "AAAA",
@@ -40,6 +44,9 @@ final class MockMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         captureResult
     }
     func click(x: Double, y: Double, button: String, clicks: Int) -> VerifiedActionOutcome {
+        guard isAccessibilityTrusted else {
+            return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
+        }
         self.clicks.append((x, y, button, clicks))
         return .verified(detail: "Clicked")
     }
@@ -54,6 +61,21 @@ final class MockMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome {
         scrolls.append((x, y, dx, dy))
         return .verified(detail: "Scrolled")
+    }
+    func drag(x1: Double, y1: Double, x2: Double, y2: Double) -> VerifiedActionOutcome {
+        drags.append((x1, y1, x2, y2))
+        return .verified(detail: "Dragged")
+    }
+    func moveMouse(x: Double, y: Double) -> VerifiedActionOutcome {
+        moves.append((x, y))
+        return .verified(detail: "Moved")
+    }
+    func frontmostElementTable(limit: Int) -> ActionableElementSnapshot {
+        elementTable
+    }
+    func actOnElement(id: Int, action: ElementActionKind) -> VerifiedActionOutcome {
+        elementActions.append((id, action))
+        return .verified(detail: "Acted on #\(id)")
     }
 }
 
@@ -107,6 +129,207 @@ struct FastGUITests {
         #expect(mlParser.consume("done \"Đã mở Chrome và check giá BTC:\n- **Giá**: 1,215,216,427 VND\n").isEmpty)
         let doneCmds = mlParser.consume("- **24h**: -0.83%\"\n")
         #expect(doneCmds == [.done("Đã mở Chrome và check giá BTC:\n- **Giá**: 1,215,216,427 VND\n- **24h**: -0.83%")])
+
+        // Element commands, hover, drag, and inspect zoom.
+        var adv = FastGUICommandParser()
+        let advCmds = adv.consume("click #3\npress #2\nfocus #1\ntype #4 \"hello\\n\"\nmove 100 200\ndrag 10 20 300 400\ninspect 100 100 400 300\n")
+        #expect(advCmds == [
+            .elementPress(id: 3),
+            .elementPress(id: 2),
+            .elementFocus(id: 1),
+            .elementType(id: 4, text: "hello", submit: true),
+            .move(x: 100, y: 200),
+            .drag(x1: 10, y1: 20, x2: 300, y2: 400),
+            .inspect(x: 100, y: 100, w: 400, h: 300)
+        ])
+    }
+
+    @Test("ScreenMapping accurately maps ultrawide screenshot pixels to logical points and back")
+    func screenMappingAccuracy() throws {
+        let mapping = ScreenMapping(
+            shotWidth: 1280,
+            shotHeight: 525,
+            displayOriginX: 0,
+            displayOriginY: 0,
+            displayWidthPt: 2560,
+            displayHeightPt: 1050
+        )
+        let global = mapping.toGlobal(shotX: 640, shotY: 262)
+        #expect(global.x == 1281.0)
+        #expect(global.y == 525.0)
+        let shot = try #require(mapping.toShot(globalX: 1280, globalY: 525))
+        #expect(shot.x == 640)
+        #expect(shot.y == 262)
+        let delta = mapping.scaleDelta(dx: 100, dy: 50)
+        #expect(delta.dx == 200)
+        #expect(delta.dy == 100)
+        // Zero dimensions fall through safely without crashing.
+        let zero = ScreenMapping(shotWidth: 0, shotHeight: 0, displayWidthPt: 1440, displayHeightPt: 900)
+        #expect(zero.toGlobal(shotX: 12, shotY: 34) == (12, 34))
+    }
+
+    @Test("ActionableElementSnapshot formats numbered table with mapped coordinates")
+    func elementTableFormatting() {
+        let snap = ActionableElementSnapshot(
+            appName: "Slack",
+            windowTitle: "#general",
+            elements: [
+                ActionableElement(id: 1, role: "AXSearchField", label: "Search Slack", centerX: 500, centerY: 100, width: 300, height: 32),
+                ActionableElement(id: 2, role: "AXButton", label: "Delete", centerX: 1000, centerY: 200, width: 80, height: 28)
+            ]
+        )
+        let mapping = ScreenMapping(shotWidth: 1280, shotHeight: 525, displayWidthPt: 2560, displayHeightPt: 1050)
+        let table = snap.promptTable(mapping: mapping)
+        #expect(table.contains("#1 search \"Search Slack\" [250, 50]"))
+        #expect(table.contains("#2 button \"Delete\" [500, 100]"))
+        #expect(snap.element(id: 2)?.label == "Delete")
+    }
+
+    @Test("FastGUIBackend maps screenshot clicks, executes #N element actions, and guards sensitive labels")
+    func elementAndMappedClickExecution() async throws {
+        let gui = MockMacGUIDriver()
+        gui.captureResult = .success(
+            ScreenCaptureResult(
+                jpegBase64: "AAAA",
+                width: 1280,
+                height: 525,
+                screenWidth: 2560,
+                screenHeight: 1050,
+                frontmostApp: "Slack",
+                frontmostTitle: "#general",
+                imagePath: "/tmp/mock.jpg"
+            )
+        )
+        gui.elementTable = ActionableElementSnapshot(
+            appName: "Slack",
+            windowTitle: "#general",
+            elements: [
+                ActionableElement(id: 2, role: "AXTextField", label: "Message", centerX: 900, centerY: 800, width: 500, height: 40),
+                ActionableElement(id: 5, role: "AXButton", label: "Delete", centerX: 1200, centerY: 400, width: 80, height: 28)
+            ]
+        )
+        let scope = WindowScopeManager(driver: MockWindowScopeDriver())
+        let gate = ApprovalGate(timeoutSeconds: 0.25)
+        let executor = VerifiedActionExecutor(
+            scope: scope,
+            approvalGate: gate,
+            guiDriver: gui,
+            generationProvider: { 1 },
+            autoApproveSafeActionsProvider: { true }
+        )
+        let provider = DiscoveredAPIProvider(
+            sourceLabel: "Test",
+            protocolKind: .anthropicMessages,
+            baseURLString: "https://example.com/v1",
+            model: "test-model",
+            authMode: .bearer,
+            secret: "sk-test"
+        )
+        actor Counter {
+            var n = 0
+            func next() -> Int { n += 1; return n }
+        }
+        let counter = Counter()
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: gui,
+            provider: provider,
+            maxSteps: 3,
+            actionSettleOverride: { _ in 5 },
+            streamTransport: { _, onDelta in
+                let step = await counter.next()
+                if step == 1 {
+                    // Scaled shot click (640, 262) on 1280x525 -> global (1281, 525), plus safe #2 type.
+                    await onDelta("click 640 262\ntype #2 \"BTC\\n\"\n")
+                } else {
+                    await onDelta("press #5\ndone \"checked\"\n")
+                }
+            }
+        )
+        var collected: [AgentEvent] = []
+        let stream = backend.events
+        let reader = Task {
+            for await ev in stream {
+                collected.append(ev)
+                if case .terminal = ev { break }
+            }
+        }
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "test"))
+        await reader.value
+
+        #expect(gui.clicks.count == 1)
+        #expect(gui.clicks[0].0 == 1281.0)
+        #expect(gui.clicks[0].1 == 525.0)
+        #expect(gui.elementActions.count == 1)
+        #expect(gui.elementActions[0].0 == 2)
+        // Sensitive #5 ("Delete") timed out without auto-executing!
+        #expect(!gui.elementActions.contains { $0.0 == 5 })
+    }
+
+    @Test("FastGUIBackend stops cleanly after 3 consecutive all-refused steps")
+    func stuckRefusalGuard() async throws {
+        let gui = MockMacGUIDriver()
+        gui.isAccessibilityTrusted = false
+        let scope = WindowScopeManager(driver: MockWindowScopeDriver())
+        let gate = ApprovalGate(timeoutSeconds: 1)
+        let executor = VerifiedActionExecutor(
+            scope: scope,
+            approvalGate: gate,
+            guiDriver: gui,
+            generationProvider: { 1 },
+            autoApproveSafeActionsProvider: { true }
+        )
+        let provider = DiscoveredAPIProvider(
+            sourceLabel: "Test",
+            protocolKind: .anthropicMessages,
+            baseURLString: "https://example.com/v1",
+            model: "test-model",
+            authMode: .bearer,
+            secret: "sk-test"
+        )
+        actor StepCounter {
+            var count = 0
+            func inc() { count += 1 }
+        }
+        let steps = StepCounter()
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: gui,
+            provider: provider,
+            maxSteps: 8,
+            actionSettleOverride: { _ in 1 },
+            streamTransport: { _, onDelta in
+                await steps.inc()
+                await onDelta("click 100 100\n")
+            }
+        )
+        var finalText = ""
+        let stream = backend.events
+        let reader = Task {
+            for await ev in stream {
+                if case .terminal(let t) = ev {
+                    if case .success(let txt) = t.outcome { finalText = txt ?? "" }
+                    break
+                }
+            }
+        }
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "click button"))
+        await reader.value
+        #expect(await steps.count == 3)
+        #expect(finalText.contains("Stopped after 3 refused steps"))
+    }
+
+    @Test("InjectedInputTracker tracks active window and grace period")
+    func injectedInputTracker() {
+        var now: TimeInterval = 100.0
+        let tracker = InjectedInputTracker(clock: { now })
+        #expect(tracker.isPosting == false)
+        tracker.begin()
+        #expect(tracker.isPosting == true)
+        tracker.end()
+        #expect(tracker.isPosting == true) // within 0.35s grace
+        now = 100.5
+        #expect(tracker.isPosting == false)
     }
 
     @Test("Smart Auto-Approval runs safe actions in .auto mode but still prompts for sensitive actions and .ask mode")

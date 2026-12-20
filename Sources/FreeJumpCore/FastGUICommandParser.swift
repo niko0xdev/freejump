@@ -3,10 +3,16 @@ import Foundation
 public enum FastGUICommand: Equatable, Sendable {
     case openApp(String)
     case openURL(url: String, appName: String?)
+    case move(x: Double, y: Double)
     case click(x: Double, y: Double, button: String, clicks: Int)
+    case drag(x1: Double, y1: Double, x2: Double, y2: Double)
     case typeText(text: String, submit: Bool)
     case pressKey(String)
     case scroll(x: Double, y: Double, dx: Int, dy: Int)
+    case inspect(x: Int, y: Int, w: Int, h: Int)
+    case elementPress(id: Int)
+    case elementFocus(id: Int)
+    case elementType(id: Int, text: String, submit: Bool)
     case wait(milliseconds: Int)
     case say(String)
     case done(String)
@@ -134,7 +140,18 @@ public struct FastGUICommandParser: Sendable {
             let appName = strings.count >= 2 ? strings[1] : nil
             return .openURL(url: url, appName: appName)
 
+        case "move", "hover", "mouse_move":
+            let nums = parseNumbers(rest)
+            guard nums.count >= 2 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .move(x: nums[0], y: nums[1])
+
         case "click", "rightclick", "right_click":
+            if let elID = parseElementID(rest) {
+                return .elementPress(id: elID)
+            }
             let nums = parseNumbers(rest)
             guard nums.count >= 2 else {
                 proseLines.append(rawLine)
@@ -153,7 +170,36 @@ public struct FastGUICommandParser: Sendable {
             }
             return .click(x: nums[0], y: nums[1], button: "left", clicks: 2)
 
+        case "drag":
+            let nums = parseNumbers(rest)
+            guard nums.count >= 4 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .drag(x1: nums[0], y1: nums[1], x2: nums[2], y2: nums[3])
+
+        case "focus":
+            if let elID = parseElementID(rest) {
+                return .elementFocus(id: elID)
+            }
+            proseLines.append(rawLine)
+            return nil
+
+        case "inspect":
+            let nums = parseNumbers(rest)
+            guard nums.count >= 4 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .inspect(
+                x: max(0, Int(nums[0].rounded())),
+                y: max(0, Int(nums[1].rounded())),
+                w: max(16, Int(nums[2].rounded())),
+                h: max(16, Int(nums[3].rounded()))
+            )
+
         case "type", "write":
+            let elID = parseLeadingElementID(rest)
             let strings = parseQuotedStrings(rest)
             guard var text = strings.first else {
                 proseLines.append(rawLine)
@@ -164,10 +210,16 @@ public struct FastGUICommandParser: Sendable {
                 submit = true
                 text.removeLast()
             }
+            if let elID {
+                return .elementType(id: elID, text: text, submit: submit)
+            }
             guard !text.isEmpty else { return submit ? .pressKey("return") : nil }
             return .typeText(text: text, submit: submit)
 
         case "press", "key", "hotkey":
+            if let elID = parseElementID(rest) {
+                return .elementPress(id: elID)
+            }
             let rawCombo = parseQuotedStrings(rest).first ?? rest
             let combo = rawCombo.trimmingCharacters(in: .whitespacesAndNewlines)
             guard (try? MacToolContractValidator.validateKeyCombo(combo)) != nil else {
@@ -215,6 +267,23 @@ public struct FastGUICommandParser: Sendable {
     private func looksLikeURL(_ s: String) -> Bool {
         let lower = s.lowercased()
         return lower.hasPrefix("https://") || lower.hasPrefix("http://") || lower.hasPrefix("mailto:")
+    }
+
+    private func parseElementID(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("#") else { return nil }
+        let digits = trimmed.dropFirst().prefix(while: { $0.isNumber })
+        guard !digits.isEmpty, let id = Int(digits), id > 0, id <= 10000 else { return nil }
+        let rest = trimmed.dropFirst(1 + digits.count).trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? id : nil
+    }
+
+    private func parseLeadingElementID(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("#") else { return nil }
+        let digits = trimmed.dropFirst().prefix(while: { $0.isNumber })
+        guard !digits.isEmpty, let id = Int(digits), id > 0, id <= 10000 else { return nil }
+        return id
     }
 
     private func parseQuotedStrings(_ text: String) -> [String] {

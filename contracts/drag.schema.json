@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niko0xdev/freejump/contracts/drag.schema.json",
+  "title": "drag",
+  "description": "Drag the mouse from logical screen coordinates (x1, y1) to (x2, y2) with smooth interpolated steps.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "x1": { "type": "number", "minimum": 0, "maximum": 16384 },
+    "y1": { "type": "number", "minimum": 0, "maximum": 16384 },
+    "x2": { "type": "number", "minimum": 0, "maximum": 16384 },
+    "y2": { "type": "number", "minimum": 0, "maximum": 16384 }
+  },
+  "required": ["x1", "y1", "x2", "y2"]
+}

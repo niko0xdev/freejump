@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niko0xdev/freejump/contracts/move_mouse.schema.json",
+  "title": "move_mouse",
+  "description": "Move the mouse cursor to logical screen coordinates (x, y) without clicking.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "x": { "type": "number", "minimum": 0, "maximum": 16384 },
+    "y": { "type": "number", "minimum": 0, "maximum": 16384 }
+  },
+  "required": ["x", "y"]
+}

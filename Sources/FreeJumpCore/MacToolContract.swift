@@ -13,12 +13,14 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
     case typeText = "type_text"
     case pressKey = "press_key"
     case scroll = "scroll"
+    case drag = "drag"
+    case moveMouse = "move_mouse"
 
     public var isMutating: Bool {
         switch self {
         case .listScopedWindows, .readWindow, .captureScreen:
             return false
-        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pressKey, .scroll:
+        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pressKey, .scroll, .drag, .moveMouse:
             return true
         }
     }
@@ -209,6 +211,28 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
                 ],
                 "required": ["x", "y", "dx", "dy"]
             ]
+        case .drag:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "x1": ["type": "number", "minimum": 0, "maximum": 16384],
+                    "y1": ["type": "number", "minimum": 0, "maximum": 16384],
+                    "x2": ["type": "number", "minimum": 0, "maximum": 16384],
+                    "y2": ["type": "number", "minimum": 0, "maximum": 16384]
+                ],
+                "required": ["x1", "y1", "x2", "y2"]
+            ]
+        case .moveMouse:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "x": ["type": "number", "minimum": 0, "maximum": 16384],
+                    "y": ["type": "number", "minimum": 0, "maximum": 16384]
+                ],
+                "required": ["x", "y"]
+            ]
         }
     }
 
@@ -238,6 +262,10 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
             return "Press a keyboard shortcut or key combo (e.g. cmd+l, cmd+t, return, escape, cmd+shift+t)."
         case .scroll:
             return "Scroll by pixel delta (dx, dy) at logical screen coordinates (x, y)."
+        case .drag:
+            return "Drag the mouse from logical screen coordinates (x1, y1) to (x2, y2)."
+        case .moveMouse:
+            return "Move the mouse cursor to logical screen coordinates (x, y) without clicking."
         }
     }
 }
@@ -255,6 +283,8 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
     case typeText(text: String, submit: Bool)
     case pressKey(combo: String)
     case scroll(x: Double, y: Double, dx: Int, dy: Int)
+    case drag(x1: Double, y1: Double, x2: Double, y2: Double)
+    case moveMouse(x: Double, y: Double)
 
     public var name: MacToolName {
         switch self {
@@ -270,6 +300,8 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .typeText: return .typeText
         case .pressKey: return .pressKey
         case .scroll: return .scroll
+        case .drag: return .drag
+        case .moveMouse: return .moveMouse
         }
     }
 
@@ -289,6 +321,8 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .typeText(let text, let submit): return "text=\(text)|submit=\(submit)"
         case .pressKey(let combo): return "combo=\(combo)"
         case .scroll(let x, let y, let dx, let dy): return "x=\(x)|y=\(y)|dx=\(dx)|dy=\(dy)"
+        case .drag(let x1, let y1, let x2, let y2): return "x1=\(x1)|y1=\(y1)|x2=\(x2)|y2=\(y2)"
+        case .moveMouse(let x, let y): return "x=\(x)|y=\(y)"
         }
     }
 }
@@ -529,6 +563,40 @@ public enum MacToolContractValidator {
                 throw MacToolContractError.outOfBounds
             }
             return .scroll(x: x, y: y, dx: dx, dy: dy)
+
+        case .drag:
+            let allowed = Set(["x1", "y1", "x2", "y2"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let rX1 = arguments["x1"], let rY1 = arguments["y1"],
+                  let rX2 = arguments["x2"], let rY2 = arguments["y2"] else {
+                throw MacToolContractError.missingRequiredField
+            }
+            guard let x1 = extractDouble(rX1), let y1 = extractDouble(rY1),
+                  let x2 = extractDouble(rX2), let y2 = extractDouble(rY2) else {
+                throw MacToolContractError.invalidArguments
+            }
+            guard [x1, y1, x2, y2].allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= maxCoordinate }) else {
+                throw MacToolContractError.outOfBounds
+            }
+            return .drag(x1: x1, y1: y1, x2: x2, y2: y2)
+
+        case .moveMouse:
+            let allowed = Set(["x", "y"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let rX = arguments["x"], let rY = arguments["y"] else {
+                throw MacToolContractError.missingRequiredField
+            }
+            guard let x = extractDouble(rX), let y = extractDouble(rY) else {
+                throw MacToolContractError.invalidArguments
+            }
+            guard x.isFinite, y.isFinite, x >= 0, x <= maxCoordinate, y >= 0, y <= maxCoordinate else {
+                throw MacToolContractError.outOfBounds
+            }
+            return .moveMouse(x: x, y: y)
         }
     }
 

@@ -3,6 +3,20 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-21
+
+Major Skydive & FreeFall-grade native macOS GUI agent upgrade: exact HiDPI/ultrawide coordinate mapping, numbered actionable AX element table (`#1`..`#60`), drag/hover/inspect zoom, click-through visual action overlay, injected-event self-click immunity, human-takeover interrupt, smart screen-change settle, and Hardened Runtime entitlements.
+
+### Added
+- **Exact coordinate mapping (`ScreenMapping`)**: Bidirectional mapping between scaled `ScreenCaptureKit` screenshots and Quartz global logical screen points, eliminating click offsets on HiDPI and ultrawide displays (e.g. `2560×1050` scaled to `1280×525`).
+- **Numbered actionable AX element table (`ActionableElementTable`)**: Scans actionable controls (`button`, `field`, `search`, `textarea`, `link`, `tab`, `menu`, `checkbox`, `row`, `cell`, etc.) with mapped `[x, y]` coordinates so Fast GUI executes `click #N`, `press #N`, `focus #N`, and `type #N "text"` deterministically (with automatic center-click fallback on Electron/Slack/Chrome and strict `AXSecureTextField` subtree exclusion).
+- **Full pointer & vision vocabulary (`14` MCP tools)**: Added `drag`, `move_mouse` (with JSON Schemas in `contracts/`), plus `inspect X Y W H` 2× zoomed screenshot cropping in `FastGUIBackend` and a 3-step all-refused loop guard.
+- **Click-through visual action overlay (`TargetOverlayController`)**: Transparent `.screenSaver`-level `NSPanel` (`sharingType = .none`, invisible to `ScreenCaptureKit`) rendering a subtle animated target ring + label wherever FreeJump clicks, presses, drags, or scrolls (respecting `show-target-outline` in Settings → Permissions).
+- **Injected event tagging (`FreeJumpEventTag`) & human takeover (`GlobalTakeoverMonitor`)**: Tags every posted `CGEvent` (`0x464A554D`) so `FloatingComposerPanel` drops FreeJump's own injected events (cannot click its own approval card/pill) and physical human clicks outside FreeJump or **`Esc ×2`** immediately stop the turn and yield control.
+- **Smart screen-change settle**: Polls frontmost app/title/AX text signature every `150 ms` after actions so fast native UI steps continue immediately while slow web loads settle up to `3.0 s`.
+- **Hardened Runtime entitlements (`Resources/FreeJump.entitlements`)**: Declares `app-sandbox: false`, `automation.apple-events: true`, and `device.audio-input: true` on `FreeJump.app` (keeping `FreeJumpMCP` unprivileged with no entitlements).
+- **macOS 27+ permission guidance**: Names `Device Control and Data Access` on macOS 27.2+ and reminds users to Quit & Reopen after updating permissions.
+
 ## [0.5.1] - 2026-12-21
 
 Reliability and UX patch for the Fast GUI (Direct) engine, live browser reading without Screen Recording, and in-app API key management.

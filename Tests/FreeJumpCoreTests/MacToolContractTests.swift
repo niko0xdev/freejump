@@ -4,7 +4,7 @@ import Testing
 
 @Suite("MacToolContract")
 struct MacToolContractTests {
-    @Test("Accepts valid calls for all 12 contract tools")
+    @Test("Accepts valid calls for all 14 contract tools")
     func acceptsValidCalls() throws {
         #expect(try MacToolContractValidator.validate(toolName: "list_scoped_windows", arguments: [:]) == .listScopedWindows)
         #expect(try MacToolContractValidator.validate(toolName: "read_window", arguments: ["window_ref": "win_abcd1234efgh"]) == .readWindow(windowRef: "win_abcd1234efgh"))
@@ -18,6 +18,8 @@ struct MacToolContractTests {
         #expect(try MacToolContractValidator.validate(toolName: "type_text", arguments: ["text": "BTC price", "submit": true]) == .typeText(text: "BTC price", submit: true))
         #expect(try MacToolContractValidator.validate(toolName: "press_key", arguments: ["combo": "Command+L"]) == .pressKey(combo: "cmd+l"))
         #expect(try MacToolContractValidator.validate(toolName: "scroll", arguments: ["x": 500, "y": 400, "dx": 0, "dy": 360]) == .scroll(x: 500, y: 400, dx: 0, dy: 360))
+        #expect(try MacToolContractValidator.validate(toolName: "drag", arguments: ["x1": 100, "y1": 200, "x2": 300, "y2": 400]) == .drag(x1: 100, y1: 200, x2: 300, y2: 400))
+        #expect(try MacToolContractValidator.validate(toolName: "move_mouse", arguments: ["x": 250, "y": 150]) == .moveMouse(x: 250, y: 150))
     }
 
     @Test("Rejects unknown tools, extra fields, bad refs, bad URLs, bad keys, bidi overrides, and control chars")

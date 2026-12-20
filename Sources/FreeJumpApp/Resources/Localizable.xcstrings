@@ -1513,13 +1513,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read scoped app windows and perform actions after your confirmation."
+            "value": "Read scoped windows and perform actions (called 'Device Control and Data Access' on macOS 27+)."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đọc cửa sổ ứng dụng đã chọn và thao tác sau khi bạn xác nhận."
+            "value": "Đọc cửa sổ và thao tác GUI (trên macOS 27+ nằm trong mục 'Device Control and Data Access')."
           }
         }
       }
@@ -2747,13 +2747,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quit & reopen FreeJump after toggling this permission in System Settings."
+            "value": "Quit & Reopen FreeJump after granting or updating this permission."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thoát và mở lại FreeJump sau khi bật quyền này trong Cài đặt hệ thống."
+            "value": "Thoát hẳn và mở lại FreeJump sau khi bật hoặc cập nhật quyền này."
           }
         }
       }
