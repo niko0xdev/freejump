@@ -122,6 +122,8 @@ private struct DraggableAppDragOverlay: NSViewRepresentable {
         private var dragStartPoint: NSPoint?
         private var cursorPushed = false
 
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
         override func resetCursorRects() {
             addCursorRect(bounds, cursor: .openHand)
         }
@@ -170,5 +172,31 @@ private struct DraggableAppDragOverlay: NSViewRepresentable {
                 cursorPushed = false
             }
         }
+    }
+}
+
+/// Just the `FreeJump.app` icon, draggable as a file URL. Used by the compact
+/// drag-to-grant helper that docks under System Settings.
+struct DraggableAppIcon: View {
+    var size: CGFloat = 40
+
+    var body: some View {
+        ZStack {
+            Image(nsImage: appIcon)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size, height: size)
+            DraggableAppDragOverlay(fileURL: FreeJumpBundleLocator.appBundleURL(), dragImage: appIcon)
+        }
+        .frame(width: size, height: size)
+        .accessibilityElement()
+        .accessibilityLabel(FreeJumpBundleLocator.appBundleURL().lastPathComponent)
+        .accessibilityHint(Localizer.string("perm_drag.drag_hint"))
+    }
+
+    private var appIcon: NSImage {
+        let icon = NSWorkspace.shared.icon(forFile: FreeJumpBundleLocator.appBundleURL().path)
+        icon.size = NSSize(width: 48, height: 48)
+        return icon
     }
 }
