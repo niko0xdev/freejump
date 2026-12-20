@@ -7,16 +7,64 @@ import FreeJumpCore
 struct FreeJumpApp: App {
     @StateObject private var model = ChatWindowModel()
     @StateObject private var windows = ExpandedChatController()
+    @StateObject private var floating = FloatingComposerController()
+    @StateObject private var launcher = LaunchCoordinator()
     @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
 
     var body: some Scene {
         MenuBarExtra {
-            ChatWindow(model: model, surface: .panel, onExpand: { windows.show(model: model) })
-                .preferredColorScheme(FJAppearance(rawValue: appearanceRaw)?.colorScheme)
+            Button(Localizer.string("action.toggle_composer")) {
+                floating.toggle(model: model, expanded: windows)
+            }
+            .keyboardShortcut(.space, modifiers: .option)
+
+            Button(Localizer.string("action.expand")) {
+                floating.hide()
+                windows.show(model: model)
+            }
+
+            Divider()
+
+            Button(Localizer.string("action.doctor")) {
+                floating.show(model: model, expanded: windows)
+                model.doctorSurface = .panel
+            }
+
+            Button(Localizer.string("action.settings")) {
+                floating.show(model: model, expanded: windows)
+                model.openSettings(surface: .panel, tab: .routers)
+            }
+
+            Divider()
+
+            Button(Localizer.string("action.quit")) {
+                Task { await model.terminateAfterStopping() }
+            }
         } label: {
             Label("FreeJump", systemImage: "arrow.up.right.square")
+                .task {
+                    launcher.startIfNeeded(model: model, windows: windows, floating: floating)
+                }
         }
-        .menuBarExtraStyle(.window)
+        .menuBarExtraStyle(.menu)
+    }
+}
+
+@MainActor
+final class LaunchCoordinator: ObservableObject {
+    private var started = false
+    private var hotKey: GlobalHotKeyManager?
+
+    func startIfNeeded(model: ChatWindowModel, windows: ExpandedChatController, floating: FloatingComposerController) {
+        guard !started else { return }
+        started = true
+        hotKey = GlobalHotKeyManager {
+            Task { @MainActor in
+                floating.toggle(model: model, expanded: windows)
+            }
+        }
+        // Automatically show the sticky center Composer when FreeJump opens.
+        floating.show(model: model, expanded: windows)
     }
 }
 
@@ -436,6 +484,7 @@ final class ChatWindowModel: ObservableObject {
 struct ChatWindow: View {
     @ObservedObject var model: ChatWindowModel
     let surface: ChatSurface
+    var floating: FloatingComposerController? = nil
     var onExpand: (() -> Void)? = nil
     @State private var confirmClear = false
     @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
@@ -451,7 +500,7 @@ struct ChatWindow: View {
             }
         }
         .preferredColorScheme(FJAppearance(rawValue: appearanceRaw)?.colorScheme)
-        .background(SurfaceLifecycle(onHide: { model.surfaceHidden(surface) }))
+        .background(SurfaceLifecycle(onClose: { model.surfaceHidden(surface) }))
         .sheet(isPresented: Binding(
             get: { model.settingsSurface == surface },
             set: { if !$0 && model.settingsSurface == surface { model.settingsSurface = nil } }
@@ -505,7 +554,7 @@ struct ChatWindow: View {
         }
     }
 
-    // MARK: - 01 / 02 / 03 / 09 Menu-bar Panel (400pt wide)
+    // MARK: - 01 / 02 / 03 / 09 Sticky Floating Center Composer (460pt wide)
     private var panelLayout: some View {
         let badge = model.badgeState()
         return VStack(alignment: .leading, spacing: 12) {
@@ -518,6 +567,15 @@ struct ChatWindow: View {
                 FJStatusBadge(text: badge.text, tone: badge.tone, showDot: badge.dot)
                     .accessibilityLabel(Localizer.format("accessibility.status", badge.text))
                 Spacer()
+                if let floating {
+                    iconToolbarButton(
+                        floating.isPinned ? "pin.fill" : "pin",
+                        help: floating.isPinned ? "action.unpin" : "action.pin",
+                        tinted: floating.isPinned
+                    ) {
+                        floating.togglePin()
+                    }
+                }
                 iconToolbarButton("square.and.pencil", help: "action.new_chat") {
                     if model.draft.isEmpty { model.stop(clear: true) } else { confirmClear = true }
                 }
@@ -531,6 +589,12 @@ struct ChatWindow: View {
                 .disabled(model.pickersDisabled)
                 if let onExpand {
                     iconToolbarButton("arrow.up.left.and.arrow.down.right", help: "action.expand", action: onExpand)
+                }
+                if let floating {
+                    iconToolbarButton("xmark", help: "action.hide_panel") {
+                        floating.hide()
+                    }
+                } else {
                     iconToolbarButton("power", help: "action.quit") {
                         Task { await model.terminateAfterStopping() }
                     }
@@ -555,32 +619,37 @@ struct ChatWindow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // Footer notice when optional CLI missing or Accessibility off
-            if model.missingOptionalAgentNotice != nil || !model.windowScope.isTrusted {
-                HStack(spacing: 8) {
-                    if let notice = model.missingOptionalAgentNotice {
-                        Button {
-                            model.doctorSurface = surface
-                        } label: {
-                            FJStatusBadge(text: notice, tone: .warning, showDot: true)
-                        }
-                        .buttonStyle(.plain)
+            // Footer notice when optional CLI missing or Accessibility off, plus hotkey hint
+            HStack(spacing: 8) {
+                if let notice = model.missingOptionalAgentNotice {
+                    Button {
+                        model.doctorSurface = surface
+                    } label: {
+                        FJStatusBadge(text: notice, tone: .warning, showDot: true)
                     }
-                    Spacer()
-                    if !model.windowScope.isTrusted {
-                        Button {
-                            model.doctorSurface = surface
-                        } label: {
-                            FJStatusBadge(text: "Accessibility", tone: .neutral, showDot: true)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    .buttonStyle(.plain)
                 }
+                if !model.windowScope.isTrusted {
+                    Button {
+                        model.doctorSurface = surface
+                    } label: {
+                        FJStatusBadge(text: "Accessibility", tone: .neutral, showDot: true)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+                Text("⌥ Space")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(FJTheme.textTertiary)
             }
         }
-        .padding(14)
-        .frame(width: 400)
-        .background(FJTheme.bgPopover)
+        .padding(16)
+        .frame(width: 460)
+        .background(FJTheme.bgPopover, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+        )
     }
 
     private var panelWorkingCard: some View {
@@ -1024,12 +1093,13 @@ struct ChatWindow: View {
         }
     }
 
-    private func iconToolbarButton(_ systemName: String, help key: String, action: @escaping () -> Void) -> some View {
+    private func iconToolbarButton(_ systemName: String, help key: String, tinted: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(FJTheme.textSecondary)
+                .foregroundStyle(tinted ? FJTheme.textPrimary : FJTheme.textSecondary)
                 .frame(width: 24, height: 24)
+                .background(tinted ? FJTheme.bgHover : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

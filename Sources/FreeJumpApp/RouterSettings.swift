@@ -558,6 +558,23 @@ struct RouterSettingsView: View {
                 .font(.system(size: 13))
 
             HStack {
+                Text(Localizer.string("settings.general.shortcut"))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(FJTheme.textPrimary)
+                Spacer()
+                Text("⌥ Space")
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundStyle(FJTheme.textPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(FJTheme.bgHover, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                    )
+            }
+
+            HStack {
                 Text(Localizer.string("settings.general.appearance"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(FJTheme.textPrimary)

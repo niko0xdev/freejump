@@ -1,8 +1,159 @@
 import AppKit
+import Carbon
 import SwiftUI
 
-/// MenuBarExtra is the only SwiftUI scene. The larger window is an explicit,
-/// retained projection of the same model, never a second task session.
+/// Borderless floating panel for the Skydive-style sticky center Composer.
+final class FloatingComposerPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Registers a global Carbon hotkey (`⌥ Space`) without requiring Input Monitoring permission.
+final class GlobalHotKeyManager {
+    private static var handler: (() -> Void)?
+    private var hotKeyRef: EventHotKeyRef?
+    private var eventHandlerRef: EventHandlerRef?
+
+    init(keyCode: UInt32 = UInt32(kVK_Space), modifiers: UInt32 = UInt32(optionKey), onTrigger: @escaping () -> Void) {
+        Self.handler = onTrigger
+
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let callback: EventHandlerUPP = { _, _, _ in
+            DispatchQueue.main.async {
+                GlobalHotKeyManager.handler?()
+            }
+            return noErr
+        }
+        InstallEventHandler(GetApplicationEventTarget(), callback, 1, &eventType, nil, &eventHandlerRef)
+
+        let hotKeyID = EventHotKeyID(signature: OSType(0x464A4D50), id: 1) // "FJMP"
+        RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef)
+    }
+
+    deinit {
+        if let hotKeyRef {
+            UnregisterEventHotKey(hotKeyRef)
+        }
+        if let eventHandlerRef {
+            RemoveEventHandler(eventHandlerRef)
+        }
+    }
+}
+
+/// Manages the sticky floating center Composer panel.
+/// Appears automatically on launch and toggles globally via `⌥ Space` or the menu-bar icon.
+@MainActor
+final class FloatingComposerController: ObservableObject {
+    @Published var isPinned = true
+    @Published private(set) var isVisible = false
+
+    private var panel: FloatingComposerPanel?
+    private var resignObserver: NSObjectProtocol?
+    private var hasPositionedOnce = false
+    private weak var modelRef: ChatWindowModel?
+
+    func show(model: ChatWindowModel, expanded: ExpandedChatController) {
+        self.modelRef = model
+        if panel == nil {
+            let root = ChatWindow(
+                model: model,
+                surface: .panel,
+                floating: self,
+                onExpand: { [weak self] in
+                    self?.hide()
+                    expanded.show(model: model)
+                }
+            )
+            let host = NSHostingController(rootView: root)
+            host.sizingOptions = .intrinsicContentSize
+
+            let win = FloatingComposerPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 460, height: 260),
+                styleMask: [.borderless, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            win.contentViewController = host
+            win.isOpaque = false
+            win.backgroundColor = .clear
+            win.hasShadow = true
+            win.level = .floating
+            win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            win.isMovableByWindowBackground = true
+            win.hidesOnDeactivate = false
+            win.isReleasedWhenClosed = false
+            panel = win
+
+            resignObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: win,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, let model = self.modelRef else { return }
+                    let hasModal = model.settingsSurface == .panel
+                        || model.doctorSurface == .panel
+                        || model.scopePickerSurface == .panel
+                        || model.pendingApproval != nil
+                    if !self.isPinned && !hasModal && self.panel?.attachedSheet == nil {
+                        self.hide()
+                    }
+                }
+            }
+        }
+
+        if !hasPositionedOnce, let panel {
+            positionAtCenterUpper(panel)
+            hasPositionedOnce = true
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        panel?.makeKeyAndOrderFront(nil)
+        isVisible = true
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        isVisible = false
+        modelRef?.surfaceHidden(.panel)
+    }
+
+    func toggle(model: ChatWindowModel, expanded: ExpandedChatController) {
+        if isVisible, panel?.isVisible == true, panel?.isKeyWindow == true {
+            hide()
+        } else {
+            show(model: model, expanded: expanded)
+        }
+    }
+
+    func togglePin() {
+        isPinned.toggle()
+        panel?.level = isPinned ? .floating : .normal
+    }
+
+    private func positionAtCenterUpper(_ panel: NSPanel) {
+        let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        panel.layoutIfNeeded()
+        let size = panel.frame.size
+        let x = screenFrame.midX - size.width / 2
+        let desiredY = screenFrame.midY + 60 - size.height / 2
+        let clampedY = max(screenFrame.minY + 40, min(desiredY, screenFrame.maxY - size.height - 40))
+        panel.setFrameOrigin(NSPoint(x: round(x), y: round(clampedY)))
+    }
+
+    deinit {
+        if let resignObserver {
+            NotificationCenter.default.removeObserver(resignObserver)
+        }
+    }
+}
+
+/// MenuBarExtra triggers the floating panel and expanded window; the larger window
+/// is a retained projection of the same model, never a second task session.
 @MainActor
 final class ExpandedChatController: ObservableObject {
     private var controller: NSWindowController?
@@ -28,33 +179,29 @@ final class ExpandedChatController: ObservableObject {
 }
 
 struct SurfaceLifecycle: NSViewRepresentable {
-    let onHide: () -> Void
+    let onClose: () -> Void
 
     func makeNSView(context: Context) -> ObserverView {
         let view = ObserverView()
-        view.onHide = onHide
+        view.onClose = onClose
         return view
     }
 
-    func updateNSView(_ view: ObserverView, context: Context) { view.onHide = onHide }
+    func updateNSView(_ view: ObserverView, context: Context) { view.onClose = onClose }
 
     final class ObserverView: NSView {
-        var onHide: (() -> Void)?
+        var onClose: (() -> Void)?
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             let center = NotificationCenter.default
             center.removeObserver(self)
-            if let window, window !== newWindow { onHide?() }
             if let newWindow {
-                for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification,
-                             NSWindow.didMiniaturizeNotification] {
-                    center.addObserver(self, selector: #selector(hidden), name: name, object: newWindow)
-                }
+                center.addObserver(self, selector: #selector(closed), name: NSWindow.willCloseNotification, object: newWindow)
             }
             super.viewWillMove(toWindow: newWindow)
         }
 
-        @objc private func hidden(_ notification: Notification) { onHide?() }
+        @objc private func closed(_ notification: Notification) { onClose?() }
         deinit { NotificationCenter.default.removeObserver(self) }
     }
 }
