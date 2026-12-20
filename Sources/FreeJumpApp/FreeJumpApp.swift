@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import FreeJumpCore
 
@@ -274,6 +275,16 @@ final class ChatWindowModel: ObservableObject {
         if actSurface == surface { stop() }
     }
 
+    func terminateAfterStopping() async {
+        stop()
+        await chatRuntime.reset()
+        await disposeActSession()
+        while stopping {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        NSApp.terminate(nil)
+    }
+
     func save(_ value: SavedRouter) {
         if value != profile { stop(clear: true) }
         profile = value
@@ -352,6 +363,11 @@ struct ChatWindow: View {
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                     }.help("Mở cửa sổ chat").accessibilityLabel("Mở cửa sổ chat")
+                    Button {
+                        Task { await model.terminateAfterStopping() }
+                    } label: {
+                        Image(systemName: "power")
+                    }.help("Thoát FreeJump").accessibilityLabel("Thoát FreeJump")
                 }
             }
             HStack(spacing: 5) {
