@@ -1,0 +1,69 @@
+# FreeJump Architecture
+
+FreeJump is a native macOS Swift Package (`Package.swift`) split into four clean targets so core lifecycle, safety invariants, and protocol parsing stay thoroughly testable without launching UI or granting Accessibility permission.
+
+## System Overview
+
+```mermaid
+flowchart LR
+    subgraph App["FreeJump.app (Main Process · Holds Optional AX Permission)"]
+        Pill["FloatingComposerPanel<br/>(320×40 pill + Whisper)"]
+        Chat["Expanded Chat / Settings / Doctor<br/>(SwiftUI + AppKit)"]
+        Coord["TurnCoordinator actor<br/>(monotonic generation fencing)"]
+        Reg["AgentRegistry actor<br/>(PATH discovery + --version)"]
+        Bridge["MCPBridgeServer<br/>(0600 Unix domain socket)"]
+        Exec["VerifiedActionExecutor<br/>+ ApprovalGate (30 s TTL)"]
+        Scope["WindowScopeManager<br/>(opaque refs + blocklist)"]
+    end
+
+    subgraph Child["Agent Child Process Group (POSIX pgid)"]
+        CLI["claude / codex / opencode / pi"]
+        MCP["FreeJumpMCP stdio helper<br/>(NO AX permission)"]
+    end
+
+    AX["macOS Accessibility API"]
+
+    Pill --> Coord
+    Chat --> Coord
+    Chat --> Reg
+    Coord --> CLI
+    CLI <-->|"stdin/stdout JSON-RPC"| MCP
+    MCP <-->|"random per-session token"| Bridge
+    Bridge --> Exec
+    Exec --> Scope
+    Scope --> AX
+```
+
+## Targets
+
+| Target | Type | Responsibility |
+| --- | --- | --- |
+| `FreeJumpCore` | Library | Agent backends (`ClaudeCodeAdapter`, `CodexAdapter`, `OpenCodeAdapter`, `PiAdapter`), `TurnCoordinator`, `AgentRegistry`, `WindowScopeManager`, `MacToolContractValidator`, `ApprovalGate`, `VerifiedActionExecutor`, `MCPBridgeServer`, `MacPermissionService`, `FloatingPillStatusFormatter`, `RouterProfile`, `OwnedProcessGroup`, and `DoctorDiagnostics`. |
+| `FreeJumpApp` | Executable (`FreeJump`) | macOS menu-bar UI (`MenuBarExtra`), `FloatingComposerPanel` (`NSPanel`), global Carbon hotkey (`⌥ Space`), `ChatComposer` (`NSTextView` IME-safe auto-wrapping editor), `MarkdownText`, 3-tab `SettingsView`, standalone `DoctorWindowController`, drag-and-drop `PermissionSetupView`, **Glide** brand assets, and `en`/`vi` `Localizable.xcstrings`. |
+| `FreeJumpMCP` | Executable (`FreeJumpMCP`) | Unprivileged stdio MCP server bundled at `FreeJump.app/Contents/MacOS/FreeJumpMCP`. Strictly validates tool schemas (`contracts/`) before forwarding calls over the authenticated Unix socket to `FreeJump.app`. |
+| `FreeJumpFixture` | Executable | Deterministic macOS test fixture app adapted from Freefall's `FixtureApp` (MIT) for real-Mac AX verification. |
+| `FreeJumpCoreTests` | Test target | `8` XCTests + `71` Swift Testing tests across `22` suites covering turn fencing, cancellation, adapters, contracts, permissions, approval replay protection, and UI policy helpers. |
+
+## Core Lifecycle & Concurrency Guarantees
+
+1. **Generation fencing (`TurnCoordinator`)**: Every session change or `Stop` bumps a monotonic `generation` counter. Late callbacks from prior processes or expired approvals are silently dropped.
+2. **Single terminal event per turn**: Duplicate sends while running/stopping are rejected; every turn ends with exactly one terminal outcome (`success`, `cancelled`, or `failure`).
+3. **Hard process-group cancellation (`OwnedProcessGroup`)**: Children are spawned in their own POSIX process group (`POSIX_SPAWN_SETPGROUP`). `Stop` sends `SIGTERM` to `-pgid`, waits briefly, then sends `SIGKILL` so child tool subprocesses never linger.
+4. **Warm MCP reuse**: While Accessibility is granted and the agent supports MCP, `MCPBridgeServer` stays alive across turns so `TurnCoordinator.configureSession` retains the warm agent CLI process instead of cold-starting on every follow-up prompt.
+5. **Batched Accessibility snapshots**: `LiveAXWindowDriver.snapshotWindow` uses `AXUIElementCopyMultipleAttributeValues` (1 Mach IPC call instead of 6 per node), skips `value`/`isSettable` on container-only roles, and enforces bounded depth/node/text limits with a `0.25 s` messaging timeout.
+
+## Security Boundaries
+
+- **Privilege separation**: `FreeJumpMCP` holds no Accessibility permission and cannot bypass `ApprovalGate` or `WindowScopeManager`.
+- **Opaque references**: Internal PIDs and `AXUIElement` handles never leave `FreeJump.app`. Agents only receive short-lived opaque refs (`win_...`, `el_...`).
+- **One-use native approval**: Mutating tools (`focus_window`, `press`, `set_value`) generate a bound approval request in `ApprovalGate` (default Deny, `30 s` expiry, Return never approves). Immediately before dispatch, `VerifiedActionExecutor` re-validates both `generation` and target window/element identity.
+- **Built-in exclusions**: `1Password`, `Keychain Access`, `Passwords`, and `Bitwarden` are never offered in window scope; `AXSecureTextField` values are never read or written.
+- **Secret redaction**: `SecretRedactor` scrubs credentials from streaming events and diagnostics; exported diagnostics never contain prompts, tokens, or document text.
+- **Input hygiene**: `MacToolContractValidator` rejects unexpected fields, oversized text, control characters, and Unicode bidi overrides to prevent spoofed confirmation cards.
+
+## Brand & Release Scripts
+
+- `scripts/render-icon.swift`: Renders official Figma **Glide** SVGs (`Resources/Brand/*.svg`) into `Resources/FreeJump.icns` and bundled PNGs.
+- `scripts/render-social-preview.swift`: Renders the `1280×640` Open Graph banner (`docs/assets/social-preview.png`).
+- `scripts/bundle.sh`: Compiles release `FreeJump` + `FreeJumpMCP`, packages `FreeJump.app`, signs with `Developer ID Application` (Hardened Runtime + timestamp) or ad-hoc, and runs `codesign --verify --deep --strict`.
+- `scripts/release-dmg.sh`: Builds, signs, optionally notarizes (`FREEJUMP_NOTARY_PROFILE`) and staples a compressed UDZO `.dmg` with `Applications` symlink, `.VolumeIcon.icns`, and `SHA256SUMS.txt`.

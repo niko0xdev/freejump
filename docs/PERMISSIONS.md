@@ -1,0 +1,33 @@
+# macOS Permissions & Privacy
+
+FreeJump **never prompts for macOS permissions automatically on launch**. You can chat with installed agent CLIs immediately without granting any system permission.
+
+## Permission Summary
+
+| Permission | Tier | Why FreeJump uses it | Relaunch needed? |
+| --- | --- | --- | :---: |
+| **Accessibility** | Required *(for Mac control)* | Read bounded, non-secure UI trees from scoped app windows and execute actions (`focus_window`, `press`, `set_value`) after your explicit one-use confirmation. | No |
+| **Screen Recording** | Recommended | Optional future visual screen context sharing. Not required for text chat or Accessibility-based window control. | Yes |
+| **Input Monitoring** | Optional | Not required for the global `⌥ Space` shortcut (FreeJump uses a Carbon hotkey that does not need Input Monitoring). Reserved for optional future shortcuts. | Yes |
+| **Microphone** | Optional | Optional push-to-talk voice input. | No |
+
+## Why FreeJump Uses a Drag-and-Drop Helper
+
+When running a freshly downloaded or local `.app` bundle (especially ad-hoc builds or bundles moved outside `/Applications`), macOS System Settings sometimes does not list the app automatically under **Privacy & Security**.
+
+Whenever you click **Request** in **Settings → Permissions** (or **Doctor**), FreeJump opens a small floating helper window that stays docked beside System Settings:
+
+1. Drag the **FreeJump.app** icon straight from the helper into the open **System Settings → Privacy & Security** list.
+2. Toggle **FreeJump** **On**.
+3. The helper polls status live and closes automatically once access is granted (or offers **Relaunch** for permissions that macOS only applies after restart).
+
+## Built-in Protections
+
+Even after Accessibility is granted:
+
+- **Built-in secure app blocklist**: `1Password`, `Keychain Access`, `Passwords`, and `Bitwarden` are never listed or scoped.
+- **Password field exclusion**: `AXSecureTextField` values are never read or written.
+- **No silent actions**: Every mutating action blocks on a native confirmation card showing the target app, window title, element role/label, operation, and exact text. **Default is Deny**, expiry always denies, and pressing **Return** never approves.
+- **Honest verification**: After execution, FreeJump reads back AX state and reports `verified`, `refused`, or `uncertain` without auto-retrying.
+- **In-memory transcripts only**: Chat history is never written to disk and clears on **New chat** or quit.
+- **No global hotkey sniffing**: The `⌥ Space` hotkey uses macOS Carbon `RegisterEventHotKey`, requiring zero Input Monitoring permission.

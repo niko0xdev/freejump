@@ -20,10 +20,20 @@ You can also run targeted test suites:
 
 ```sh
 swift test --filter TurnCoordinator
-swift test --filter RouterProfile
+swift test --filter FloatingPillStatusFormatter
+swift test --filter MacPermissions
 swift test --filter AgentBackend
 swift test --filter MacToolContract
 swift test --filter Approval
+swift test --filter WindowScope
+```
+
+If you modify brand assets in `Resources/Brand/*.svg`, regenerate the macOS iconset and bundled PNGs with:
+
+```sh
+swift scripts/render-icon.swift /tmp/FreeJump.iconset --export-assets
+iconutil -c icns /tmp/FreeJump.iconset -o Resources/FreeJump.icns
+swift scripts/render-social-preview.swift
 ```
 
 ## Principles

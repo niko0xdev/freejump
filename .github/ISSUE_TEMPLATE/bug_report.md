@@ -8,10 +8,10 @@ labels: type:bug
 A clear, concise description of the bug.
 
 ## Environment
-- FreeJump commit SHA or version:
-- macOS version:
-- Agent CLI & version (if applicable):
-- Router protocol (Anthropic Messages / OpenAI Chat Completions / OpenAI Responses):
+- FreeJump version or commit SHA (e.g. `v0.4.0`):
+- macOS version & chip (e.g. macOS 15, arm64):
+- Agent CLI & version (`claude` / `codex` / `opencode` / `pi`):
+- Permissions granted (Accessibility / Screen Recording):
 
 ## Steps to Reproduce
 (Use synthetic data only — never include real tokens, prompts, or private documents.)
