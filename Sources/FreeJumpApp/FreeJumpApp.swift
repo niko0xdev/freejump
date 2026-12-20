@@ -1,13 +1,25 @@
+import AppKit
 import SwiftUI
 import FreeJumpCore
 
 @main
+@MainActor
 struct FreeJumpApp: App {
+    @StateObject private var model = ChatWindowModel()
+    @StateObject private var windows = ExpandedChatController()
+
     var body: some Scene {
-        Window("FreeJump", id: "main") {
-            ChatWindow()
-        }.defaultSize(width: 700, height: 620)
+        MenuBarExtra {
+            ChatWindow(model: model, surface: .panel, onExpand: { windows.show(model: model) })
+        } label: {
+            Label("FreeJump", systemImage: "arrow.up.right.square")
+        }
+        .menuBarExtraStyle(.window)
     }
+}
+
+enum ChatSurface: Equatable {
+    case panel, expanded
 }
 
 enum ChatMode: String, CaseIterable, Identifiable, Sendable {
@@ -30,7 +42,8 @@ final class ChatWindowModel: ObservableObject {
     @Published var suggestions = [Bubble]()
     @Published var status = "Sẵn sàng"
     @Published var profile = SavedRouter.load()
-    @Published var settingsOpen = false
+    @Published var settingsSurface: ChatSurface?
+    @Published private(set) var actSurface: ChatSurface?
     @Published var busy = false
     @Published var stopping = false
     @Published var chatOpen = false
@@ -83,8 +96,8 @@ final class ChatWindowModel: ObservableObject {
         }
     }
 
-    func submit() {
-        guard canSubmit else { return }
+    func submit(from surface: ChatSurface) {
+        guard canSubmit, settingsSurface == nil else { return }
         let text = draft
         let submittedMode = mode
         let runtime = submittedMode == .chat ? chatRuntime : actRuntime
@@ -93,10 +106,10 @@ final class ChatWindowModel: ObservableObject {
             status = "Nội dung vượt giới hạn \(limit) byte."
             return
         }
-        guard let configured = profile.profile else { settingsOpen = true; return }
+        guard let configured = profile.profile else { settingsSurface = surface; return }
         let secret: String
         do { secret = try RouterCredential.read(credentialScope: profile.credentialScope) }
-        catch { status = error.localizedDescription; settingsOpen = true; return }
+        catch { status = error.localizedDescription; settingsSurface = surface; return }
 
         let input: String
         let macScope: MacModelScope?
@@ -124,6 +137,7 @@ final class ChatWindowModel: ObservableObject {
         let runID = UUID()
         let snapshot = generation
         active = runID
+        if submittedMode == .act { actSurface = surface }
         busy = true
         status = "Đang kết nối router…"
         suggestions.append(Bubble(user: true, text: text))
@@ -196,13 +210,16 @@ final class ChatWindowModel: ObservableObject {
     private func failActive(_ reason: String) {
         activeReply = nil
         active = nil
+        actSurface = nil
         busy = false
         status = reason
     }
 
-    func apply() {
-        guard mode == .act, !busy, !stopping, !settingsOpen, let pending = proposal else { return }
+    func apply(from surface: ChatSurface) {
+        guard mode == .act, !busy, !stopping, settingsSurface == nil, actSurface == surface,
+              let pending = proposal else { return }
         proposal = nil
+        actSurface = nil
         switch control.approve(pending.id) {
         case .verified: status = "Đã điền đúng nội dung và xác minh trong cửa sổ đã chọn."
         case .refused: status = "Không thực hiện: mục tiêu hoặc quyền không còn hợp lệ."
@@ -217,6 +234,7 @@ final class ChatWindowModel: ObservableObject {
         chatOpen = false
         control.stop()
         proposal = nil
+        actSurface = nil
         selectedTarget = nil
         targets = []
         afterStopClear = afterStopClear || clear
@@ -253,35 +271,120 @@ final class ChatWindowModel: ObservableObject {
         }
     }
 
+    func surfaceHidden(_ surface: ChatSurface) {
+        if actSurface == surface { stop() }
+    }
+
+    func terminateAfterStopping() async {
+        stop()
+        await chatRuntime.reset()
+        await disposeActSession()
+        while stopping {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        NSApp.terminate(nil)
+    }
+
     func save(_ value: SavedRouter) {
         if value != profile { stop(clear: true) }
         profile = value
-        settingsOpen = false
+        settingsSurface = nil
         status = "Đã lưu router. Chưa thử kết nối."
     }
 }
 
 @MainActor
 struct ChatWindow: View {
-    @StateObject private var model = ChatWindowModel()
+    @ObservedObject var model: ChatWindowModel
+    let surface: ChatSurface
+    var onExpand: (() -> Void)? = nil
     @State private var confirmClear = false
+    private var compact: Bool { surface == .panel }
+
+    private var composer: some View {
+        VStack(alignment: .trailing, spacing: 5) {
+            ZStack(alignment: .topLeading) {
+                ChatComposer(draft: $model.draft, onSend: { model.submit(from: surface) })
+                    .frame(minHeight: compact ? 60 : 78, maxHeight: compact ? 72 : 110)
+                if model.draft.isEmpty {
+                    Text(model.mode == .act ? "Nhập nội dung cần điền…" : "Hỏi Claude Code…")
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 14).padding(.top, 9)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }.background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+            HStack {
+                Text("Return để gửi · Shift–Return xuống dòng")
+                    .font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Button("Gửi") { model.submit(from: surface) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!model.canSubmit)
+            }
+        }
+    }
+
+    private var activity: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: model.busy ? "ellipsis.bubble" : "circle")
+                .accessibilityHidden(true).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                if compact { Text("Hiện tại").font(.caption.weight(.semibold)) }
+                Text(model.status).font(.callout).foregroundStyle(.secondary)
+                    .accessibilityLabel("Trạng thái: \(model.status)")
+            }
+            Spacer(minLength: 2)
+            Button(model.stopping ? "Đang dừng…" : "Dừng") { model.stop() }
+                .disabled(model.stopping || !(model.busy || model.proposal != nil || model.chatOpen))
+        }
+        .padding(compact ? 8 : 0)
+        .background(.quaternary.opacity(compact ? 1 : 0), in: RoundedRectangle(cornerRadius: 8))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("FreeJump").font(.title.bold())
+        VStack(alignment: .leading, spacing: compact ? 9 : 14) {
+            HStack(spacing: 9) {
+                Image(systemName: "arrow.up.right.square")
+                    .foregroundStyle(.tint).accessibilityHidden(true)
+                Text("FreeJump").font(compact ? .headline : .title.bold())
                 Spacer()
                 Button("Chat mới") {
                     if model.draft.isEmpty { model.stop(clear: true) }
                     else { confirmClear = true }
                 }.disabled(model.stopping)
-                Button("Router…") { model.settingsOpen = true }
+                Button { model.settingsSurface = surface } label: {
+                    Image(systemName: "gearshape")
+                }.help("Cấu hình router").accessibilityLabel("Cấu hình router")
                     .disabled(model.busy || model.stopping || model.proposal != nil)
+                if let onExpand {
+                    Button {
+                        model.surfaceHidden(surface)
+                        onExpand()
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    }.help("Mở cửa sổ chat").accessibilityLabel("Mở cửa sổ chat")
+                    Button {
+                        Task { await model.terminateAfterStopping() }
+                    } label: {
+                        Image(systemName: "power")
+                    }.help("Thoát FreeJump").accessibilityLabel("Thoát FreeJump")
+                }
             }
+            HStack(spacing: 5) {
+                Image(systemName: model.profile.profile == nil ? "circle" : "network")
+                    .accessibilityHidden(true)
+                Text(model.profile.profile == nil ? "Chưa cấu hình router" : model.profile.model)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Text(model.mode == .act ? "TextEdit · một bước" : "Claude Code")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+
+            if compact { composer }
             Picker("Chế độ", selection: Binding(get: { model.mode }, set: { model.changeMode($0) })) {
                 ForEach(ChatMode.allCases) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).disabled(model.busy || model.stopping || model.proposal != nil)
-            if model.mode == .chat {
+            if model.mode == .chat && !compact {
                 Text("Các lượt dùng chung phiên khi kết nối còn mở. Chat mới hoặc Dừng sẽ ngắt phiên.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -295,49 +398,51 @@ struct ChatWindow: View {
                         }
                     }
                 }.disabled(model.busy || model.stopping || model.proposal != nil)
-                Text("Chỉ điền đúng nội dung bạn nhập vào cửa sổ TextEdit trống đã chọn. Cấp Accessibility thủ công trong Cài đặt hệ thống nếu chưa có quyền. Router nhận đúng nội dung gõ và mô tả chung của trường TextEdit trống; không nhận tiêu đề hoặc nội dung cửa sổ.").font(.caption).foregroundStyle(.secondary)
+                Text("Router nhận nội dung bạn gõ, không đọc văn bản trong cửa sổ. Chỉ điền sau khi bạn xác nhận.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
+            if compact { activity }
             Divider()
             if model.suggestions.isEmpty {
-                ContentUnavailableView("Bắt đầu từ Composer", systemImage: "bubble.left.and.bubble.right")
-                    .frame(maxHeight: .infinity)
+                VStack(spacing: 6) {
+                    Image(systemName: model.mode == .act ? "macwindow" : "bubble.left")
+                        .font(.title3).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(model.mode == .act ? "Chọn cửa sổ rồi gõ nội dung" : "Hỏi Claude Code")
+                        .font(.subheadline.weight(.semibold))
+                    Text(model.mode == .act ? "TextEdit trống · phải xác nhận" : "Return để gửi · Shift–Return xuống dòng")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ChatTranscript(bubbles: model.suggestions)
             }
-            if let p = model.proposal {
+            if model.actSurface == surface, let p = model.proposal {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Xác nhận một thao tác trong \(p.targetLabel)").font(.headline)
-                    Text(p.text).textSelection(.enabled)
+                    ScrollView { Text(p.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                        .frame(maxHeight: compact ? 64 : 120)
                     HStack {
                         Button("Hủy thao tác") { model.stop() }
-                        Button("Áp dụng một bước") { model.apply() }
+                        Button("Áp dụng một bước") { model.apply(from: surface) }
                     }
                 }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
             }
-            ChatComposer(draft: $model.draft, onSend: model.submit)
-                .frame(minHeight: 78, maxHeight: 110)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-            HStack {
-                Text(model.status).font(.callout).foregroundStyle(.secondary)
-                    .accessibilityLabel("Trạng thái: \(model.status)")
-                Spacer()
-                if model.busy || model.proposal != nil || model.chatOpen || model.stopping {
-                    Button(model.stopping ? "Đang dừng…" : "Dừng") { model.stop() }
-                        .disabled(model.stopping)
-                }
-                Button("Gửi", action: model.submit).disabled(!model.canSubmit)
-            }
+            if !compact { composer; activity }
         }
-        .padding(22)
-        .frame(minWidth: 460, minHeight: 460)
-        .sheet(isPresented: $model.settingsOpen) {
+        .padding(compact ? 14 : 22)
+        .frame(minWidth: compact ? 400 : 460, minHeight: compact ? 440 : 460)
+        .frame(width: compact ? 400 : nil, height: compact ? 440 : nil)
+        .background(SurfaceLifecycle(onHide: { model.surfaceHidden(surface) }))
+        .sheet(isPresented: Binding(
+            get: { model.settingsSurface == surface },
+            set: { if !$0 && model.settingsSurface == surface { model.settingsSurface = nil } }
+        )) {
             RouterSettings(profile: model.profile, onSaved: model.save,
-                           onClose: { model.settingsOpen = false })
+                           onClose: { model.settingsSurface = nil })
         }
         .confirmationDialog("Bỏ bản nháp để mở chat mới?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Bỏ bản nháp và mở chat mới", role: .destructive) { model.stop(clear: true) }
         }
         .onExitCommand { if model.busy || model.proposal != nil || model.chatOpen { model.stop() } }
-        .onDisappear { model.stop() }
+        .onDisappear { model.surfaceHidden(surface) }
     }
 }

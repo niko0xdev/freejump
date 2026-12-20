@@ -51,6 +51,13 @@ struct ChatComposer: NSViewRepresentable {
 
     final class Editor: NSTextView {
         var onSend: (() -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window, window.firstResponder === window || window.firstResponder == nil {
+                window.makeFirstResponder(self)
+            }
+        }
+
         private var suppressSubmit = false
         private var newlineModifiers: NSEvent.ModifierFlags = []
 
