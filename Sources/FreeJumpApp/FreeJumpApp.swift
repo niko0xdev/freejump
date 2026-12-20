@@ -16,7 +16,7 @@ enum ChatMode: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
 }
 
-struct Bubble: Identifiable {
+struct Bubble: Identifiable, Equatable {
     let id = UUID()
     let user: Bool
     var text: String
@@ -327,21 +327,7 @@ struct ChatWindow: View {
                 ContentUnavailableView("Bắt đầu từ Composer", systemImage: "bubble.left.and.bubble.right")
                     .frame(maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(model.suggestions) { bubble in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(bubble.user ? "Bạn" : "FreeJump").font(.caption.bold())
-                                Text(bubble.text.isEmpty ? "Đang chờ…" : bubble.text)
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                if let receipt = bubble.receipt {
-                                    Text(receipt).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                        }
-                    }
-                }
+                ChatTranscript(bubbles: model.suggestions)
             }
             if let p = model.proposal {
                 VStack(alignment: .leading, spacing: 5) {

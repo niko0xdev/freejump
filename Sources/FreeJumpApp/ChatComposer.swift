@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import FreeJumpCore
 
 /// Own keyboard interception at the NSTextView boundary, after the input
 /// manager has a chance to finish a marked (IME composition) string.
@@ -62,10 +63,12 @@ struct ChatComposer: NSViewRepresentable {
         }
 
         override func doCommand(by selector: Selector) {
-            if selector == #selector(insertNewline(_:)), !hasMarkedText(), !suppressSubmit,
-               let event = NSApp.currentEvent, event.type == .keyDown,
-               !newlineModifiers.contains(.shift), !newlineModifiers.contains(.option),
-               !newlineModifiers.contains(.control) {
+            if ComposerSubmitPolicy.sendsForReturn(
+                isInsertNewline: selector == #selector(insertNewline(_:)),
+                isKeyDown: NSApp.currentEvent?.type == .keyDown,
+                hadMarkedText: suppressSubmit, hasMarkedText: hasMarkedText(),
+                hasLineBreakModifier: !newlineModifiers.intersection([.shift, .option, .control]).isEmpty
+            ) {
                 if let bridge = delegate as? Bridge { bridge.parent.draft = string }
                 onSend?()
                 return
