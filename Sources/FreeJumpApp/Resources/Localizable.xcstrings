@@ -2342,6 +2342,22 @@
         }
       }
     },
+    "settings.fast_gui.api_key_btn": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API Key…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API Key…"
+          }
+        }
+      }
+    },
     "settings.fast_gui.badge": {
       "localizations": {
         "en": {
@@ -2354,6 +2370,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nhanh"
+          }
+        }
+      }
+    },
+    "settings.fast_gui.reset_auto": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Auto-Detect"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng tự động"
+          }
+        }
+      }
+    },
+    "settings.fast_gui.save": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save to Keychain"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lưu vào Keychain"
+          }
+        }
+      }
+    },
+    "settings.fast_gui.sheet_desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved securely in your macOS Keychain. Overrides auto-detection from ~/.claude/settings.json."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lưu an toàn trong macOS Keychain. Sẽ ưu tiên hơn cấu hình tự động từ ~/.claude/settings.json."
+          }
+        }
+      }
+    },
+    "settings.fast_gui.sheet_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast GUI API Provider"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cấu hình API cho Fast GUI"
           }
         }
       }

@@ -24,7 +24,7 @@ public struct FastGUICommandParser: Sendable {
     public mutating func consume(_ chunk: String) -> [FastGUICommand] {
         buffer.append(chunk)
         var emitted: [FastGUICommand] = []
-        while let nl = buffer.firstIndex(of: "\n") {
+        while let nl = findCompleteLineEnd(in: buffer) {
             let line = String(buffer[..<nl]).replacingOccurrences(of: "\r", with: "")
             buffer.removeSubrange(...nl)
             if let cmd = parseLine(line) {
@@ -32,6 +32,37 @@ public struct FastGUICommandParser: Sendable {
             }
         }
         return emitted
+    }
+
+    /// Finds the next newline that is NOT inside an unclosed quoted string of a `done`/`say` line,
+    /// so multiline Markdown answers inside `done "..."` stay intact instead of truncating at line 1.
+    private func findCompleteLineEnd(in text: String) -> String.Index? {
+        var inQuote = false
+        var escaped = false
+        let trimmedStart = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let allowMultiline = trimmedStart.hasPrefix("done ") || trimmedStart.hasPrefix("done\"")
+            || trimmedStart.hasPrefix("say ") || trimmedStart.hasPrefix("say\"")
+            || trimmedStart.hasPrefix("finish ") || trimmedStart.hasPrefix("finish\"")
+
+        var i = text.startIndex
+        while i < text.endIndex {
+            let ch = text[i]
+            if allowMultiline {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" && inQuote {
+                    escaped = true
+                } else if ch == "\"" || ch == "\u{201C}" || ch == "\u{201D}" {
+                    inQuote.toggle()
+                } else if ch == "\n" && !inQuote {
+                    return i
+                }
+            } else if ch == "\n" {
+                return i
+            }
+            i = text.index(after: i)
+        }
+        return nil
     }
 
     public mutating func flush() -> (commands: [FastGUICommand], prose: String) {

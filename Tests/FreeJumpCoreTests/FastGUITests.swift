@@ -6,6 +6,7 @@ final class MockMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     var isAccessibilityTrusted = true
     var isScreenCaptureGranted = true
     var frontmost: (appName: String, bundleIdentifier: String?, windowTitle: String) = ("Finder", "com.apple.finder", "")
+    var windowText = ""
     var openedApps: [String] = []
     var openedURLs: [(URL, String?)] = []
     var clicks: [(Double, Double, String, Int)] = []
@@ -26,6 +27,7 @@ final class MockMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     )
 
     func frontmostAppInfo() -> (appName: String, bundleIdentifier: String?, windowTitle: String) { frontmost }
+    func frontmostWindowText(maxChars: Int) -> String { String(windowText.prefix(maxChars)) }
     func openApp(name: String) -> VerifiedActionOutcome {
         openedApps.append(name)
         return .verified(detail: "Opened \(name)")
@@ -99,6 +101,12 @@ struct FastGUITests {
         let flushed = parser.flush()
         #expect(flushed.commands.isEmpty)
         #expect(flushed.prose == "Some plain prose")
+
+        // Multiline done "..." must preserve the entire Markdown body without truncating at line 1.
+        var mlParser = FastGUICommandParser()
+        #expect(mlParser.consume("done \"Đã mở Chrome và check giá BTC:\n- **Giá**: 1,215,216,427 VND\n").isEmpty)
+        let doneCmds = mlParser.consume("- **24h**: -0.83%\"\n")
+        #expect(doneCmds == [.done("Đã mở Chrome và check giá BTC:\n- **Giá**: 1,215,216,427 VND\n- **24h**: -0.83%")])
     }
 
     @Test("Smart Auto-Approval runs safe actions in .auto mode but still prompts for sensitive actions and .ask mode")
@@ -273,5 +281,134 @@ struct FastGUITests {
         let ocDiscovered = try #require(LocalProviderDiscovery.discover(homeDirectory: tmp2.url.path, environment: ["MY_KEY": "secret-123"]))
         #expect(ocDiscovered.protocolKind == .openAIChatCompletions)
         #expect(ocDiscovered.endpointURL()?.absoluteString == "https://api.example.com/v1/chat/completions")
+    }
+
+    @Test("FastGUIBackend reads live AX window text when Screen Recording is off")
+    func axWindowTextFallback() async throws {
+        let gui = MockMacGUIDriver()
+        gui.isScreenCaptureGranted = false
+        gui.frontmost = ("Google Chrome", "com.google.Chrome", "BTC price - Google Search")
+        gui.windowText = "Bitcoin | 1,215,216,427.00 | VND | today"
+        let scope = WindowScopeManager(driver: MockWindowScopeDriver())
+        let gate = ApprovalGate(timeoutSeconds: 1)
+        let executor = VerifiedActionExecutor(
+            scope: scope,
+            approvalGate: gate,
+            guiDriver: gui,
+            generationProvider: { 1 },
+            autoApproveSafeActionsProvider: { true }
+        )
+        let provider = DiscoveredAPIProvider(
+            sourceLabel: "Test",
+            protocolKind: .anthropicMessages,
+            baseURLString: "https://example.com/v1",
+            model: "test-model",
+            authMode: .bearer,
+            secret: "sk-test"
+        )
+        actor BoolBox {
+            var value = false
+            func setTrue() { value = true }
+        }
+        let sawWindowText = BoolBox()
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: gui,
+            provider: provider,
+            maxSteps: 2,
+            actionSettleOverride: { _ in 5 },
+            streamTransport: { req, onDelta in
+                #expect(req.maxTokens >= 2048)
+                if req.messages.last?.text.contains("1,215,216,427.00") == true {
+                    await sawWindowText.setTrue()
+                    await onDelta("done \"BTC: 1,215,216,427 VND\"\n")
+                }
+            }
+        )
+        var collected: [AgentEvent] = []
+        let stream = backend.events
+        let reader = Task {
+            for await ev in stream {
+                collected.append(ev)
+                if case .terminal = ev { break }
+            }
+        }
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "check giá BTC"))
+        await reader.value
+        #expect(await sawWindowText.value == true)
+        let term = collected.compactMap { if case .terminal(let t) = $0 { return t }; return nil }.first
+        if case .success(let text) = term?.outcome {
+            #expect(text?.contains("1,215,216,427") == true)
+        } else {
+            Issue.record("Expected success outcome")
+        }
+    }
+
+    @Test("CustomFastGUIConfigStore saves, overrides discovery, and clears cleanly")
+    func customFastGUIConfigStore() throws {
+        let suiteName = "freejump.test.fastgui.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = InMemoryCredentialStore()
+
+        try CustomFastGUIConfigStore.save(
+            config: CustomFastGUIConfig(baseURLString: "https://api.zrouter.space/v1", model: "claude-coding[1m]"),
+            apiKey: "sk_test_custom_key",
+            defaults: defaults,
+            credentials: store
+        )
+        let loaded = try #require(LocalProviderDiscovery.discover(
+            homeDirectory: "/nonexistent",
+            environment: [:],
+            defaults: defaults,
+            credentials: store
+        ))
+        #expect(loaded.sourceLabel == "Custom Keychain")
+        #expect(loaded.redactedLabel == "api.zrouter.space · claude-coding[1m]")
+        #expect(!loaded.description.contains("sk_test_custom_key"))
+
+        CustomFastGUIConfigStore.clear(defaults: defaults, credentials: store)
+        #expect(CustomFastGUIConfigStore.loadProvider(defaults: defaults, credentials: store) == nil)
+    }
+
+    @Test("Live E2E Chrome BTC price check (gated by FREEJUMP_LIVE_E2E=1)")
+    func liveE2EChromeBTC() async throws {
+        guard ProcessInfo.processInfo.environment["FREEJUMP_LIVE_E2E"] == "1" else { return }
+        let provider = try #require(LocalProviderDiscovery.discover())
+        let gui = LiveMacGUIDriver()
+        let scope = WindowScopeManager()
+        let gate = ApprovalGate(timeoutSeconds: 10)
+        let executor = VerifiedActionExecutor(
+            scope: scope,
+            approvalGate: gate,
+            guiDriver: gui,
+            generationProvider: { 1 },
+            autoApproveSafeActionsProvider: { true }
+        )
+        let backend = FastGUIBackend(executor: executor, guiDriver: gui, provider: provider, maxSteps: 5)
+        let t0 = Date()
+        var finalText = ""
+        let stream = backend.events
+        let reader = Task {
+            for await ev in stream {
+                switch ev {
+                case .toolCall(let c):
+                    print("[LIVE TOOL] \(c.name) \(c.inputSummary)")
+                case .toolResult(let r):
+                    print("[LIVE RESULT] \(r.name ?? "") err=\(r.isError) \(r.outputSummary)")
+                case .terminal(let t):
+                    if case .success(let txt) = t.outcome { finalText = txt ?? "" }
+                    print("[LIVE TERMINAL] \(t.outcome)")
+                    return
+                default:
+                    break
+                }
+            }
+        }
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "mở chrome và check giá BTC"))
+        await reader.value
+        let elapsed = Date().timeIntervalSince(t0)
+        print(String(format: "[LIVE DONE] elapsed=%.2fs answer=%@", elapsed, finalText))
+        #expect(!finalText.isEmpty)
     }
 }

@@ -10,7 +10,7 @@ public struct FastGUIModelRequest: Sendable {
         provider: DiscoveredAPIProvider,
         systemPrompt: String,
         messages: [FastGUIMessage],
-        maxTokens: Int = 512
+        maxTokens: Int = 2048
     ) {
         self.provider = provider
         self.systemPrompt = systemPrompt
@@ -63,7 +63,7 @@ public actor FastGUIBackend: AgentBackend {
     private let executor: VerifiedActionExecutor
     private let guiDriver: any MacGUIDriver
     private var provider: DiscoveredAPIProvider
-    private let streamTransport: StreamTransport
+    private let customStreamTransport: StreamTransport?
     private let maxSteps: Int
     private let actionSettleOverride: ((FastGUICommand) -> UInt64)?
 
@@ -90,8 +90,8 @@ public actor FastGUIBackend: AgentBackend {
     Rules:
     - For plain factual, math, translation, or coding questions that do NOT ask to open or interact with an app, answer immediately with: done "your answer"
     - When the user asks to open an app/browser (Chrome, Safari, Notes...) or check something in Chrome/an app, ALWAYS emit open_url "https://..." "Google Chrome" or open "App Name" IMMEDIATELY. Never refuse or simulate headless output.
-    - After emitting open or open_url, STOP the turn so you receive a fresh screenshot showing the loaded page.
-    - When a screenshot shows the requested information (e.g. BTC price), read it accurately and emit done "concise answer in the user's language".
+    - After emitting open or open_url, STOP the turn so you receive updated window text (and a screenshot when Screen Recording is enabled).
+    - You receive the visible text of the frontmost window (and a screenshot when Screen Recording is enabled). Use them to read real-time information (such as BTC price in Chrome) and ALWAYS finish with done "concise answer in the user's language".
     - Never touch password managers (1Password, Keychain Access, Passwords, Bitwarden) or type into password fields.
     - Reply with command lines only. Keep answers concise and formatted clearly (you may use short Markdown inside done "...").
     """
@@ -109,7 +109,7 @@ public actor FastGUIBackend: AgentBackend {
         self.provider = provider
         self.maxSteps = max(1, min(maxSteps, 12))
         self.actionSettleOverride = actionSettleOverride
-        self.streamTransport = streamTransport ?? Self.liveSSETransport
+        self.customStreamTransport = streamTransport
 
         var captured: AsyncStream<AgentEvent>.Continuation!
         self.events = AsyncStream { cont in
@@ -214,11 +214,12 @@ public actor FastGUIBackend: AgentBackend {
                 provider: provider,
                 systemPrompt: Self.systemPrompt,
                 messages: history,
-                maxTokens: 512
+                maxTokens: 2048
             )
 
+            let cont = continuation
             let runStream: (FastGUIModelRequest) async throws -> Void = { req in
-                try await self.streamTransport(req) { delta in
+                let onDelta: @Sendable (String) async -> Void = { delta in
                     let cmds = await execQueue.ingest(delta)
                     if !cmds.isEmpty {
                         await actor.appendStepRaw(delta, into: execQueue)
@@ -230,6 +231,16 @@ public actor FastGUIBackend: AgentBackend {
                     } else {
                         await actor.appendStepRaw(delta, into: execQueue)
                     }
+                }
+                if let custom = self.customStreamTransport {
+                    try await custom(req, onDelta)
+                } else {
+                    try await Self.runLiveSSE(request: req, onDelta: onDelta, onThinking: { thinking in
+                        let safeThinking = SecretRedactor.redact(thinking, secret: secret)
+                        if !safeThinking.isEmpty {
+                            cont.yield(.thinkingDelta(safeThinking))
+                        }
+                    })
                 }
             }
 
@@ -244,7 +255,7 @@ public actor FastGUIBackend: AgentBackend {
                         provider: provider,
                         systemPrompt: Self.systemPrompt,
                         messages: history,
-                        maxTokens: 512
+                        maxTokens: 2048
                     )
                     do {
                         try await runStream(textOnlyReq)
@@ -268,14 +279,33 @@ public actor FastGUIBackend: AgentBackend {
                 return
             }
 
-            let flushed = await execQueue.flush()
+            var flushed = await execQueue.flush()
             for cmd in flushed.commands {
                 if let result = await handleCommand(cmd, turnID: turnID, secret: secret) {
                     await execQueue.record(command: cmd, observation: result.observation, done: result.doneText, waitMS: result.waitMS)
                 }
             }
 
-            let summary = await execQueue.snapshot()
+            var summary = await execQueue.snapshot()
+            // Safeguard against models exhausting max_tokens inside thinking blocks before emitting text.
+            if summary.rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && summary.commands.isEmpty && !cancelled {
+                await execQueue.reset()
+                let retryReq = FastGUIModelRequest(
+                    provider: provider,
+                    systemPrompt: Self.systemPrompt,
+                    messages: history,
+                    maxTokens: 4096
+                )
+                try? await runStream(retryReq)
+                flushed = await execQueue.flush()
+                for cmd in flushed.commands {
+                    if let result = await handleCommand(cmd, turnID: turnID, secret: secret) {
+                        await execQueue.record(command: cmd, observation: result.observation, done: result.doneText, waitMS: result.waitMS)
+                    }
+                }
+                summary = await execQueue.snapshot()
+            }
+
             stepAssistantRaw = summary.rawText
             stepCommands = summary.commands
             stepObservations = summary.observations
@@ -304,17 +334,27 @@ public actor FastGUIBackend: AgentBackend {
             if !executedActionThisStep {
                 let fallback = !summary.prose.isEmpty
                     ? summary.prose
-                    : (executedAnyActionOverall ? "Completed." : stepAssistantRaw.trimmingCharacters(in: .whitespacesAndNewlines))
-                let safe = SecretRedactor.redact(fallback.isEmpty ? "Done." : fallback, secret: secret)
+                    : (executedAnyActionOverall
+                        ? "Đã thực hiện thao tác trên màn hình nhưng model không trả nội dung tóm tắt. Vui lòng kiểm tra cửa sổ đang mở."
+                        : stepAssistantRaw.trimmingCharacters(in: .whitespacesAndNewlines))
+                let safe = SecretRedactor.redact(
+                    fallback.isEmpty ? "Model returned an empty response. Check your API model/key in Settings → Agents." : fallback,
+                    secret: secret
+                )
                 continuation.yield(.textDelta(safe))
                 continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .success(finalText: safe))))
                 return
             }
 
             lastObservations = stepObservations
-            let settleMS = max(longestWaitMS, defaultSettleMS(for: stepCommands))
-            if settleMS > 0 {
-                try? await Task.sleep(for: .milliseconds(settleMS))
+            let openedURLThisStep = stepCommands.contains { if case .openURL = $0 { return true }; return false }
+            if openedURLThisStep && actionSettleOverride == nil {
+                await smartSettleAfterOpenURL()
+            } else {
+                let settleMS = max(longestWaitMS, defaultSettleMS(for: stepCommands))
+                if settleMS > 0 {
+                    try? await Task.sleep(for: .milliseconds(settleMS))
+                }
             }
         }
 
@@ -419,16 +459,31 @@ public actor FastGUIBackend: AgentBackend {
         return maxMS
     }
 
+    private func smartSettleAfterOpenURL() async {
+        // Give the browser a moment to switch/start loading, then poll AX text up to 3.0s total.
+        try? await Task.sleep(for: .milliseconds(1000))
+        let deadline = Date().addingTimeInterval(2.0)
+        while Date() < deadline && !Task.isCancelled && !cancelled {
+            let text = guiDriver.frontmostWindowText(maxChars: 600)
+            if text.count > 80 {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
     private func captureContextIfAvailable() async -> (textSummary: String, jpegBase64: String?) {
         let front = guiDriver.frontmostAppInfo()
+        let windowText = guiDriver.frontmostWindowText(maxChars: 2400)
+        let textSection = windowText.isEmpty ? "" : "\nVisible page/window text:\n\(windowText)"
         if guiDriver.isScreenCaptureGranted {
             if case .success(let cap) = await guiDriver.captureScreen(windowPID: nil, maxWidth: 1280) {
-                let text = "Screen: \(Int(cap.screenWidth))x\(Int(cap.screenHeight)) pts | Frontmost app: \(cap.frontmostApp) | Window: \(cap.frontmostTitle)"
+                let text = "Screen: \(Int(cap.screenWidth))x\(Int(cap.screenHeight)) pts | Frontmost app: \(cap.frontmostApp) | Window: \(cap.frontmostTitle)\(textSection)"
                 return (text, cap.jpegBase64)
             }
         }
         let note = guiDriver.isScreenCaptureGranted ? "screenshot unavailable" : "Screen Recording not granted"
-        let text = "Frontmost app: \(front.appName) | Window: \(front.windowTitle) | (\(note))"
+        let text = "Frontmost app: \(front.appName) | Window: \(front.windowTitle) | (\(note))\(textSection)"
         return (text, nil)
     }
 
@@ -467,6 +522,14 @@ public actor FastGUIBackend: AgentBackend {
 
     // MARK: - Live URLSession SSE Transport (Anthropic + OpenAI Chat Completions)
     public static let liveSSETransport: StreamTransport = { modelReq, onDelta in
+        try await runLiveSSE(request: modelReq, onDelta: onDelta, onThinking: nil)
+    }
+
+    public static func runLiveSSE(
+        request modelReq: FastGUIModelRequest,
+        onDelta: @escaping @Sendable (String) async -> Void,
+        onThinking: (@Sendable (String) async -> Void)? = nil
+    ) async throws {
         guard let url = modelReq.provider.endpointURL() else {
             throw FastGUIStreamError.invalidEndpoint
         }
@@ -567,10 +630,13 @@ public actor FastGUIBackend: AgentBackend {
             switch modelReq.provider.protocolKind {
             case .anthropicMessages:
                 if obj["type"] as? String == "content_block_delta",
-                   let delta = obj["delta"] as? [String: Any],
-                   delta["type"] as? String == "text_delta",
-                   let text = delta["text"] as? String, !text.isEmpty {
-                    await onDelta(text)
+                   let delta = obj["delta"] as? [String: Any] {
+                    let deltaType = delta["type"] as? String
+                    if deltaType == "text_delta", let text = delta["text"] as? String, !text.isEmpty {
+                        await onDelta(text)
+                    } else if deltaType == "thinking_delta", let thinking = delta["thinking"] as? String, !thinking.isEmpty {
+                        await onThinking?(thinking)
+                    }
                 }
             case .openAIChatCompletions, .openAIResponses:
                 if let choices = obj["choices"] as? [[String: Any]],

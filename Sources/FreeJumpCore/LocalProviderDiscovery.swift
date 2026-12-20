@@ -63,11 +63,107 @@ public struct DiscoveredAPIProvider: Equatable, Sendable, CustomStringConvertibl
     }
 }
 
+public struct CustomFastGUIConfig: Codable, Equatable, Sendable {
+    public var baseURLString: String
+    public var model: String
+    public var protocolKind: RouterProtocol
+    public var authMode: RouterAuthMode
+
+    public init(
+        baseURLString: String,
+        model: String,
+        protocolKind: RouterProtocol = .anthropicMessages,
+        authMode: RouterAuthMode = .bearer
+    ) {
+        self.baseURLString = baseURLString
+        self.model = model
+        self.protocolKind = protocolKind
+        self.authMode = authMode
+    }
+}
+
+public enum CustomFastGUIConfigStore {
+    public static let defaultsKey = "io.github.niko0xdev.freejump.fast-gui-custom-config"
+    public static let credentialID = UUID(uuidString: "00000000-0000-0000-0000-0000000000F1")!
+
+    public static func loadConfig(defaults: UserDefaults = .standard) -> CustomFastGUIConfig? {
+        guard let data = defaults.data(forKey: defaultsKey),
+              let cfg = try? JSONDecoder().decode(CustomFastGUIConfig.self, from: data),
+              !cfg.baseURLString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !cfg.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return cfg
+    }
+
+    public static func loadProvider(
+        defaults: UserDefaults = .standard,
+        credentials: any RouterCredentialStore = KeychainCredentialStore()
+    ) -> DiscoveredAPIProvider? {
+        guard let cfg = loadConfig(defaults: defaults),
+              let secret = try? credentials.read(profileID: credentialID),
+              !secret.isEmpty else {
+            return nil
+        }
+        return DiscoveredAPIProvider(
+            sourceLabel: "Custom Keychain",
+            protocolKind: cfg.protocolKind,
+            baseURLString: cfg.baseURLString.trimmingCharacters(in: .whitespacesAndNewlines),
+            model: cfg.model.trimmingCharacters(in: .whitespacesAndNewlines),
+            authMode: cfg.authMode,
+            secret: secret
+        )
+    }
+
+    public static func save(
+        config: CustomFastGUIConfig,
+        apiKey: String,
+        defaults: UserDefaults = .standard,
+        credentials: any RouterCredentialStore = KeychainCredentialStore()
+    ) throws {
+        let trimmedURL = config.baseURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedModel = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = URL(string: trimmedURL),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "https" || (scheme == "http" && parsed.host.map(RouterProfileV2.isLoopbackHost) == true),
+              parsed.host?.isEmpty == false else {
+            throw RouterProfileValidationError.invalidURL
+        }
+        guard !trimmedModel.isEmpty else {
+            throw RouterProfileValidationError.invalidModel
+        }
+        try RouterProfileV2.validateSecret(trimmedKey, authMode: config.authMode)
+        try credentials.write(trimmedKey, profileID: credentialID)
+        let clean = CustomFastGUIConfig(
+            baseURLString: trimmedURL,
+            model: trimmedModel,
+            protocolKind: config.protocolKind,
+            authMode: config.authMode
+        )
+        let data = try JSONEncoder().encode(clean)
+        defaults.set(data, forKey: defaultsKey)
+    }
+
+    public static func clear(
+        defaults: UserDefaults = .standard,
+        credentials: any RouterCredentialStore = KeychainCredentialStore()
+    ) {
+        defaults.removeObject(forKey: defaultsKey)
+        credentials.remove(profileID: credentialID)
+    }
+}
+
 public enum LocalProviderDiscovery {
     public static func discover(
         homeDirectory: String = NSHomeDirectory(),
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        defaults: UserDefaults = .standard,
+        credentials: any RouterCredentialStore = KeychainCredentialStore()
     ) -> DiscoveredAPIProvider? {
+        if let custom = CustomFastGUIConfigStore.loadProvider(defaults: defaults, credentials: credentials) {
+            return custom
+        }
         if let claude = discoverFromClaudeSettings(homeDirectory: homeDirectory) {
             return claude
         }

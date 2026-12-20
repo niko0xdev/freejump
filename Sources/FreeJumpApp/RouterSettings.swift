@@ -40,6 +40,7 @@ struct SettingsView: View {
 
     @State private var openAtLogin: Bool = false
     @State private var loginItemError: String?
+    @State private var showFastGUIKeySheet: Bool = false
 
     init(
         initialTab: SettingsTab = .agents,
@@ -90,7 +91,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.5.0 · Apache-2.0")
+                Text("FreeJump 0.5.1 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -142,6 +143,11 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshPermissions()
         }
+        .sheet(isPresented: $showFastGUIKeySheet) {
+            FastGUIProviderSheet(model: model) {
+                showFastGUIKeySheet = false
+            }
+        }
     }
 
     // MARK: - Agents
@@ -180,6 +186,10 @@ struct SettingsView: View {
                                 .multilineTextAlignment(.leading)
                         }
                         Spacer()
+                        Button(Localizer.string("settings.fast_gui.api_key_btn")) {
+                            showFastGUIKeySheet = true
+                        }
+                        .buttonStyle(FJSecondaryButtonStyle())
                         if fastAvailable && !isFastDefault {
                             Text(Localizer.string("action.set_default"))
                                 .font(.system(size: 11.5, weight: .medium))
@@ -639,6 +649,133 @@ struct SettingsView: View {
         case .readOnly: return Localizer.string("perm.read_only.desc")
         case .ask: return Localizer.string("perm.ask.desc")
         case .auto: return Localizer.string("perm.auto.desc")
+        }
+    }
+}
+
+private struct FastGUIProviderSheet: View {
+    @ObservedObject var model: ChatWindowModel
+    let onClose: () -> Void
+
+    @State private var baseURL = "https://api.zrouter.space/v1"
+    @State private var modelName = "claude-coding[1m]"
+    @State private var apiKey = ""
+    @State private var authMode: RouterAuthMode = .bearer
+    @State private var protocolKind: RouterProtocol = .anthropicMessages
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(Localizer.string("settings.fast_gui.sheet_title"))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(FJTheme.textPrimary)
+                Text(Localizer.string("settings.fast_gui.sheet_desc"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(FJTheme.textSecondary)
+            }
+
+            if let current = model.fastGUIProvider {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(FJTheme.statusSuccess)
+                    Text("\(current.sourceLabel) · \(current.redactedLabel)")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(FJTheme.textSecondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Base URL")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(FJTheme.textSecondary)
+                    TextField("https://api.zrouter.space/v1", text: $baseURL)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Model")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(FJTheme.textSecondary)
+                    TextField("claude-coding[1m]", text: $modelName)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("API Key")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(FJTheme.textSecondary)
+                    SecureField("sk_...", text: $apiKey)
+                        .textFieldStyle(.roundedBorder)
+                }
+
+                HStack(spacing: 12) {
+                    Picker("Protocol", selection: $protocolKind) {
+                        Text("Anthropic").tag(RouterProtocol.anthropicMessages)
+                        Text("OpenAI").tag(RouterProtocol.openAIChatCompletions)
+                    }
+                    .frame(maxWidth: .infinity)
+                    Picker("Auth", selection: $authMode) {
+                        Text("Bearer").tag(RouterAuthMode.bearer)
+                        Text("x-api-key").tag(RouterAuthMode.apiKey)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(FJTheme.statusError)
+            }
+
+            HStack {
+                if CustomFastGUIConfigStore.loadConfig() != nil {
+                    Button(Localizer.string("settings.fast_gui.reset_auto")) {
+                        CustomFastGUIConfigStore.clear()
+                        model.reloadFastGUIProvider()
+                        onClose()
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
+                Spacer()
+                Button(Localizer.string("action.cancel"), action: onClose)
+                    .buttonStyle(FJSecondaryButtonStyle())
+                Button(Localizer.string("settings.fast_gui.save")) {
+                    do {
+                        let cfg = CustomFastGUIConfig(
+                            baseURLString: baseURL,
+                            model: modelName,
+                            protocolKind: protocolKind,
+                            authMode: authMode
+                        )
+                        try CustomFastGUIConfigStore.save(config: cfg, apiKey: apiKey)
+                        model.reloadFastGUIProvider()
+                        onClose()
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+                .buttonStyle(FJPrimaryButtonStyle())
+                .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .background(FJTheme.bgPopover)
+        .onAppear {
+            if let existing = CustomFastGUIConfigStore.loadConfig() {
+                baseURL = existing.baseURLString
+                modelName = existing.model
+                protocolKind = existing.protocolKind
+                authMode = existing.authMode
+            } else if let current = model.fastGUIProvider {
+                baseURL = current.baseURLString
+                modelName = current.model
+                protocolKind = current.protocolKind
+                authMode = current.authMode
+            }
         }
     }
 }

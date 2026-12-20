@@ -355,6 +355,17 @@ final class ChatWindowModel: ObservableObject {
         agents = await registry.discoverAll()
     }
 
+    func reloadFastGUIProvider() {
+        let discovered = LocalProviderDiscovery.discover()
+        fastGUIProvider = discovered
+        if let discovered, let existing = fastGUIBackend {
+            Task { await existing.updateProvider(discovered) }
+        }
+        if discovered != nil {
+            selectFastGUIEngine()
+        }
+    }
+
     private func prewarmActiveAgentIfNeeded() async {
         guard !useFastGUIEngine,
               selectedAgentKind == .claudeCode,

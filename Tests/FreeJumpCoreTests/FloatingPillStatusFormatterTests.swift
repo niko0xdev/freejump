@@ -133,6 +133,13 @@ struct FloatingPillStatusFormatterTests {
         ]
         #expect(FloatingPillStatusFormatter.latestCompletedMarkdown(transcript: withDiagnostic) == "Timed out after 30s")
 
+        let withReceiptOnly = [
+            TranscriptItem(turnID: turn, kind: .user("Check")),
+            TranscriptItem(turnID: turn, kind: .assistant(text: "", thinking: "", isIncomplete: true, receipt: "Incomplete: API HTTP 500"))
+        ]
+        #expect(FloatingPillStatusFormatter.latestCompletedMarkdown(transcript: withReceiptOnly) == "Incomplete: API HTTP 500")
+        #expect(FloatingPillStatusFormatter.latestCompletedSummary(transcript: withReceiptOnly) == "Incomplete: API HTTP 500")
+
         let longText = String(repeating: "word ", count: 60)
         let truncated = FloatingPillStatusFormatter.latestCompletedMarkdown(
             transcript: [

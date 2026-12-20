@@ -53,6 +53,11 @@ public protocol MacGUIDriver: AnyObject, Sendable {
     func typeText(_ text: String, submit: Bool) -> VerifiedActionOutcome
     func pressKey(combo: String) -> VerifiedActionOutcome
     func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome
+    func frontmostWindowText(maxChars: Int) -> String
+}
+
+public extension MacGUIDriver {
+    func frontmostWindowText(maxChars: Int = 2400) -> String { "" }
 }
 
 /// Native macOS GUI driver using NSWorkspace, ScreenCaptureKit, and CGEvent.
@@ -473,6 +478,116 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         usleep(12_000)
         up.post(tap: .cghidEventTap)
         return .verified(detail: "Pressed \(normalized).")
+    }
+
+    public func frontmostWindowText(maxChars: Int = 2400) -> String {
+        guard isAccessibilityTrusted, maxChars > 0 else { return "" }
+        guard let app = NSWorkspace.shared.frontmostApplication else { return "" }
+        let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+            return ""
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        if app.processIdentifier == ownPID { return "" }
+
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        _ = AXUIElementSetMessagingTimeout(root, 0.2)
+        // Enables Chrome / Electron web AX trees on demand.
+        _ = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+
+        var targetWindow: AXUIElement?
+        var focusedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
+           let focused = focusedRef,
+           CFGetTypeID(focused) == AXUIElementGetTypeID() {
+            targetWindow = (focused as! AXUIElement)
+        } else {
+            var winsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &winsRef) == .success,
+               let wins = winsRef as? [AXUIElement],
+               let first = wins.first {
+                targetWindow = first
+            }
+        }
+        guard let window = targetWindow else { return "" }
+
+        // BFS up to 200 nodes to locate AXWebArea in browsers.
+        var bfsQueue: [AXUIElement] = [window]
+        var webArea: AXUIElement?
+        var bfsSeen = 0
+        while !bfsQueue.isEmpty && bfsSeen < 200 {
+            let el = bfsQueue.removeFirst()
+            bfsSeen += 1
+            var roleRef: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
+            if (roleRef as? String) == "AXWebArea" {
+                webArea = el
+                break
+            }
+            var chRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &chRef) == .success,
+               let children = chRef as? [AXUIElement] {
+                bfsQueue.append(contentsOf: children)
+            }
+        }
+
+        let startNode = webArea ?? window
+        let ignoredNoise: Set<String> = [
+            "skip to main content",
+            "accessibility help",
+            "search results",
+            "footer links"
+        ]
+        var stack: [AXUIElement] = [startNode]
+        var seenNodes = 0
+        var seenTexts: Set<String> = []
+        var collected: [String] = []
+        var totalChars = 0
+        let attrs = [kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute, kAXChildrenAttribute] as CFArray
+
+        while !stack.isEmpty && seenNodes < 450 && totalChars < maxChars {
+            let el = stack.removeLast()
+            seenNodes += 1
+            var valuesRef: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(el, attrs, [], &valuesRef) == .success,
+                  let arr = valuesRef as? [AnyObject], arr.count == 5 else {
+                continue
+            }
+            let role = (arr[0] as? String) ?? ""
+            let subrole = (arr[1] as? String) ?? ""
+            // Never read password / secure fields.
+            if subrole == kAXSecureTextFieldSubrole || role == kAXSecureTextFieldSubrole {
+                continue
+            }
+            if role == "AXStaticText" || role == "AXHeading" || role == "AXTextField" {
+                let raw = (arr[2] as? String) ?? (arr[3] as? String) ?? ""
+                let cleaned = raw
+                    .components(separatedBy: .whitespacesAndNewlines)
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                if !cleaned.isEmpty,
+                   cleaned.count <= 200,
+                   !ignoredNoise.contains(cleaned.lowercased()),
+                   seenTexts.insert(cleaned).inserted {
+                    let addition = collected.isEmpty ? cleaned.count : (3 + cleaned.count)
+                    if totalChars + addition > maxChars {
+                        let remaining = maxChars - totalChars - (collected.isEmpty ? 0 : 3)
+                        if remaining > 12 {
+                            collected.append(String(cleaned.prefix(remaining)))
+                        }
+                        break
+                    }
+                    collected.append(cleaned)
+                    totalChars += addition
+                }
+            }
+            if let children = arr[4] as? [AXUIElement] {
+                for child in children.reversed() {
+                    stack.append(child)
+                }
+            }
+        }
+        return collected.joined(separator: " | ")
     }
 
     public func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome {

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.5.0"><img src="https://img.shields.io/badge/release-v0.5.0-E0B45A?style=flat-square" alt="Release v0.5.0" /></a>
+  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.5.1"><img src="https://img.shields.io/badge/release-v0.5.1-E0B45A?style=flat-square" alt="Release v0.5.1" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.5.0)</strong></a> ·
+  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.5.1)</strong></a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/PERMISSIONS.md">Safety &amp; Permissions</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -50,9 +50,9 @@
 
 ## Quick Start
 
-1. **Download** from [GitHub Releases (`v0.5.0`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
-   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.5.0-arm64.dmg`
-   - **Intel Mac (`x86_64`)**: `FreeJump-0.5.0-x86_64.dmg`
+1. **Download** from [GitHub Releases (`v0.5.1`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
+   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.5.1-arm64.dmg`
+   - **Intel Mac (`x86_64`)**: `FreeJump-0.5.1-x86_64.dmg`
    ```sh
    # Optional: verify download checksum
    shasum -a 256 -c SHA256SUMS.txt
@@ -105,7 +105,7 @@ See [SECURITY.md](SECURITY.md) and [docs/PERMISSIONS.md](docs/PERMISSIONS.md) fo
 # Build all targets (FreeJump, FreeJumpMCP, FreeJumpFixture)
 swift build
 
-# Run the full test suite (8 XCTests + 77 Swift Testing tests across 23 suites)
+# Run the full test suite (8 XCTests + 80 Swift Testing tests across 23 suites)
 swift test
 
 # Run optional local loopback compatibility probes
@@ -135,7 +135,7 @@ open -a dist/FreeJump.app --args -AppleLanguages "(vi)"
 
 ## Documentation & Community
 
-- [CHANGELOG.md](CHANGELOG.md) — Release history (`v0.5.0`)
+- [CHANGELOG.md](CHANGELOG.md) — Release history (`v0.5.1`)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Modules, turn lifecycle, MCP bridge, and cancellation
 - [docs/PERMISSIONS.md](docs/PERMISSIONS.md) — macOS permissions & drag-and-drop setup helper
 - [docs/acceptance.md](docs/acceptance.md) — v0.4 acceptance record

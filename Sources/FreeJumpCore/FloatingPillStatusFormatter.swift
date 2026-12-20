@@ -83,10 +83,13 @@ public enum FloatingPillStatusFormatter {
 
         let slice = transcript[(lastUserIdx + 1)...]
         for item in slice.reversed() {
-            if case .assistant(let text, _, _, _) = item.kind {
+            if case .assistant(let text, _, _, let receipt) = item.kind {
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
                     return truncate(trimmed, maxLength: maxLength)
+                }
+                if let receipt = receipt?.trimmingCharacters(in: .whitespacesAndNewlines), !receipt.isEmpty {
+                    return truncate(receipt, maxLength: maxLength)
                 }
             }
         }
@@ -111,10 +114,16 @@ public enum FloatingPillStatusFormatter {
 
         let slice = transcript[(lastUserIdx + 1)...]
         for item in slice.reversed() {
-            if case .assistant(let text, _, _, _) = item.kind {
+            if case .assistant(let text, _, _, let receipt) = item.kind {
                 let cleaned = cleanSingleLine(text)
                 if !cleaned.isEmpty {
                     return truncate(cleaned, maxLength: maxLength)
+                }
+                if let receipt {
+                    let cleanedReceipt = cleanSingleLine(receipt)
+                    if !cleanedReceipt.isEmpty {
+                        return truncate(cleanedReceipt, maxLength: maxLength)
+                    }
                 }
             }
         }

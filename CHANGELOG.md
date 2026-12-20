@@ -3,6 +3,22 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-21
+
+Reliability and UX patch for the Fast GUI (Direct) engine, live browser reading without Screen Recording, and in-app API key management.
+
+### Added
+- **Fast `AXWebArea` live window text extraction (`LiveMacGUIDriver.frontmostWindowText`)**: Enables Chrome/Electron web AX trees and reads visible page content via batched `AXUIElementCopyMultipleAttributeValues` (~25 ms) so Fast GUI reads real-time browser pages (e.g. BTC price in Google Chrome) even when Screen Recording permission is not granted. Password managers and `AXSecureTextField` remain strictly excluded.
+- **In-app Fast GUI API Key editor (`CustomFastGUIConfigStore` + `FastGUIProviderSheet`)**: Click **API Key…** on the **Fast GUI (Direct)** card in **Settings → Agents** to configure or update your zrouter/custom Base URL, API key (stored in macOS Keychain), model, protocol, and auth mode, or reset to auto-detect.
+- **`thinking_delta` live status forwarding**: Streams Anthropic thinking events into `TurnCoordinator` so the floating pill displays live status while extended-thinking models prepare their response.
+
+### Fixed
+- **Fixed missing response after opening Chrome on `"mở chrome và check giá BTC"`**:
+  - Raised `FastGUIBackend` default `max_tokens` from `512` to `2048` (with one `4096` retry safeguard) so extended-thinking models like `claude-coding[1m]` never exhaust `max_tokens` before emitting `done "..."`.
+  - Fixed `FastGUICommandParser.consume` so multiline `done "..."` / `say "..."` Markdown answers stay buffered until their closing quote instead of truncating after line 1.
+  - Added smart polling settle (`1.0 s`–`3.0 s`) after `open_url` so the next step reads the loaded page reliably.
+- **Fixed silent error collapse in `FloatingPillStatusFormatter`**: Empty assistant text with a non-empty `receipt` now renders in `CompletedWhisperCard` instead of hiding silently.
+
 ## [0.5.0] - 2026-12-21
 
 Major speed and native GUI control upgrade inspired by Freefall and Skydive — adds a direct Swift Fast GUI engine, 7 new native GUI MCP tools, zero-lag submit, Smart Auto-Approval, `Esc ×2` emergency stop, and warm OpenCode / Claude Code execution.
