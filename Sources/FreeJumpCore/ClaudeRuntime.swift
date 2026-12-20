@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-public struct RouterProfile: Sendable {
+public struct RouterProfile: Sendable, Equatable {
     public enum AuthMode: String, Sendable, CaseIterable { case bearer, apiKey }
     public let executablePath: String
     public let baseURL: URL
@@ -25,6 +25,8 @@ public enum ClaudeRuntimeError: String, Error, LocalizedError, Sendable {
 
 public actor ClaudeRuntime {
     private var active: Execution?
+    private var session: Execution?
+    private var retiring = false
     private let timeout: TimeInterval
 
     public init(timeout: TimeInterval = 75) { self.timeout = max(0.1, min(timeout, 75)) }
@@ -33,7 +35,7 @@ public actor ClaudeRuntime {
         prompt: String, profile: RouterProfile, secret: String,
         onDelta: @escaping @Sendable (String) -> Void
     ) async throws -> String {
-        guard active == nil else { throw ClaudeRuntimeError.busy }
+        guard active == nil, !retiring else { throw ClaudeRuntimeError.busy }
         guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               prompt.utf8.count <= 8192 else { throw ClaudeRuntimeError.invalidPrompt }
         guard profile.executablePath.hasPrefix("/"),
@@ -46,37 +48,84 @@ public actor ClaudeRuntime {
               secret.utf8.allSatisfy({ (33...126).contains($0) })
         else { throw ClaudeRuntimeError.invalidProfile }
 
-        let execution = Execution()
+        if let session, !session.matches(profile, secret: secret) {
+            throw ClaudeRuntimeError.invalidProfile
+        }
+        let execution = session ?? Execution(profile, secret: secret)
+        session = execution
         active = execution
         defer { active = nil }
         let duration = timeout
+        let turn = UUID()
         let worker = Task.detached {
-            let watchdog = DispatchWorkItem { execution.stop(.timedOut) }
-            DispatchQueue.global().asyncAfter(deadline: .now() + duration, execute: watchdog)
-            defer { watchdog.cancel() }
-            return try execution.execute(prompt: prompt, profile: profile, secret: secret, onDelta: onDelta)
+            try execution.execute(turn: turn, prompt: prompt, timeout: duration, onDelta: onDelta)
         }
-        return try await withTaskCancellationHandler {
-            try await worker.value
-        } onCancel: {
-            execution.stop(.stopped)
+        do {
+            return try await withTaskCancellationHandler {
+                try await worker.value
+            } onCancel: {
+                execution.stop(.stopped)
+            }
+        } catch {
+            if session === execution { session = nil }
+            throw error
         }
     }
 
-    public func stop() { active?.stop(.stopped) }
-    public func reset() { stop() }
+    public func stop() async {
+        guard let prior = session else { return }
+        retiring = true
+        session = nil
+        prior.stop(.stopped)
+        await Task.detached { prior.waitForExit() }.value
+        retiring = false
+    }
+
+    public func reset() async { await stop() }
+
+    deinit { session?.stop(.stopped) }
 }
 
 private final class Execution: @unchecked Sendable {
     private let lock = NSLock()
+    private let profile: RouterProfile
+    private let secret: String
     private var process: Process?
+    private var directory: URL?
+    private var input: Pipe?
+    private var output: Pipe?
     private var reason: ClaudeRuntimeError?
+    private var activeTurn: UUID?
 
-    func stop(_ reason: ClaudeRuntimeError) {
+    init(_ profile: RouterProfile, secret: String) {
+        self.profile = profile
+        self.secret = secret
+    }
+
+    func matches(_ profile: RouterProfile, secret: String) -> Bool {
+        self.profile == profile && self.secret == secret
+    }
+
+    func stop(_ reason: ClaudeRuntimeError, onlyFor turn: UUID? = nil) {
         lock.lock()
         defer { lock.unlock() }
+        if let turn, activeTurn != turn { return }
         if self.reason == nil { self.reason = reason }
         if let process, process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    }
+
+    func waitForExit() {
+        lock.lock()
+        let child = process
+        lock.unlock()
+        child?.waitUntilExit()
+    }
+
+    private func begin(_ turn: UUID) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if let reason { throw reason }
+        activeTurn = turn
     }
 
     private func check() throws {
@@ -85,23 +134,21 @@ private final class Execution: @unchecked Sendable {
         if let reason { throw reason }
     }
 
-    func execute(
-        prompt: String, profile: RouterProfile, secret: String,
-        onDelta: @escaping @Sendable (String) -> Void
-    ) throws -> String {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("freejump-" + UUID().uuidString)
-        do {
-            try FileManager.default.createDirectory(
-                at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
-            )
-        } catch { throw ClaudeRuntimeError.launchFailed }
-        defer { try? FileManager.default.removeItem(at: dir) }
+    private func launch() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if let reason { throw reason }
+        if let process {
+            guard process.isRunning else { throw ClaudeRuntimeError.noTerminal }
+            return
+        }
 
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("freejump-" + UUID().uuidString)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: profile.executablePath)
         p.currentDirectoryURL = dir
         p.arguments = [
-            "--bare", "--print", "--output-format", "stream-json", "--verbose",
+            "--bare", "--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--tools", "", "--strict-mcp-config", "--mcp-config",
             #"{"mcpServers":{}}"#, "--setting-sources", "", "--no-chrome",
             "--no-session-persistence", "--permission-mode", "dontAsk",
@@ -115,50 +162,84 @@ private final class Execution: @unchecked Sendable {
             "ANTHROPIC_BASE_URL": profile.baseURL.absoluteString,
             profile.authMode == .bearer ? "ANTHROPIC_AUTH_TOKEN" : "ANTHROPIC_API_KEY": secret
         ]
-        let input = Pipe(), output = Pipe()
-        p.standardInput = input
-        p.standardOutput = output
+        let stdin = Pipe(), stdout = Pipe()
+        p.standardInput = stdin
+        p.standardOutput = stdout
         p.standardError = FileHandle.nullDevice
-        lock.lock()
-        if let reason {
-            lock.unlock()
-            throw reason
-        }
         do {
+            try FileManager.default.createDirectory(
+                at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
+            )
+            directory = dir
+            guard fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0
+            else { throw ClaudeRuntimeError.transportFailed }
             try p.run()
             process = p
-            lock.unlock()
+            input = stdin
+            output = stdout
         } catch {
-            lock.unlock()
-            throw ClaudeRuntimeError.launchFailed
+            throw (error as? ClaudeRuntimeError) ?? .launchFailed
         }
+    }
+
+    func execute(
+        turn: UUID, prompt: String, timeout: TimeInterval,
+        onDelta: @escaping @Sendable (String) -> Void
+    ) throws -> String {
+        try begin(turn)
+        let watchdog = DispatchWorkItem { self.stop(.timedOut, onlyFor: turn) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
         defer {
             lock.lock()
-            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
-            process = nil
+            activeTurn = nil
             lock.unlock()
-            p.waitUntilExit()
-            try? input.fileHandleForWriting.close()
-            try? output.fileHandleForReading.close()
+            watchdog.cancel()
         }
         var decoder = Decoder(secret: secret, onDelta: onDelta)
         do {
-            guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0
-            else { throw ClaudeRuntimeError.transportFailed }
-            try input.fileHandleForWriting.write(contentsOf: Data(prompt.utf8))
-            try input.fileHandleForWriting.close()
-            while let chunk = try output.fileHandleForReading.read(upToCount: 8192), !chunk.isEmpty {
+            try launch()
+            guard let input = input?.fileHandleForWriting,
+                  let output = output?.fileHandleForReading else { throw ClaudeRuntimeError.transportFailed }
+            let event: [String: Any] = [
+                "type": "user", "message": ["role": "user", "content": [["type": "text", "text": prompt]]],
+                "parent_tool_use_id": NSNull(), "session_id": ""
+            ]
+            var request = try JSONSerialization.data(withJSONObject: event)
+            request.append(10)
+            try input.write(contentsOf: request)
+            var chunk = [UInt8](repeating: 0, count: 8192)
+            while decoder.result == nil {
                 try check()
-                try decoder.consume(chunk)
+                let count = chunk.withUnsafeMutableBytes {
+                    Darwin.read(output.fileDescriptor, $0.baseAddress, $0.count)
+                }
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else {
+                    try check()
+                    throw count == 0 ? ClaudeRuntimeError.noTerminal : .transportFailed
+                }
+                try check()
+                try decoder.consume(Data(chunk.prefix(count)))
             }
-            p.waitUntilExit()
             try check()
-            guard p.terminationStatus == 0 else { throw ClaudeRuntimeError.modelFailure }
+            guard decoder.buffered.isEmpty else { throw ClaudeRuntimeError.malformedEvent }
             return try decoder.finish()
         } catch {
-            try check()
-            throw (error as? ClaudeRuntimeError) ?? .transportFailed
+            stop(.transportFailed)
+            // Use the known error unless a user stop or watchdog won beforehand.
+            lock.lock()
+            let stopped = reason == .stopped || reason == .timedOut ? reason : nil
+            lock.unlock()
+            throw stopped ?? (error as? ClaudeRuntimeError) ?? .transportFailed
         }
+    }
+
+    deinit {
+        if let process, process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        try? input?.fileHandleForWriting.close()
+        try? output?.fileHandleForReading.close()
+        process?.waitUntilExit()
+        if let directory { try? FileManager.default.removeItem(at: directory) }
     }
 }
 
@@ -189,6 +270,9 @@ private struct Decoder {
         guard result == nil,
               let event = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let kind = event["type"] as? String else { throw ClaudeRuntimeError.malformedEvent }
+        if kind == "system", ["ui_invalidate", "status"].contains(event["subtype"] as? String ?? "") {
+            return
+        }
         if kind == "system", event["subtype"] as? String == "init" {
             guard !initialized, let tools = event["tools"] as? [Any], tools.isEmpty,
                   let servers = event["mcp_servers"] as? [Any], servers.isEmpty else {
