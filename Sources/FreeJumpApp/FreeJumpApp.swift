@@ -7,10 +7,12 @@ import FreeJumpCore
 struct FreeJumpApp: App {
     @StateObject private var model = ChatWindowModel()
     @StateObject private var windows = ExpandedChatController()
+    @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
 
     var body: some Scene {
         MenuBarExtra {
             ChatWindow(model: model, surface: .panel, onExpand: { windows.show(model: model) })
+                .preferredColorScheme(FJAppearance(rawValue: appearanceRaw)?.colorScheme)
         } label: {
             Label("FreeJump", systemImage: "arrow.up.right.square")
         }
@@ -31,18 +33,22 @@ final class ChatWindowModel: ObservableObject {
     @Published var status = Localizer.string("status.ready")
     @Published var busy = false
     @Published var stopping = false
+    @Published var turnStartedAt: Date?
+    @Published var pendingPermission: PermissionRequestEvent?
 
     @Published var agents: [AgentDescriptor] = []
     @Published var selectedAgentKind: AgentKind = .claudeCode
     @Published var profiles: [RouterProfileV2] = []
     @Published var selectedProfileID: UUID?
     @Published var workspaceURL: URL?
+    @Published var recentWorkspaces: [URL] = []
 
     @Published var availableWindows: [ScopedWindowInfo] = []
     @Published var selectedWindowRefs: Set<String> = []
     @Published var pendingApproval: MacApprovalRequest?
 
     @Published var settingsSurface: ChatSurface?
+    @Published var settingsInitialTab: SettingsTab = .routers
     @Published var doctorSurface: ChatSurface?
     @Published var scopePickerSurface: ChatSurface?
 
@@ -76,6 +82,7 @@ final class ChatWindowModel: ObservableObject {
         } else {
             workspaceURL = FileManager.default.homeDirectoryForCurrentUser
         }
+        if let ws = workspaceURL { recentWorkspaces = [ws] }
 
         actionExecutor = VerifiedActionExecutor(
             scope: windowScope,
@@ -96,10 +103,17 @@ final class ChatWindowModel: ObservableObject {
         _ = await coordinator.addListener { [weak self] snapshot in
             Task { @MainActor in
                 guard let self else { return }
+                let wasBusy = self.busy
                 self.transcript = snapshot.transcript
                 self.busy = snapshot.isBusy
                 self.stopping = snapshot.isStopping
+                self.pendingPermission = snapshot.pendingPermission
                 self.status = self.localizedStatus(snapshot.statusText)
+                if snapshot.isBusy && !wasBusy {
+                    self.turnStartedAt = Date()
+                } else if !snapshot.isBusy {
+                    self.turnStartedAt = nil
+                }
             }
         }
         _ = await coordinator.addCancelHook { [weak self] in
@@ -142,6 +156,56 @@ final class ChatWindowModel: ObservableObject {
         selectedAgentKind.defaultCapabilities.mcp
     }
 
+    var missingOptionalAgentNotice: String? {
+        let missing = agents.filter { $0.status == .missing }
+        if missing.contains(where: { $0.kind == .pi }) {
+            return Localizer.string("panel.pi_not_found")
+        }
+        return nil
+    }
+
+    var userPromptsInSession: [String] {
+        transcript.compactMap { item in
+            if case .user(let text) = item.kind { return text }
+            return nil
+        }
+    }
+
+    var activeTurnPrompt: String? {
+        userPromptsInSession.last
+    }
+
+    var activeTurnSteps: [(state: FJStepTimelineRow.StepState, title: String, meta: String?)] {
+        var result: [(FJStepTimelineRow.StepState, String, String?)] = []
+        guard let lastUserIdx = transcript.lastIndex(where: { if case .user = $0.kind { return true }; return false }) else {
+            return []
+        }
+        let tail = transcript[(lastUserIdx + 1)...]
+        for item in tail {
+            switch item.kind {
+            case .toolCall(let call):
+                result.append((.running, call.name, call.inputSummary.isEmpty ? nil : String(call.inputSummary.prefix(24))))
+            case .toolResult(let res):
+                result.append((res.isError ? .error : .done, res.name ?? Localizer.string("label.tool_result"), res.isError ? "error" : "ok"))
+            default:
+                break
+            }
+        }
+        return Array(result.suffix(4))
+    }
+
+    var activeAssistantPreview: String {
+        guard let lastUserIdx = transcript.lastIndex(where: { if case .user = $0.kind { return true }; return false }) else {
+            return ""
+        }
+        for item in transcript[(lastUserIdx + 1)...].reversed() {
+            if case .assistant(let text, _, _, _) = item.kind, !text.isEmpty {
+                return text
+            }
+        }
+        return ""
+    }
+
     var pickersDisabled: Bool {
         busy || stopping || pendingApproval != nil
     }
@@ -151,9 +215,21 @@ final class ChatWindowModel: ObservableObject {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    func badgeState() -> (text: String, tone: StatusBadgeTone, dot: Bool) {
+        if pendingApproval != nil || pendingPermission != nil {
+            return (Localizer.string("panel.waiting"), .warning, true)
+        }
+        if stopping {
+            return (Localizer.string("status.stopping"), .live, true)
+        }
+        if busy {
+            return (Localizer.string("panel.working"), .live, true)
+        }
+        return (Localizer.string("status.ready"), .neutral, false)
+    }
+
     func refreshAgents() async {
-        let discovered = await registry.discoverAll()
-        agents = discovered
+        agents = await registry.discoverAll()
     }
 
     func selectAgent(_ kind: AgentKind) {
@@ -181,6 +257,9 @@ final class ChatWindowModel: ObservableObject {
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
             workspaceURL = url
+            if !recentWorkspaces.contains(url) {
+                recentWorkspaces.append(url)
+            }
             UserDefaults.standard.set(url.path, forKey: RouterProfileStore.selectedWorkspaceKey)
             Task { await coordinator.stop(clearTranscript: false) }
         }
@@ -203,6 +282,11 @@ final class ChatWindowModel: ObservableObject {
         windowScope.setScopedWindows(Array(selectedWindowRefs))
     }
 
+    func openSettings(surface: ChatSurface, tab: SettingsTab = .routers) {
+        settingsInitialTab = tab
+        settingsSurface = surface
+    }
+
     func saveProfiles(_ updated: [RouterProfileV2], selectedID: UUID?) {
         profiles = updated
         selectedProfileID = selectedID
@@ -218,7 +302,7 @@ final class ChatWindowModel: ObservableObject {
     func submit(from surface: ChatSurface) {
         guard canSubmit, settingsSurface == nil else { return }
         guard let profile = selectedProfile else {
-            settingsSurface = surface
+            openSettings(surface: surface, tab: .routers)
             return
         }
         guard selectedAgentKind.supportedProtocols.contains(profile.protocolKind) else {
@@ -235,7 +319,7 @@ final class ChatWindowModel: ObservableObject {
             do {
                 secret = try credentials.read(profileID: profile.id)
             } catch {
-                settingsSurface = surface
+                openSettings(surface: surface, tab: .routers)
                 return
             }
         } else {
@@ -354,241 +438,36 @@ struct ChatWindow: View {
     let surface: ChatSurface
     var onExpand: (() -> Void)? = nil
     @State private var confirmClear = false
+    @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
+
     private var compact: Bool { surface == .panel }
 
-    private var headerBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "arrow.up.right.square")
-                .foregroundStyle(.tint).accessibilityHidden(true)
-            Text("FreeJump").font(compact ? .headline : .title.bold())
-            Spacer()
-            Button(Localizer.string("action.new_chat")) {
-                if model.draft.isEmpty { model.stop(clear: true) }
-                else { confirmClear = true }
-            }
-            .disabled(model.stopping)
-            Button { model.doctorSurface = surface } label: {
-                Image(systemName: "stethoscope")
-            }
-            .help(Localizer.string("action.doctor"))
-            .accessibilityLabel(Localizer.string("action.doctor"))
-            Button { model.settingsSurface = surface } label: {
-                Image(systemName: "gearshape")
-            }
-            .help(Localizer.string("action.settings"))
-            .accessibilityLabel(Localizer.string("action.settings"))
-            .disabled(model.pickersDisabled)
-            if let onExpand {
-                Button {
-                    onExpand()
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                }
-                .help(Localizer.string("action.expand"))
-                .accessibilityLabel(Localizer.string("action.expand"))
-                Button {
-                    Task { await model.terminateAfterStopping() }
-                } label: {
-                    Image(systemName: "power")
-                }
-                .help(Localizer.string("action.quit"))
-                .accessibilityLabel(Localizer.string("action.quit"))
-            }
-        }
-    }
-
-    private var pickersRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Picker(Localizer.string("label.agent"), selection: Binding(
-                    get: { model.selectedAgentKind },
-                    set: { model.selectAgent($0) }
-                )) {
-                    ForEach(AgentKind.allCases) { kind in
-                        let desc = model.agents.first { $0.kind == kind }
-                        let suffix = desc?.status == .available ? "" : " (missing)"
-                        Text("\(kind.displayName)\(suffix)").tag(kind)
-                    }
-                }
-                .labelsHidden()
-                .accessibilityLabel(Localizer.string("label.agent"))
-
-                Picker(Localizer.string("label.profile"), selection: Binding(
-                    get: { model.selectedProfileID },
-                    set: { model.selectProfile($0) }
-                )) {
-                    Text(Localizer.string("label.no_profile")).tag(UUID?.none)
-                    ForEach(model.profiles) { profile in
-                        let compat = model.selectedAgentKind.supportedProtocols.contains(profile.protocolKind)
-                        let label = compat ? profile.name : "\(profile.name) (\(Localizer.string("label.incompatible_protocol")))"
-                        Text(label).tag(Optional(profile.id))
-                    }
-                }
-                .labelsHidden()
-                .accessibilityLabel(Localizer.string("label.profile"))
-            }
-            .disabled(model.pickersDisabled)
-
-            HStack(spacing: 8) {
-                Button {
-                    model.chooseWorkspace()
-                } label: {
-                    Label(
-                        model.workspaceURL?.lastPathComponent ?? Localizer.string("label.no_workspace"),
-                        systemImage: "folder"
-                    )
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                }
-                .disabled(model.pickersDisabled)
-                .accessibilityLabel(Localizer.string("label.workspace"))
-
-                Spacer()
-
-                Button {
-                    model.refreshWindows()
-                    model.scopePickerSurface = surface
-                } label: {
-                    Label(
-                        model.selectedWindowRefs.isEmpty
-                            ? Localizer.string("action.mac_scope")
-                            : Localizer.format("label.scoped_windows_count", model.selectedWindowRefs.count),
-                        systemImage: "macwindow"
-                    )
-                }
-                .disabled(model.pickersDisabled || !model.agentSupportsMCP)
-                .help(model.agentSupportsMCP ? Localizer.string("action.mac_scope") : Localizer.string("label.mcp_unsupported"))
-                .accessibilityLabel(Localizer.string("action.mac_scope"))
-            }
-            .font(.caption)
-
-            if !model.agentSupportsMCP {
-                Text(Localizer.string("label.mcp_unsupported"))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var composer: some View {
-        VStack(alignment: .trailing, spacing: 5) {
-            ZStack(alignment: .topLeading) {
-                ChatComposer(draft: $model.draft, onSend: { model.submit(from: surface) })
-                    .frame(minHeight: compact ? 58 : 76, maxHeight: compact ? 74 : 112)
-                if model.draft.isEmpty {
-                    Text(Localizer.string("label.composer_placeholder"))
-                        .foregroundStyle(.tertiary)
-                        .padding(.leading, 14).padding(.top, 9)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
-            HStack {
-                Text(Localizer.string("label.composer_hint"))
-                    .font(.caption2).foregroundStyle(.secondary)
-                Spacer()
-                Button(Localizer.string("action.send")) { model.submit(from: surface) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!model.canSubmit)
-            }
-        }
-    }
-
-    private var activity: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: model.busy ? "ellipsis.bubble" : "circle")
-                .accessibilityHidden(true).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                if compact { Text(Localizer.string("label.now")).font(.caption.weight(.semibold)) }
-                Text(model.status).font(.callout).foregroundStyle(.secondary)
-                    .accessibilityLabel(Localizer.format("accessibility.status", model.status))
-            }
-            Spacer(minLength: 2)
-            Button(model.stopping ? Localizer.string("action.stopping") : Localizer.string("action.stop")) {
-                model.stop()
-            }
-            .disabled(model.stopping || !(model.busy || model.pendingApproval != nil))
-        }
-        .padding(compact ? 8 : 0)
-        .background(.quaternary.opacity(compact ? 1 : 0), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func approvalCard(_ req: MacApprovalRequest) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(Localizer.string("label.confirm_mac_action")).font(.headline)
-            Text("\(req.appName) — \(req.windowTitle)").font(.caption.weight(.semibold))
-            if let role = req.elementRole {
-                Text("\(role)\(req.elementLabel.map { ": \($0)" } ?? "") · \(req.operationLabel)")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text(req.operationLabel).font(.caption).foregroundStyle(.secondary)
-            }
-            if let exact = req.exactText {
-                ScrollView {
-                    Text(exact).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        .font(.callout.monospaced())
-                }
-                .frame(maxHeight: compact ? 64 : 110)
-            }
-            HStack {
-                Button(Localizer.string("action.deny")) {
-                    model.decideMacApproval(approve: false)
-                }
-                .keyboardShortcut(.cancelAction)
-                Spacer()
-                // Intentionally NO .defaultAction / Return shortcut: Return must NEVER approve a Mac action.
-                Button(Localizer.string("action.approve_once")) {
-                    model.decideMacApproval(approve: true)
-                }
-                .buttonStyle(.borderedProminent)
-            }
-        }
-        .padding(10)
-        .background(.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Localizer.string("accessibility.approval_card"))
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 9 : 12) {
-            headerBar
-            pickersRow
-            if compact { composer; activity }
-            Divider()
-            if model.transcript.isEmpty {
-                VStack(spacing: 6) {
-                    Image(systemName: "bubble.left")
-                        .font(.title3).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(Localizer.string("label.empty_title"))
-                        .font(.subheadline.weight(.semibold))
-                    Text(Localizer.string("label.empty_subtitle"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if compact {
+                panelLayout
             } else {
-                ChatTranscript(
-                    items: model.transcript,
-                    agentName: model.selectedAgentKind.displayName,
-                    onPermissionDecision: model.respondToPermission
-                )
+                expandedLayout
             }
-            if let approval = model.pendingApproval {
-                approvalCard(approval)
-            }
-            if !compact { composer; activity }
         }
-        .padding(compact ? 14 : 20)
-        .frame(minWidth: compact ? 420 : 520, minHeight: compact ? 480 : 500)
-        .frame(width: compact ? 420 : nil, height: compact ? 480 : nil)
+        .preferredColorScheme(FJAppearance(rawValue: appearanceRaw)?.colorScheme)
         .background(SurfaceLifecycle(onHide: { model.surfaceHidden(surface) }))
         .sheet(isPresented: Binding(
             get: { model.settingsSurface == surface },
             set: { if !$0 && model.settingsSurface == surface { model.settingsSurface = nil } }
         )) {
             RouterSettingsView(
+                initialTab: model.settingsInitialTab,
                 profiles: model.profiles,
                 selectedID: model.selectedProfileID,
+                agents: model.agents,
+                selectedAgentKind: model.selectedAgentKind,
+                workspaces: model.recentWorkspaces,
+                accessibilityTrusted: model.windowScope.isTrusted,
                 credentials: model.credentials,
+                onSelectDefaultAgent: model.selectAgent,
+                onAddWorkspace: model.chooseWorkspace,
+                onRecheckAgents: { Task { await model.refreshAgents() } },
                 onSave: model.saveProfiles,
                 onClose: { model.settingsSurface = nil }
             )
@@ -625,8 +504,541 @@ struct ChatWindow: View {
             if model.busy || model.pendingApproval != nil { model.stop() }
         }
     }
+
+    // MARK: - 01 / 02 / 03 / 09 Menu-bar Panel (400pt wide)
+    private var panelLayout: some View {
+        let badge = model.badgeState()
+        return VStack(alignment: .leading, spacing: 12) {
+            // Header
+            HStack(spacing: 8) {
+                FreeJumpBrandMark(size: 20)
+                Text("FreeJump")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(FJTheme.textPrimary)
+                FJStatusBadge(text: badge.text, tone: badge.tone, showDot: badge.dot)
+                    .accessibilityLabel(Localizer.format("accessibility.status", badge.text))
+                Spacer()
+                iconToolbarButton("square.and.pencil", help: "action.new_chat") {
+                    if model.draft.isEmpty { model.stop(clear: true) } else { confirmClear = true }
+                }
+                .disabled(model.stopping)
+                iconToolbarButton("stethoscope", help: "action.doctor") {
+                    model.doctorSurface = surface
+                }
+                iconToolbarButton("gearshape", help: "action.settings") {
+                    model.openSettings(surface: surface, tab: .routers)
+                }
+                .disabled(model.pickersDisabled)
+                if let onExpand {
+                    iconToolbarButton("arrow.up.left.and.arrow.down.right", help: "action.expand", action: onExpand)
+                    iconToolbarButton("power", help: "action.quit") {
+                        Task { await model.terminateAfterStopping() }
+                    }
+                }
+            }
+
+            // Composer card
+            composerCard(compact: true)
+
+            // State body
+            if let approval = model.pendingApproval {
+                macApprovalCard(approval, compact: true)
+            } else if let perm = model.pendingPermission {
+                panelPermissionCard(perm)
+            } else if model.busy || !model.activeTurnSteps.isEmpty {
+                panelWorkingCard
+            } else {
+                Text(Localizer.string("panel.idle_helper"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(FJTheme.textSecondary)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // Footer notice when optional CLI missing or Accessibility off
+            if model.missingOptionalAgentNotice != nil || !model.windowScope.isTrusted {
+                HStack(spacing: 8) {
+                    if let notice = model.missingOptionalAgentNotice {
+                        Button {
+                            model.doctorSurface = surface
+                        } label: {
+                            FJStatusBadge(text: notice, tone: .warning, showDot: true)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                    if !model.windowScope.isTrusted {
+                        Button {
+                            model.doctorSurface = surface
+                        } label: {
+                            FJStatusBadge(text: "Accessibility", tone: .neutral, showDot: true)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 400)
+        .background(FJTheme.bgPopover)
+    }
+
+    private var panelWorkingCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let prompt = model.activeTurnPrompt {
+                HStack {
+                    Text(prompt)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                    if let start = model.turnStartedAt {
+                        TimelineView(.periodic(from: start, by: 1)) { ctx in
+                            let elapsed = max(0, Int(ctx.date.timeIntervalSince(start)))
+                            Text(String(format: "%d:%02d", elapsed / 60, elapsed % 60))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(FJTheme.textTertiary)
+                        }
+                    }
+                }
+            }
+
+            ForEach(Array(model.activeTurnSteps.enumerated()), id: \.offset) { _, step in
+                FJStepTimelineRow(state: step.state, title: step.title, meta: step.meta)
+            }
+
+            let preview = model.activeAssistantPreview
+            if !preview.isEmpty {
+                Text(preview)
+                    .font(.system(size: 12))
+                    .foregroundStyle(FJTheme.textSecondary)
+                    .lineLimit(3)
+                    .padding(.top, 2)
+            }
+        }
+        .padding(12)
+        .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+        )
+    }
+
+    private func panelPermissionCard(_ request: PermissionRequestEvent) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "hand.raised")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(FJTheme.statusWarning)
+                    .accessibilityHidden(true)
+                Text(Localizer.format("permission.agent_wants", model.selectedAgentKind.displayName, request.toolName))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(FJTheme.textPrimary)
+            }
+            if !request.summary.isEmpty {
+                Text(request.summary)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(FJTheme.textPrimary)
+                    .lineLimit(3)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                            .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                    )
+            }
+            Text(Localizer.format(
+                "permission.context_line",
+                model.workspaceURL?.lastPathComponent ?? "~",
+                model.selectedProfile?.permissionMode.displayName ?? "Ask"
+            ))
+            .font(.system(size: 11))
+            .foregroundStyle(FJTheme.textSecondary)
+
+            HStack(spacing: 8) {
+                Spacer()
+                Button(Localizer.string("action.deny")) {
+                    model.respondToPermission(requestID: request.requestID, allow: false)
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
+                .keyboardShortcut(.cancelAction)
+                Button(Localizer.string("action.allow_once")) {
+                    model.respondToPermission(requestID: request.requestID, allow: true)
+                }
+                .buttonStyle(FJPrimaryButtonStyle())
+            }
+        }
+        .padding(12)
+        .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                .strokeBorder(FJTheme.statusWarning.opacity(0.75), lineWidth: 1.5)
+        )
+    }
+
+    // MARK: - 05 Expanded Chat Window (1100×720)
+    private var expandedLayout: some View {
+        let badge = model.badgeState()
+        return HStack(spacing: 0) {
+            // Left sidebar (230pt, bgBody)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    FreeJumpBrandMark(size: 20)
+                    Text("FreeJump")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                    Spacer()
+                    iconToolbarButton("square.and.pencil", help: "action.new_chat") {
+                        if model.draft.isEmpty { model.stop(clear: true) } else { confirmClear = true }
+                    }
+                    .disabled(model.stopping)
+                }
+                .padding(.top, 26) // space for transparent titlebar traffic lights
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(Localizer.string("window.session_label"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(FJTheme.textTertiary)
+                    ForEach(Array(model.userPromptsInSession.enumerated()), id: \.offset) { _, prompt in
+                        Text(prompt)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(FJTheme.textPrimary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(FJTheme.bgHover, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                    }
+                    if model.userPromptsInSession.isEmpty {
+                        Text(Localizer.string("label.empty_subtitle"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(FJTheme.textTertiary)
+                    }
+                }
+
+                Spacer()
+
+                Divider()
+                HStack(spacing: 6) {
+                    Button {
+                        model.doctorSurface = surface
+                    } label: {
+                        Label(Localizer.string("action.doctor"), systemImage: "stethoscope")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(FJTheme.textSecondary)
+                    Spacer()
+                    Button {
+                        model.openSettings(surface: surface, tab: .routers)
+                    } label: {
+                        Label(Localizer.string("action.settings"), systemImage: "gearshape")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(FJTheme.textSecondary)
+                    .disabled(model.pickersDisabled)
+                }
+            }
+            .padding(14)
+            .frame(width: 230)
+            .frame(maxHeight: .infinity)
+            .background(FJTheme.bgBody)
+
+            Divider()
+
+            // Right main pane (bgSurface)
+            VStack(alignment: .leading, spacing: 0) {
+                // Top context bar
+                HStack(spacing: 8) {
+                    FJContextChip(icon: "terminal", label: "\(model.selectedAgentKind.displayName) · \(model.selectedProfile?.name ?? Localizer.string("label.no_profile"))")
+                    FJContextChip(icon: "folder", label: model.workspaceURL?.lastPathComponent ?? Localizer.string("label.no_workspace"))
+                    if !model.selectedWindowRefs.isEmpty {
+                        FJContextChip(icon: "macwindow", label: Localizer.format("label.scoped_windows_count", model.selectedWindowRefs.count))
+                    }
+                    Spacer()
+                    FJStatusBadge(text: badge.text, tone: badge.tone, showDot: badge.dot)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+
+                Divider()
+
+                // Transcript
+                Group {
+                    if model.transcript.isEmpty {
+                        VStack(spacing: 8) {
+                            FreeJumpBrandMark(size: 32)
+                            Text(Localizer.string("label.empty_title"))
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(FJTheme.textPrimary)
+                            Text(Localizer.string("label.empty_subtitle"))
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(FJTheme.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ChatTranscript(
+                            items: model.transcript,
+                            agentName: model.selectedAgentKind.displayName,
+                            workspaceName: model.workspaceURL?.lastPathComponent ?? "~",
+                            permissionModeName: model.selectedProfile?.permissionMode.displayName ?? "Ask",
+                            onPermissionDecision: model.respondToPermission
+                        )
+                        .padding(.horizontal, 20)
+                    }
+                }
+
+                if let approval = model.pendingApproval {
+                    macApprovalCard(approval, compact: false)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 10)
+                }
+
+                // Bottom docked composer
+                VStack(alignment: .leading, spacing: 6) {
+                    composerCard(compact: false)
+                    HStack {
+                        Text(Localizer.string("window.mac_always_ask"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(FJTheme.textTertiary)
+                        Spacer()
+                        Text(Localizer.string("label.composer_hint"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(FJTheme.textTertiary)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(FJTheme.bgSurface)
+        }
+        .frame(minWidth: 760, minHeight: 520)
+    }
+
+    // MARK: - Composer Card
+    private func composerCard(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topLeading) {
+                ChatComposer(draft: $model.draft, onSend: { model.submit(from: surface) })
+                    .frame(minHeight: compact ? 52 : 64, maxHeight: compact ? 84 : 112)
+                if model.draft.isEmpty {
+                    Text(
+                        model.transcript.isEmpty
+                            ? Localizer.string("panel.placeholder_idle")
+                            : Localizer.string("panel.placeholder_followup")
+                    )
+                    .font(.system(size: 13))
+                    .foregroundStyle(FJTheme.textTertiary)
+                    .padding(.leading, 14)
+                    .padding(.top, 9)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+
+            HStack(spacing: 6) {
+                // Agent picker chip
+                Menu {
+                    ForEach(AgentKind.allCases) { kind in
+                        Button {
+                            model.selectAgent(kind)
+                        } label: {
+                            let avail = model.agents.first { $0.kind == kind }?.status == .available
+                            Text(avail ? kind.displayName : "\(kind.displayName) (missing)")
+                        }
+                    }
+                } label: {
+                    FJContextChip(icon: "terminal", label: model.selectedAgentKind.displayName)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(model.pickersDisabled)
+                .accessibilityLabel(Localizer.string("label.agent"))
+
+                // Profile picker chip
+                Menu {
+                    ForEach(model.profiles) { profile in
+                        Button {
+                            model.selectProfile(profile.id)
+                        } label: {
+                            let compat = model.selectedAgentKind.supportedProtocols.contains(profile.protocolKind)
+                            Text(compat ? profile.name : "\(profile.name) (\(Localizer.string("label.incompatible_protocol")))")
+                        }
+                    }
+                    Divider()
+                    Button(Localizer.string("action.settings")) {
+                        model.openSettings(surface: surface, tab: .routers)
+                    }
+                } label: {
+                    FJContextChip(
+                        icon: "network",
+                        label: model.selectedProfile?.name ?? Localizer.string("label.no_profile"),
+                        muted: model.selectedProfile == nil
+                    )
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(model.pickersDisabled)
+                .accessibilityLabel(Localizer.string("label.profile"))
+
+                // Workspace folder chip
+                Button {
+                    model.chooseWorkspace()
+                } label: {
+                    FJContextChip(
+                        icon: "folder",
+                        label: model.workspaceURL?.lastPathComponent ?? Localizer.string("label.no_workspace")
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(model.pickersDisabled)
+                .accessibilityLabel(Localizer.string("label.workspace"))
+
+                // Mac scope chip
+                Button {
+                    model.refreshWindows()
+                    model.scopePickerSurface = surface
+                } label: {
+                    FJContextChip(
+                        icon: "macwindow",
+                        label: model.selectedWindowRefs.isEmpty
+                            ? Localizer.string("action.mac_scope")
+                            : "\(model.selectedWindowRefs.count)",
+                        muted: !model.agentSupportsMCP
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(model.pickersDisabled || !model.agentSupportsMCP)
+                .help(model.agentSupportsMCP ? Localizer.string("action.mac_scope") : Localizer.string("label.mcp_unsupported"))
+                .accessibilityLabel(Localizer.string("action.mac_scope"))
+
+                Spacer(minLength: 4)
+
+                if model.busy || model.stopping {
+                    Button(model.stopping ? Localizer.string("action.stopping") : Localizer.string("action.stop")) {
+                        model.stop()
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                    .disabled(model.stopping)
+                } else {
+                    Button(Localizer.string("action.send")) {
+                        model.submit(from: surface)
+                    }
+                    .buttonStyle(FJPrimaryButtonStyle())
+                    .disabled(!model.canSubmit)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
+        }
+        .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+        )
+    }
+
+    // MARK: - 04 Mac Action Confirmation Card
+    private func macApprovalCard(_ req: MacApprovalRequest, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(Localizer.string("mac_confirm.title"))
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(FJTheme.textPrimary)
+                Spacer()
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    let remaining = max(0, Int(ceil(req.expiry.timeIntervalSince(ctx.date))))
+                    FJStatusBadge(
+                        text: Localizer.format("mac_confirm.countdown", remaining),
+                        tone: remaining <= 8 ? .error : .warning,
+                        showDot: true
+                    )
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                kvRow(Localizer.string("mac_confirm.window"), "\(req.appName) · \(req.windowTitle)")
+                if let role = req.elementRole {
+                    kvRow(Localizer.string("mac_confirm.element"), "\(req.elementLabel.map { "\($0) · " } ?? "")\(role)")
+                }
+                kvRow(Localizer.string("mac_confirm.action"), req.operationLabel)
+            }
+
+            if let exact = req.exactText {
+                ScrollView {
+                    Text(exact)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(FJTheme.textPrimary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(8)
+                .frame(maxHeight: compact ? 64 : 110)
+                .background(FJTheme.bgBody, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                        .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                )
+            }
+
+            HStack {
+                Text(Localizer.format("mac_confirm.footer", model.selectedAgentKind.displayName))
+                    .font(.system(size: 11))
+                    .foregroundStyle(FJTheme.textTertiary)
+                Spacer()
+                Button(Localizer.string("action.deny")) {
+                    model.decideMacApproval(approve: false)
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
+                .keyboardShortcut(.cancelAction)
+                // Intentionally NO Return / .defaultAction shortcut: Return MUST never approve a Mac action.
+                Button(Localizer.string("action.approve_once")) {
+                    model.decideMacApproval(approve: true)
+                }
+                .buttonStyle(FJPrimaryButtonStyle())
+            }
+        }
+        .padding(14)
+        .background(FJTheme.bgPopover, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                .strokeBorder(FJTheme.statusLive, lineWidth: 1.5)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Localizer.string("accessibility.approval_card"))
+    }
+
+    private func kvRow(_ key: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(key)
+                .font(.system(size: 11.5))
+                .foregroundStyle(FJTheme.textTertiary)
+                .frame(width: 62, alignment: .leading)
+            Text(value)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(FJTheme.textPrimary)
+                .lineLimit(2)
+        }
+    }
+
+    private func iconToolbarButton(_ systemName: String, help key: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(FJTheme.textSecondary)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(Localizer.string(key))
+        .accessibilityLabel(Localizer.string(key))
+    }
 }
 
+// MARK: - 08 Mac Scope Picker Sheet (400pt)
 private struct MacScopePickerSheet: View {
     let windows: [ScopedWindowInfo]
     let selectedRefs: Set<String>
@@ -635,36 +1047,120 @@ private struct MacScopePickerSheet: View {
     let onToggle: (String) -> Void
     let onClose: () -> Void
 
+    @State private var query = ""
+
+    private var filteredGroups: [(app: String, items: [ScopedWindowInfo])] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matches = windows.filter { w in
+            trimmed.isEmpty || w.appName.lowercased().contains(trimmed) || w.title.lowercased().contains(trimmed)
+        }
+        let grouped = Dictionary(grouping: matches, by: \.appName)
+        return grouped.keys.sorted().map { key in (app: key, items: grouped[key] ?? []) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(Localizer.string("action.mac_scope")).font(.title3.bold())
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Localizer.string("scope.title"))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                    Text(Localizer.string("scope.subtitle"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(FJTheme.textSecondary)
+                }
                 Spacer()
-                Button(Localizer.string("action.refresh_windows"), action: onRefresh)
+                Button(action: onRefresh) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12))
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
+                .accessibilityLabel(Localizer.string("action.refresh_windows"))
             }
+
             if !trusted {
                 Text(Localizer.string("label.ax_not_granted"))
-                    .font(.callout).foregroundStyle(.orange)
-            } else if windows.isEmpty {
-                Text("No eligible windows found.").foregroundStyle(.secondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(FJTheme.statusWarning)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
             } else {
-                List(windows) { win in
-                    Toggle(isOn: Binding(
-                        get: { selectedRefs.contains(win.windowRef) },
-                        set: { _ in onToggle(win.windowRef) }
-                    )) {
-                        Text(win.displayLabel)
+                TextField(Localizer.string("scope.filter_placeholder"), text: $query)
+                    .textFieldStyle(.roundedBorder)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(filteredGroups, id: \.app) { group in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(group.app.uppercased())
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(FJTheme.textTertiary)
+                                    .padding(.horizontal, 4)
+                                ForEach(group.items) { win in
+                                    let isSelected = selectedRefs.contains(win.windowRef)
+                                    Button {
+                                        onToggle(win.windowRef)
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: isSelected ? "checkmark.square.fill" : "square")
+                                                .foregroundStyle(isSelected ? FJTheme.accentDefault : FJTheme.textTertiary)
+                                            Text(win.title.isEmpty ? win.appName : win.title)
+                                                .font(.system(size: 12.5, weight: .medium))
+                                                .foregroundStyle(FJTheme.textPrimary)
+                                                .lineLimit(1)
+                                            Spacer()
+                                        }
+                                        .padding(8)
+                                        .background(
+                                            isSelected ? FJTheme.bgHover : FJTheme.bgSurface,
+                                            in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                                                .strokeBorder(isSelected ? FJTheme.borderEmphasized : FJTheme.borderDefault, lineWidth: 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        // Built-in blocked secure apps (never selectable)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("1PASSWORD · KEYCHAIN ACCESS")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(FJTheme.textTertiary)
+                                .padding(.horizontal, 4)
+                            HStack(spacing: 8) {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(FJTheme.textTertiary)
+                                Text(Localizer.string("scope.blocked_note"))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(FJTheme.textTertiary)
+                                Spacer()
+                            }
+                            .padding(8)
+                            .background(FJTheme.bgBody, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                        }
                     }
                 }
-                .frame(height: 240)
+                .frame(height: 260)
             }
+
             HStack {
+                Text(Localizer.string("scope.footer"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(FJTheme.textTertiary)
                 Spacer()
                 Button(Localizer.string("action.done"), action: onClose)
+                    .buttonStyle(FJPrimaryButtonStyle())
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(width: 440)
+        .padding(18)
+        .frame(width: 400)
+        .background(FJTheme.bgPopover)
     }
 }

@@ -11,6 +11,8 @@ private struct TranscriptFrame: PreferenceKey {
 struct ChatTranscript: View {
     let items: [TranscriptItem]
     let agentName: String
+    let workspaceName: String
+    let permissionModeName: String
     let onPermissionDecision: (String, Bool) -> Void
     @State private var tail = TranscriptTailPolicy()
     private let coordinate = "freejump-transcript-viewport"
@@ -20,16 +22,19 @@ struct ChatTranscript: View {
         GeometryReader { viewport in
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(items) { item in
                             TranscriptItemCard(
                                 item: item,
                                 agentName: agentName,
+                                workspaceName: workspaceName,
+                                permissionModeName: permissionModeName,
                                 onPermissionDecision: onPermissionDecision
                             )
                         }
                         Color.clear.frame(height: 1).accessibilityHidden(true).id(tailID)
                     }
+                    .padding(.vertical, 6)
                     .background {
                         GeometryReader { geometry in
                             Color.clear.preference(
@@ -56,8 +61,8 @@ struct ChatTranscript: View {
                             tail.jumpToTail()
                             proxy.scrollTo(tailID, anchor: .bottom)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .padding(8)
+                        .buttonStyle(FJPrimaryButtonStyle())
+                        .padding(10)
                     }
                 }
             }
@@ -68,136 +73,147 @@ struct ChatTranscript: View {
 private struct TranscriptItemCard: View {
     let item: TranscriptItem
     let agentName: String
+    let workspaceName: String
+    let permissionModeName: String
     let onPermissionDecision: (String, Bool) -> Void
     @State private var showThinking = false
 
     var body: some View {
         switch item.kind {
         case .user(let text):
-            VStack(alignment: .leading, spacing: 4) {
-                Text(Localizer.string("label.you")).font(.caption.bold())
-                Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Spacer(minLength: 40)
+                Text(text)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(FJTheme.accentOn)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(FJTheme.accentDefault, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
             }
-            .padding(10)
-            .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             .accessibilityElement(children: .combine)
 
         case .assistant(let text, let thinking, let isIncomplete, let receipt):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Text(agentName).font(.caption.bold())
+                    FreeJumpBrandMark(size: 16)
+                    Text(agentName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
                     if isIncomplete {
-                        Text(Localizer.string("label.incomplete"))
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.orange.opacity(0.2), in: Capsule())
-                            .foregroundStyle(.orange)
+                        FJStatusBadge(text: Localizer.string("label.incomplete"), tone: .warning)
                     }
                 }
                 if !thinking.isEmpty {
-                    DisclosureGroup(Localizer.string("label.thinking"), isExpanded: $showThinking) {
+                    DisclosureGroup(isExpanded: $showThinking) {
                         Text(thinking)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 12))
+                            .foregroundStyle(FJTheme.textSecondary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
+                    } label: {
+                        Text(Localizer.string("label.thinking"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(FJTheme.textTertiary)
                     }
-                    .font(.caption)
                 }
                 Text(text.isEmpty ? Localizer.string("label.waiting") : text)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(text.isEmpty ? FJTheme.textTertiary : FJTheme.textPrimary)
+                    .lineSpacing(3)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let receipt {
-                    Text(receipt).font(.caption).foregroundStyle(.secondary)
+                    Text(receipt)
+                        .font(.system(size: 11))
+                        .foregroundStyle(FJTheme.textTertiary)
                 }
             }
-            .padding(10)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            .padding(14)
+            .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                    .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+            )
 
         case .toolCall(let call):
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Image(systemName: "wrench.and.screwdriver")
-                        .font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text("\(Localizer.string("label.tool_call")): \(call.name)")
-                        .font(.caption.weight(.semibold))
-                }
-                if !call.inputSummary.isEmpty {
-                    Text(call.inputSummary)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(4)
-                }
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+            FJStepTimelineRow(
+                state: .running,
+                title: "\(Localizer.string("label.tool_call")): \(call.name)",
+                meta: call.inputSummary.isEmpty ? nil : String(call.inputSummary.prefix(48))
+            )
             .accessibilityElement(children: .combine)
 
         case .toolResult(let result):
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Image(systemName: result.isError ? "xmark.circle" : "checkmark.circle")
-                        .font(.caption)
-                        .foregroundStyle(result.isError ? Color.red : Color.green)
-                        .accessibilityHidden(true)
-                    Text("\(Localizer.string("label.tool_result"))\(result.name.map { ": \($0)" } ?? "")")
-                        .font(.caption.weight(.semibold))
-                }
-                if !result.outputSummary.isEmpty {
-                    Text(result.outputSummary)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(4)
-                }
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
+            FJStepTimelineRow(
+                state: result.isError ? .error : .done,
+                title: result.name ?? Localizer.string("label.tool_result"),
+                meta: result.isError ? "error" : "verified"
+            )
             .accessibilityElement(children: .combine)
 
         case .permissionRequest(let request, let decision):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "hand.raised")
-                        .foregroundStyle(.orange).accessibilityHidden(true)
-                    Text("\(Localizer.string("label.permission_request")): \(request.toolName)")
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(FJTheme.statusWarning)
+                        .accessibilityHidden(true)
+                    Text(Localizer.format("permission.agent_wants", agentName, request.toolName))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
                 }
                 if !request.summary.isEmpty {
                     Text(request.summary)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(4)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(FJTheme.textPrimary)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                        )
                 }
+                Text(Localizer.format("permission.context_line", workspaceName, permissionModeName))
+                    .font(.system(size: 11))
+                    .foregroundStyle(FJTheme.textSecondary)
+
                 if let decision {
-                    Text(decision == .allowedOnce ? Localizer.string("action.allow_once") : Localizer.string("action.deny"))
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(decision == .allowedOnce ? Color.green : Color.secondary)
+                    FJStatusBadge(
+                        text: decision == .allowedOnce ? Localizer.string("action.allow_once") : Localizer.string("action.deny"),
+                        tone: decision == .allowedOnce ? .success : .neutral
+                    )
                 } else {
-                    HStack {
+                    HStack(spacing: 8) {
                         Button(Localizer.string("action.deny")) {
                             onPermissionDecision(request.requestID, false)
                         }
+                        .buttonStyle(FJSecondaryButtonStyle())
                         .keyboardShortcut(.cancelAction)
                         Button(Localizer.string("action.allow_once")) {
                             onPermissionDecision(request.requestID, true)
                         }
+                        .buttonStyle(FJPrimaryButtonStyle())
                     }
                 }
             }
-            .padding(9)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                    .strokeBorder(FJTheme.statusWarning.opacity(0.6), lineWidth: 1.2)
+            )
             .accessibilityElement(children: .contain)
 
         case .diagnostic(let message):
             Text(message)
-                .font(.caption2.monospaced())
-                .foregroundStyle(.tertiary)
-                .lineLimit(2)
-                .padding(.horizontal, 4)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(FJTheme.textTertiary)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
         }
     }
 }

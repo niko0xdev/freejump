@@ -12,9 +12,11 @@ final class ExpandedChatController: ObservableObject {
             let host = NSHostingController(rootView: ChatWindow(model: model, surface: .expanded))
             let window = NSWindow(contentViewController: host)
             window.title = "FreeJump"
-            window.setContentSize(NSSize(width: 690, height: 590))
-            window.minSize = NSSize(width: 460, height: 460)
-            window.styleMask = [.titled, .closable, .resizable, .miniaturizable]
+            window.setContentSize(NSSize(width: 1100, height: 720))
+            window.minSize = NSSize(width: 760, height: 520)
+            window.styleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
             window.isReleasedWhenClosed = false
             window.center()
             controller = NSWindowController(window: window)

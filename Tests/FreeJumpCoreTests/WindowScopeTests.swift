@@ -119,4 +119,20 @@ struct WindowScopeTests {
             _ = try manager.resolveElement(elementRef: snap.nodes[0].elementRef)
         }
     }
+
+    @Test("Never offers built-in blocked secure apps such as 1Password or Keychain Access")
+    func blocksSecureApps() {
+        let driver = MockWindowScopeDriver()
+        let t1 = UUID(), t2 = UUID(), t3 = UUID()
+        driver.windows = [
+            (t1, NativeWindowIdentity(pid: 1, launchDate: Date(), appName: "1Password", title: "Vault", bundleIdentifier: "com.1password.1password")),
+            (t2, NativeWindowIdentity(pid: 2, launchDate: Date(), appName: "Keychain Access", title: "Login", bundleIdentifier: "com.apple.keychainaccess")),
+            (t3, NativeWindowIdentity(pid: 3, launchDate: Date(), appName: "Notes", title: "Groceries", bundleIdentifier: "com.apple.Notes"))
+        ]
+        driver.validTokens = [t1, t2, t3]
+        let manager = WindowScopeManager(driver: driver)
+        let listed = manager.refreshAvailableWindows()
+        #expect(listed.count == 1)
+        #expect(listed[0].appName == "Notes")
+    }
 }

@@ -214,9 +214,32 @@ public final class WindowScopeManager: @unchecked Sendable {
         self.nowProvider = nowProvider
     }
 
+    public static let defaultBlockedBundleIDs: Set<String> = [
+        "com.1password.1password",
+        "com.agilebits.onepassword7",
+        "com.apple.keychainaccess",
+        "com.apple.Passwords",
+        "com.bitwarden.desktop"
+    ]
+
+    public static let defaultBlockedAppNames: [String] = [
+        "1Password",
+        "Keychain Access",
+        "Passwords",
+        "Bitwarden"
+    ]
+
+    public static func isBlockedApp(bundleIdentifier: String?, appName: String) -> Bool {
+        if let bid = bundleIdentifier, defaultBlockedBundleIDs.contains(bid) {
+            return true
+        }
+        return defaultBlockedAppNames.contains { $0.caseInsensitiveCompare(appName) == .orderedSame }
+    }
+
     public var isTrusted: Bool { driver.isTrusted }
 
     /// Lists all discoverable windows across running apps (for the native UI picker only).
+    /// Secure password-manager apps are never offered.
     public func refreshAvailableWindows() -> [ScopedWindowInfo] {
         lock.lock()
         defer { lock.unlock() }
@@ -228,7 +251,9 @@ public final class WindowScopeManager: @unchecked Sendable {
             return []
         }
 
-        let discovered = driver.availableWindows()
+        let discovered = driver.availableWindows().filter {
+            !Self.isBlockedApp(bundleIdentifier: $0.identity.bundleIdentifier, appName: $0.identity.appName)
+        }
         // Disambiguate duplicate (appName, title) pairs so users can distinguish two identically titled windows.
         var titleCounts: [String: Int] = [:]
         for item in discovered {
