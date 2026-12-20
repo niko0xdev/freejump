@@ -55,3 +55,53 @@ import Testing
         #expect(fixture.didApply == 1)
     }
 }
+
+@MainActor struct MacModelProposalTests {
+    private func prepared() throws -> (FixtureDriver, MacControl, MacModelScope) {
+        let fixture = FixtureDriver(), control = MacControl(driver: fixture)
+        let target = try #require(control.windows().first)
+        try control.select(target.id)
+        return (fixture, control, try control.beginModelProposal())
+    }
+
+    private func json(_ scope: MacModelScope, with changes: [String: String] = [:]) throws -> String {
+        let obj = ["kind": "fill_blank_text", "text": "fixture", "target_ref": scope.targetRef,
+                   "snapshot_id": scope.snapshotID, "turn_id": scope.turnID, "reason": "Fill the field"]
+            .merging(changes) { _, new in new }
+        return String(decoding: try JSONSerialization.data(withJSONObject: obj), as: UTF8.self)
+    }
+
+    @Test func proposalRequiresNativeApprovalAndCannotReplay() throws {
+        let (fixture, control, scope) = try prepared()
+        let body = try json(scope)
+        let proposal = try control.prepare(modelJSON: body, for: scope)
+        #expect(proposal.text == "fixture")
+        #expect(fixture.didApply == 0)
+        #expect(throws: MacControlError.self) { try control.prepare(modelJSON: body, for: scope) }
+        #expect(control.approve(proposal.id) == .verified)
+        #expect(control.approve(proposal.id) == .refused)
+        #expect(fixture.didApply == 1)
+    }
+
+    @Test(arguments: ["kind", "target_ref", "snapshot_id", "turn_id", "extra", "duplicate", "bidi"])
+    func rejectsInvalidModelProposal(_ test: String) throws {
+        let (fixture, control, scope) = try prepared()
+        let body: String
+        if test == "duplicate" {
+            body = try json(scope).dropLast() + #","text":"fixture"}"#
+        } else {
+            let key = test == "bidi" ? "text" : test
+            body = try json(scope, with: [key: test == "bidi" ? "\u{202E}d" : "other"])
+        }
+        #expect(throws: MacControlError.self) { try control.prepare(modelJSON: body, for: scope) }
+        #expect(fixture.didApply == 0)
+    }
+
+    @Test func stoppedScopeIsRefused() throws {
+        let (fixture, control, scope) = try prepared()
+        control.stop()
+        let body = try json(scope)
+        #expect(throws: MacControlError.self) { try control.prepare(modelJSON: body, for: scope) }
+        #expect(fixture.didApply == 0)
+    }
+}
