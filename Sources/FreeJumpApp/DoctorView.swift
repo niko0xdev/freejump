@@ -30,10 +30,14 @@ struct DoctorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                FreeJumpBrandMark(size: 22)
+                let count = missingPermissions.filter { $0.kind.isRequiredForCore || $0.kind.isRecommended }.count
+                    + missingAgents.filter { $0.kind != .pi }.count
+                if count == 0 {
+                    GlideMascotView(pose: .ready, size: 40)
+                } else {
+                    FreeJumpBrandMark(size: 32)
+                }
                 VStack(alignment: .leading, spacing: 2) {
-                    let count = missingPermissions.filter { $0.kind.isRequiredForCore || $0.kind.isRecommended }.count
-                        + missingAgents.filter { $0.kind != .pi }.count
                     Text(
                         count == 0
                             ? Localizer.string("doctor.all_ready_title")

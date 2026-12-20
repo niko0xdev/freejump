@@ -85,8 +85,16 @@ enum FJAppearance: String, CaseIterable, Identifiable {
     }
 }
 
-/// Normalized upward jump arc matching `scripts/render-icon.swift` and Figma `4:86`
-/// (SwiftUI top-left origin: `y = 1 - appKitY`).
+/// Official Figma `32:562` **Glide** flying-squirrel mascot poses.
+enum GlideMascotPose: String, CaseIterable {
+    case ready = "mascot-ready"
+    case working = "mascot-working"
+    case waiting = "mascot-waiting"
+    case done = "mascot-done"
+}
+
+/// Normalized upward jump arc retained solely as a fallback if bundled PNG
+/// brand assets are ever missing.
 struct FreeJumpArcShape: Shape {
     func path(in rect: CGRect) -> Path {
         let w = rect.width
@@ -108,13 +116,49 @@ struct FreeJumpArcShape: Shape {
     }
 }
 
-/// Generates crisp monochrome template icons for the macOS menu bar.
+/// Loads and caches the official Figma **Glide** brand PNG assets bundled in
+/// `Sources/FreeJumpApp/Resources/` (with safe fallbacks).
 enum FreeJumpBrandIcon {
+    private static let lock = NSLock()
+    private static var cache: [String: NSImage] = [:]
+
+    static func loadPNG(_ name: String) -> NSImage? {
+        lock.lock()
+        if let existing = cache[name] {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
+
+        let url = Bundle.module.url(forResource: name, withExtension: "png")
+            ?? Bundle.main.url(forResource: name, withExtension: "png")
+        guard let url, let image = NSImage(contentsOf: url) else {
+            return nil
+        }
+
+        lock.lock()
+        cache[name] = image
+        lock.unlock()
+        return image
+    }
+
+    static var appIconImage: NSImage? {
+        loadPNG("freejump-icon")
+    }
+
+    static func mascotImage(_ pose: GlideMascotPose) -> NSImage? {
+        loadPNG(pose.rawValue)
+    }
+
     static func menuBarTemplateImage(side: CGFloat = 18) -> NSImage {
+        if let loaded = loadPNG("menubar-glide")?.copy() as? NSImage {
+            loaded.size = NSSize(width: side, height: side)
+            loaded.isTemplate = true
+            return loaded
+        }
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
             let s = rect.width
             let lineWidth = max(1.65, s * 0.115)
-
             let arc = NSBezierPath()
             arc.move(to: NSPoint(x: s * 0.18, y: s * 0.25))
             arc.curve(
@@ -128,19 +172,8 @@ enum FreeJumpBrandIcon {
             arc.lineWidth = lineWidth
             arc.lineCapStyle = .round
             arc.lineJoinStyle = .round
-
             NSColor.black.setStroke()
             arc.stroke()
-
-            let dotR = s * 0.072
-            let dotRect = NSRect(
-                x: s * 0.17 - dotR,
-                y: s * 0.14 - dotR,
-                width: dotR * 2,
-                height: dotR * 2
-            )
-            NSColor.black.setFill()
-            NSBezierPath(ovalIn: dotRect).fill()
             return true
         }
         image.isTemplate = true
@@ -148,32 +181,51 @@ enum FreeJumpBrandIcon {
     }
 }
 
-/// Minimal geometric FreeJump mark matching Figma `brand/FreeJump mark` (`4:86`)
-/// and the macOS app icon (`Resources/FreeJump.icns`).
+/// Renders one of the 4 official Figma `33:571` **Glide** mascot poses.
+struct GlideMascotView: View {
+    let pose: GlideMascotPose
+    var size: CGFloat = 26
+
+    var body: some View {
+        if let img = FreeJumpBrandIcon.mascotImage(pose) {
+            Image(nsImage: img)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            FreeJumpBrandMark(size: size)
+        }
+    }
+}
+
+/// Official FreeJump **Glide** squircle mark matching Figma `32:581`
+/// and `Resources/FreeJump.icns`.
 struct FreeJumpBrandMark: View {
     var size: CGFloat = 20
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                .fill(FJTheme.accentDefault)
-            FreeJumpArcShape()
-                .stroke(
-                    FJTheme.accentOn,
-                    style: StrokeStyle(lineWidth: max(1.6, size * 0.11), lineCap: .round, lineJoin: .round)
-                )
-            if size >= 20 {
-                GeometryReader { geo in
-                    let dotSize = max(2.2, size * 0.11)
-                    Circle()
-                        .fill(FJTheme.statusLive)
-                        .frame(width: dotSize, height: dotSize)
-                        .position(x: geo.size.width * 0.24, y: geo.size.height * 0.80)
-                }
+        if let img = FreeJumpBrandIcon.appIconImage {
+            Image(nsImage: img)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                    .fill(FJTheme.accentDefault)
+                FreeJumpArcShape()
+                    .stroke(
+                        FJTheme.accentOn,
+                        style: StrokeStyle(lineWidth: max(1.6, size * 0.11), lineCap: .round, lineJoin: .round)
+                    )
             }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
         }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
     }
 }
 

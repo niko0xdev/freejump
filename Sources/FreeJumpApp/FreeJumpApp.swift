@@ -688,20 +688,12 @@ struct ChatWindow: View {
 
     private var runningPillView: some View {
         let running = model.latestRunningStatus
-        return HStack(spacing: 4) {
-            // Left slot: Hide composer (Figma 25:552)
-            Button {
-                floating?.hide()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(FJTheme.textSecondary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help(Localizer.string("action.hide_panel"))
-            .accessibilityLabel(Localizer.string("action.hide_panel"))
+        let isWaiting = model.pendingApproval != nil || model.pendingPermission != nil
+        return HStack(spacing: 6) {
+            // Left slot: Glide mascot replaces close button while running (Figma 33:701)
+            GlideMascotView(pose: isWaiting ? .waiting : .working, size: 26)
+                .overlay(WindowDragArea(showHandCursor: true))
+                .help(Localizer.string("action.drag_bar"))
 
             // Center slot: Draggable live status line (Figma 25:557)
             HStack(spacing: 4) {
@@ -794,7 +786,8 @@ struct ChatWindow: View {
 
     private func panelPermissionCard(_ request: PermissionRequestEvent) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
+                GlideMascotView(pose: .waiting, size: 28)
                 Image(systemName: "hand.raised")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(FJTheme.statusWarning)
@@ -930,7 +923,7 @@ struct ChatWindow: View {
                 Group {
                     if model.transcript.isEmpty {
                         VStack(spacing: 8) {
-                            FreeJumpBrandMark(size: 32)
+                            GlideMascotView(pose: .ready, size: 88)
                             Text(Localizer.string("label.empty_title"))
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(FJTheme.textPrimary)
@@ -1094,7 +1087,8 @@ struct ChatWindow: View {
     // MARK: - Mac Action Confirmation Card
     private func macApprovalCard(_ req: MacApprovalRequest, compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 8) {
+                GlideMascotView(pose: .waiting, size: 28)
                 Text(Localizer.string("mac_confirm.title"))
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(FJTheme.textPrimary)
@@ -1331,6 +1325,7 @@ private struct CompletedWhisperCard: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
+            GlideMascotView(pose: .done, size: 24)
             ScrollView {
                 MarkdownText(
                     markdown: markdown,

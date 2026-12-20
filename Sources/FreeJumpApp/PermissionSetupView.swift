@@ -26,11 +26,7 @@ struct PermissionSetupView: View {
     var body: some View {
         HStack(spacing: 12) {
             if status.isGranted {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(FJTheme.statusSuccess)
-                    .frame(width: 40, height: 40)
-                    .accessibilityHidden(true)
+                GlideMascotView(pose: .done, size: 36)
             } else {
                 DraggableAppIcon(size: 40)
             }

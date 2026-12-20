@@ -1,6 +1,21 @@
-# FreeJump
+<p align="center">
+  <img src="docs/assets/freejump-icon.png" width="96" height="96" alt="FreeJump Glide icon" />
+</p>
 
-FreeJump is an open-source macOS menu-bar companion for local AI coding agents, inspired by [Freefall](https://github.com/walidboulanouar/freefall) (MIT).
+<h1 align="center">FreeJump</h1>
+
+<p align="center">
+  Open-source macOS menu-bar companion for local AI coding agents, featuring <strong>Glide</strong> the flying squirrel.
+</p>
+
+<p align="center">
+  <img src="docs/assets/mascot-ready.png" width="72" alt="Glide Ready" />
+  <img src="docs/assets/mascot-working.png" width="72" alt="Glide Working" />
+  <img src="docs/assets/mascot-waiting.png" width="72" alt="Glide Waiting for you" />
+  <img src="docs/assets/mascot-done.png" width="72" alt="Glide Done" />
+</p>
+
+FreeJump is inspired by [Freefall](https://github.com/walidboulanouar/freefall) (MIT).
 
 Instead of bundling a model brain, FreeJump drives the agent CLIs already installed on your Mac and routes them to your own Anthropic- or OpenAI-compatible router. Agents keep their native tools scoped to the workspace folder you choose, and can observe or act on explicitly scoped macOS windows through FreeJump's MCP server — always behind a native, one-use user confirmation.
 
@@ -69,16 +84,17 @@ sh scripts/bundle.sh dist
 open dist/FreeJump.app
 ```
 
-### Ad-hoc Local Builds & Gatekeeper
+### Signed & Notarized DMG Releases
 
-Open-source builds produced locally or from CI without a Developer ID identity are ad-hoc signed and **not notarized**. If macOS blocks the first launch of a downloaded zip:
+Official GitHub Releases ship a macOS Apple Silicon (`arm64`) `.dmg` signed with **Developer ID Application** (Hardened Runtime) and notarized by Apple:
 
-1. Verify the checksum against `SHA256SUMS.txt`:
-   ```sh
-   shasum -a 256 -c SHA256SUMS.txt
-   ```
-2. Extract and move `FreeJump.app` to `/Applications` (or run from your chosen folder).
-3. Right-click `FreeJump.app` → **Open**, or allow it in **System Settings → Privacy & Security**.
+```sh
+# Build, sign, notarize, and verify a release DMG locally
+FREEJUMP_NOTARY_PROFILE=freejump-notary sh scripts/release-dmg.sh dist
+shasum -a 256 -c dist/SHA256SUMS.txt
+```
+
+Open-source builds created without a Developer ID identity can pass `--allow-adhoc` to produce a local unnotarized preview DMG. On first open of an ad-hoc build, right-click `FreeJump.app` → **Open**, or allow it in **System Settings → Privacy & Security**.
 
 ### Accessibility Permission
 
