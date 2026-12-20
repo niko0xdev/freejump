@@ -746,63 +746,6 @@ struct ChatWindow: View {
         )
     }
 
-    private func completedWhisperBar(_ markdown: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            ScrollView {
-                MarkdownText(
-                    markdown: markdown,
-                    fontSize: 12,
-                    inline: false,
-                    textColor: FJTheme.textPrimary
-                )
-                .textSelection(.enabled)
-            }
-            .frame(maxHeight: 200)
-            .fixedSize(horizontal: false, vertical: true)
-
-            VStack(spacing: 4) {
-                Button {
-                    onExpand?()
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(FJTheme.textTertiary)
-                        .frame(width: 18, height: 18)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help(Localizer.string("action.expand"))
-                .accessibilityLabel(Localizer.string("action.expand"))
-
-                Button {
-                    model.dismissedLastResult = true
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(FJTheme.textTertiary)
-                        .frame(width: 18, height: 18)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help(Localizer.string("action.dismiss"))
-                .accessibilityLabel(Localizer.string("action.dismiss"))
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(width: 340)
-        .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(FJTheme.bgPopover.opacity(0.90))
-            }
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
-        )
-    }
-
     private var panelLayout: some View {
         VStack(spacing: 6) {
             if model.busy || model.stopping || model.pendingApproval != nil || model.pendingPermission != nil {
@@ -818,7 +761,11 @@ struct ChatWindow: View {
                 panelPermissionCard(perm)
                     .frame(width: 380)
             } else if !model.busy && !model.stopping && !model.dismissedLastResult && model.draft.isEmpty && !model.latestCompletedMarkdown.isEmpty {
-                completedWhisperBar(model.latestCompletedMarkdown)
+                CompletedWhisperCard(
+                    markdown: model.latestCompletedMarkdown,
+                    onExpand: onExpand,
+                    onDismiss: { model.dismissedLastResult = true }
+                )
             }
         }
         .fixedSize()
@@ -1362,6 +1309,96 @@ private struct MacScopePickerSheet: View {
         .padding(18)
         .frame(width: 400)
         .background(FJTheme.bgPopover)
+    }
+}
+
+// MARK: - Completed Result Whisper (quiet hierarchy + 30s dim + 2-minute auto-dismiss)
+private struct CompletedWhisperCard: View {
+    let markdown: String
+    let onExpand: (() -> Void)?
+    let onDismiss: () -> Void
+
+    @State private var isHovered = false
+    @State private var isDimmed = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            ScrollView {
+                MarkdownText(
+                    markdown: markdown,
+                    fontSize: 12,
+                    inline: false,
+                    textColor: isHovered ? FJTheme.textPrimary : FJTheme.textSecondary
+                )
+                .textSelection(.enabled)
+            }
+            .frame(maxHeight: 200)
+            .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: 4) {
+                Button {
+                    onExpand?()
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(FJTheme.textTertiary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(Localizer.string("action.expand"))
+                .accessibilityLabel(Localizer.string("action.expand"))
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(FJTheme.textTertiary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(Localizer.string("action.dismiss"))
+                .accessibilityLabel(Localizer.string("action.dismiss"))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(width: 340)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(FJTheme.bgPopover.opacity(isHovered ? 0.88 : 0.68))
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(FJTheme.borderDefault.opacity(isHovered ? 0.9 : 0.6), lineWidth: 1)
+        )
+        .opacity(isHovered ? 1.0 : (isDimmed ? 0.58 : 0.84))
+        .animation(.easeInOut(duration: 0.25), value: isHovered)
+        .animation(.easeInOut(duration: 0.25), value: isDimmed)
+        .onHover { hovering in
+            isHovered = hovering
+            if hovering {
+                isDimmed = false
+            }
+        }
+        .task(id: "\(markdown.hashValue)-\(isHovered)") {
+            guard !isHovered else { return }
+            do {
+                try await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled else { return }
+                isDimmed = true
+                try await Task.sleep(for: .seconds(90))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.25)) {
+                    onDismiss()
+                }
+            } catch {
+                // Cancelled on hover, new message, typing, or manual dismiss.
+            }
+        }
     }
 }
 
