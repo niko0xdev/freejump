@@ -1,12 +1,15 @@
 """Standalone Claude CLI compatibility smoke; no FreeJump app integration claim.
 
 Run on macOS: python3 Tests/Fixtures/claude_loopback_probe.py
+Needs the Swift compiler. Compiles the real Swift runtime into a temporary test
+harness; HTTPS validation is unchanged, and the fixture-only wrapper routes
+the synthetic profile to the sandboxed local HTTP destination.
 The trusted installed CLI defaults to /opt/homebrew/bin/claude. All inference
 routes to a synthetic loopback server inside an ephemeral sandbox, after a
 second loopback listener is explicitly denied. No user settings are loaded.
 """
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-import json, os, select, socket, subprocess, sys, tempfile, threading, time
+import json, socket, subprocess, sys, tempfile, threading
 def enc(x): return json.dumps(x).encode()
 calls=[]
 class H(BaseHTTPRequestHandler):
@@ -14,6 +17,8 @@ class H(BaseHTTPRequestHandler):
   def do_GET(self):
     self.send_response(404);self.end_headers()
   def do_POST(self):
+    if self.headers.get("x-api-key") != "fake-inert":
+      self.send_response(401);self.end_headers();return
     data=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
     if 'count_tokens' in self.path: return self.reply({"input_tokens":10})
     if not self.path.startswith('/v1/messages'): return self.reply({})
@@ -45,29 +50,23 @@ with tempfile.TemporaryDirectory() as d, socket.socket() as trap:
   def run(args):
     return subprocess.run(['/usr/bin/sandbox-exec','-p',policy,binary,*args],env=env,cwd=d,capture_output=True,timeout=10)
   version=run(['--version']);print("VERSION:",version.stdout.decode().strip(),version.returncode)
-  args=['--bare','--print','--input-format','stream-json','--output-format','stream-json','--verbose','--include-partial-messages','--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--setting-sources','','--no-chrome','--no-session-persistence','--permission-mode','dontAsk','--max-turns','1','--model','claude-sonnet-4-6']
-  p=subprocess.Popen(['/usr/bin/sandbox-exec','-p',policy,binary,*args],env=env,cwd=d,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,bufsize=0)
-  pending=b''
-  def turn(text):
-    global pending
-    p.stdin.write(enc({"type":"user","message":{"role":"user","content":[{"type":"text","text":text}]},"parent_tool_use_id":None,"session_id":""})+b'\n')
-    deadline=time.monotonic()+12
-    while time.monotonic()<deadline:
-      while b'\n' in pending:
-        line,pending=pending.split(b'\n',1)
-        o=json.loads(line)
-        if o.get('type')=='result': return o.get("result")
-      if select.select([p.stdout],[],[],0.2)[0]:
-        b=os.read(p.stdout.fileno(),65536)
-        if not b: raise RuntimeError("CLI ended without terminal result")
-        pending+=b
-    raise RuntimeError("response timeout")
-  try:
-    a=turn("ZEBRA-ONE"); b=turn("SECOND-TURN")
-    relevant=[c for c in calls if "ZEBRA-ONE" in c[0] or "SECOND-TURN" in c[0]]
-    print("RELEVANT CALLS",[(("ZEBRA-ONE" in c[0]),("SECOND-TURN" in c[0]),c[1]) for c in relevant])
-    print("RESULTS",a,b)
-    assert a=="ONE" and b=="TWO-WITH-HISTORY" and not any(c[1] for c in relevant)
-  finally:
-     if p.poll() is None: p.kill()
-     p.wait(5)
+
+  from pathlib import Path
+  from shlex import quote
+  wrapper = Path(d)/"cli-wrapper"
+  wrapper.write_text(
+    "#!/bin/sh\nset -eu\nexport ANTHROPIC_BASE_URL=" + quote(f"http://127.0.0.1:{port}") +
+    "\nexec /usr/bin/sandbox-exec -p " + quote(policy) + " " + quote(binary) + ' "$@"\n')
+  wrapper.chmod(0o700)
+  source = Path(d) / "Harness.swift"
+  source.write_text('import Foundation\nimport Darwin\n@main struct Harness {\n    static func main() async throws {\n        let runtime = ClaudeRuntime(timeout: 10)\n        let profile = RouterProfile(executablePath: CommandLine.arguments[1],\n            baseURL: URL(string: "https://example.invalid")!, model: "claude-sonnet-4-6", authMode: .apiKey)\n        do {\n            let a = try await runtime.run(prompt: "ZEBRA-ONE", profile: profile, secret: "fake-inert", onDelta: { _ in })\n            let b = try await runtime.run(prompt: "SECOND-TURN", profile: profile, secret: "fake-inert", onDelta: { _ in })\n            await runtime.stop()\n            print("SWIFT RESULTS", a, b)\n            guard a == "ONE", b == "TWO-WITH-HISTORY" else { exit(4) }\n        } catch {\n            print("SWIFT FAILED", error)\n            await runtime.stop()\n            exit(5)\n        }\n    }\n}\n', encoding="utf-8")
+  executable = Path(d) / "harness"
+  runtime = Path(__file__).resolve().parents[2] / "Sources/FreeJumpCore/ClaudeRuntime.swift"
+  subprocess.run(["/usr/bin/swiftc", "-parse-as-library", str(runtime), str(source), "-o", str(executable)], check=True, timeout=30)
+  harness=subprocess.run([str(executable), str(wrapper)], capture_output=True, timeout=22)
+  print(harness.stdout.decode().strip(), harness.returncode)
+  relevant=[c for c in calls if "ZEBRA-ONE" in c[0] or "SECOND-TURN" in c[0]]
+  print("RELEVANT CALLS",[(("ZEBRA-ONE" in c[0]),("SECOND-TURN" in c[0]),c[1]) for c in relevant])
+  assert harness.returncode == 0
+  assert len(relevant)==2 and "ZEBRA-ONE" in relevant[1][0] and "SECOND-TURN" in relevant[1][0]
+  assert not any(c[1] for c in relevant)
