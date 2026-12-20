@@ -7,6 +7,7 @@ import FreeJumpCore
 struct DoctorView: View {
     let registry: AgentRegistry
     @ObservedObject var model: ChatWindowModel
+    var permissionSetup: PermissionSetupWindowController? = nil
     let onClose: () -> Void
 
     @State private var report: DoctorReport?
@@ -65,6 +66,9 @@ struct DoctorView: View {
                             Spacer()
                             if !perm.isGranted {
                                 Button(Localizer.string("action.request")) {
+                                    if perm.kind != .microphone {
+                                        permissionSetup?.show(kind: perm.kind, model: model)
+                                    }
                                     Task { await model.requestPermission(perm.kind) }
                                 }
                                 .buttonStyle(FJPrimaryButtonStyle())

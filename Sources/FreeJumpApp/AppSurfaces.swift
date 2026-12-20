@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import FreeJumpCore
 import SwiftUI
 
 /// Borderless floating panel for the Skydive-style sticky top-center Composer.
@@ -43,16 +44,59 @@ final class GlobalHotKeyManager {
     }
 }
 
+/// Floating permission setup window (`level = .floating`) so it stays visible
+/// alongside System Settings while the user drags `FreeJump.app` into the list.
+@MainActor
+final class PermissionSetupWindowController: ObservableObject {
+    private var controller: NSWindowController?
+
+    func show(kind: MacPermissionKind, model: ChatWindowModel) {
+        let view = PermissionSetupView(
+            kind: kind,
+            model: model,
+            onClose: { [weak self] in self?.close() }
+        )
+        let host = NSHostingController(rootView: view)
+        if let window = controller?.window {
+            window.contentViewController = host
+        } else {
+            let window = NSWindow(contentViewController: host)
+            window.title = Localizer.string("mac_perm.\(kind.rawValue).title")
+            window.setContentSize(NSSize(width: 420, height: 390))
+            window.styleMask = [.titled, .closable]
+            window.level = .floating
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.hidesOnDeactivate = false
+            window.isReleasedWhenClosed = false
+            let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            // Place toward the right edge so it sits beside System Settings cleanly.
+            let x = round(max(screen.minX + 20, screen.maxX - 460))
+            let y = round(screen.midY - 195)
+            window.setFrameOrigin(NSPoint(x: x, y: y))
+            controller = NSWindowController(window: window)
+        }
+        controller?.window?.title = Localizer.string("mac_perm.\(kind.rawValue).title")
+        controller?.showWindow(nil)
+        controller?.window?.orderFrontRegardless()
+    }
+
+    func close() {
+        controller?.window?.orderOut(nil)
+    }
+}
+
 /// Dedicated centered macOS Settings window (`780 × 540`) so Settings never clips
 /// inside the compact floating pill.
 @MainActor
 final class SettingsWindowController: ObservableObject {
     private var controller: NSWindowController?
 
-    func show(model: ChatWindowModel, initialTab: SettingsTab = .agents) {
+    func show(model: ChatWindowModel, permissionSetup: PermissionSetupWindowController, initialTab: SettingsTab = .agents) {
         let view = SettingsView(
             initialTab: initialTab,
             model: model,
+            permissionSetup: permissionSetup,
             onClose: { [weak self] in self?.close() }
         )
         if let window = controller?.window {
@@ -92,7 +136,7 @@ final class FloatingComposerController: ObservableObject {
     private var hasPositionedOnce = false
     private weak var modelRef: ChatWindowModel?
 
-    func show(model: ChatWindowModel, expanded: ExpandedChatController, settings: SettingsWindowController) {
+    func show(model: ChatWindowModel, expanded: ExpandedChatController, settings: SettingsWindowController, permissionSetup: PermissionSetupWindowController) {
         self.modelRef = model
         if panel == nil {
             let root = ChatWindow(
@@ -100,9 +144,10 @@ final class FloatingComposerController: ObservableObject {
                 surface: .panel,
                 floating: self,
                 settingsWindow: settings,
+                permissionSetup: permissionSetup,
                 onExpand: { [weak self] in
                     self?.hide()
-                    expanded.show(model: model, settings: settings)
+                    expanded.show(model: model, settings: settings, permissionSetup: permissionSetup)
                 }
             )
             let host = NSHostingController(rootView: root)
@@ -181,11 +226,11 @@ final class FloatingComposerController: ObservableObject {
         modelRef?.surfaceHidden(.panel)
     }
 
-    func toggle(model: ChatWindowModel, expanded: ExpandedChatController, settings: SettingsWindowController) {
+    func toggle(model: ChatWindowModel, expanded: ExpandedChatController, settings: SettingsWindowController, permissionSetup: PermissionSetupWindowController) {
         if isVisible, panel?.isVisible == true {
             hide()
         } else {
-            show(model: model, expanded: expanded, settings: settings)
+            show(model: model, expanded: expanded, settings: settings, permissionSetup: permissionSetup)
         }
     }
 
@@ -217,10 +262,10 @@ final class FloatingComposerController: ObservableObject {
 final class ExpandedChatController: ObservableObject {
     private var controller: NSWindowController?
 
-    func show(model: ChatWindowModel, settings: SettingsWindowController) {
+    func show(model: ChatWindowModel, settings: SettingsWindowController, permissionSetup: PermissionSetupWindowController) {
         if controller == nil {
             let host = NSHostingController(
-                rootView: ChatWindow(model: model, surface: .expanded, settingsWindow: settings)
+                rootView: ChatWindow(model: model, surface: .expanded, settingsWindow: settings, permissionSetup: permissionSetup)
             )
             let window = NSWindow(contentViewController: host)
             window.title = "FreeJump"

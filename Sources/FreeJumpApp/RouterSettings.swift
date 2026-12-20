@@ -33,6 +33,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @State private var tab: SettingsTab
     @ObservedObject var model: ChatWindowModel
+    let permissionSetup: PermissionSetupWindowController
     let onClose: () -> Void
 
     @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
@@ -42,9 +43,15 @@ struct SettingsView: View {
     @State private var openAtLogin: Bool = false
     @State private var loginItemError: String?
 
-    init(initialTab: SettingsTab = .agents, model: ChatWindowModel, onClose: @escaping () -> Void) {
+    init(
+        initialTab: SettingsTab = .agents,
+        model: ChatWindowModel,
+        permissionSetup: PermissionSetupWindowController,
+        onClose: @escaping () -> Void
+    ) {
         self._tab = State(initialValue: initialTab)
         self.model = model
+        self.permissionSetup = permissionSetup
         self.onClose = onClose
     }
 
@@ -291,6 +298,25 @@ struct SettingsView: View {
                 .buttonStyle(FJSecondaryButtonStyle())
             }
 
+            if model.permissionStatuses.contains(where: { !$0.isGranted && ($0.kind.isRequiredForCore || $0.kind.isRecommended) }) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(Localizer.string("perm_drag.inline_hint"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(FJTheme.textSecondary)
+                    HStack(spacing: 10) {
+                        DraggableAppTile(compact: true)
+                        Button {
+                            FreeJumpBundleLocator.revealInFinder()
+                        } label: {
+                            Label(Localizer.string("perm_drag.reveal_finder"), systemImage: "folder")
+                        }
+                        .buttonStyle(FJSecondaryButtonStyle())
+                    }
+                }
+                .padding(12)
+                .background(FJTheme.statusWarningBg.opacity(0.65), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+            }
+
             VStack(spacing: 8) {
                 ForEach(model.permissionStatuses) { item in
                     macPermissionRow(item)
@@ -404,6 +430,9 @@ struct SettingsView: View {
             Spacer(minLength: 8)
             if !item.isGranted {
                 Button(Localizer.string("action.request")) {
+                    if item.kind != .microphone {
+                        permissionSetup.show(kind: item.kind, model: model)
+                    }
                     Task { await model.requestPermission(item.kind) }
                 }
                 .buttonStyle(FJPrimaryButtonStyle())

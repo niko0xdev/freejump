@@ -29,30 +29,31 @@ struct FreeJumpApp: App {
     @StateObject private var windows = ExpandedChatController()
     @StateObject private var floating = FloatingComposerController()
     @StateObject private var settingsWindow = SettingsWindowController()
+    @StateObject private var permissionSetup = PermissionSetupWindowController()
     @StateObject private var launcher = LaunchCoordinator()
 
     var body: some Scene {
         MenuBarExtra {
             Button(Localizer.string("action.toggle_composer")) {
-                floating.toggle(model: model, expanded: windows, settings: settingsWindow)
+                floating.toggle(model: model, expanded: windows, settings: settingsWindow, permissionSetup: permissionSetup)
             }
             .keyboardShortcut(.space, modifiers: .option)
 
             Button(Localizer.string("action.expand")) {
                 floating.hide()
-                windows.show(model: model, settings: settingsWindow)
+                windows.show(model: model, settings: settingsWindow, permissionSetup: permissionSetup)
             }
 
             Divider()
 
             Button(Localizer.string("action.doctor")) {
                 model.isDrawerExpanded = true
-                floating.show(model: model, expanded: windows, settings: settingsWindow)
+                floating.show(model: model, expanded: windows, settings: settingsWindow, permissionSetup: permissionSetup)
                 model.doctorSurface = .panel
             }
 
             Button(Localizer.string("action.settings")) {
-                settingsWindow.show(model: model, initialTab: .agents)
+                settingsWindow.show(model: model, permissionSetup: permissionSetup, initialTab: .macControl)
             }
 
             Divider()
@@ -68,14 +69,16 @@ struct FreeJumpApp: App {
                             model: model,
                             windows: windows,
                             floating: floating,
-                            settings: settingsWindow
+                            settings: settingsWindow,
+                            permissionSetup: permissionSetup
                         )
                     }
                     launcher.startIfNeeded(
                         model: model,
                         windows: windows,
                         floating: floating,
-                        settings: settingsWindow
+                        settings: settingsWindow,
+                        permissionSetup: permissionSetup
                     )
                 }
         }
@@ -92,16 +95,17 @@ final class LaunchCoordinator: ObservableObject {
         model: ChatWindowModel,
         windows: ExpandedChatController,
         floating: FloatingComposerController,
-        settings: SettingsWindowController
+        settings: SettingsWindowController,
+        permissionSetup: PermissionSetupWindowController
     ) {
         guard !started else { return }
         started = true
         hotKey = GlobalHotKeyManager {
             Task { @MainActor in
-                floating.toggle(model: model, expanded: windows, settings: settings)
+                floating.toggle(model: model, expanded: windows, settings: settings, permissionSetup: permissionSetup)
             }
         }
-        floating.show(model: model, expanded: windows, settings: settings)
+        floating.show(model: model, expanded: windows, settings: settings, permissionSetup: permissionSetup)
     }
 }
 
@@ -477,6 +481,7 @@ struct ChatWindow: View {
     let surface: ChatSurface
     var floating: FloatingComposerController? = nil
     var settingsWindow: SettingsWindowController? = nil
+    var permissionSetup: PermissionSetupWindowController? = nil
     var onExpand: (() -> Void)? = nil
     @State private var confirmClear = false
     @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
@@ -500,6 +505,7 @@ struct ChatWindow: View {
             DoctorView(
                 registry: model.registry,
                 model: model,
+                permissionSetup: permissionSetup,
                 onClose: { model.doctorSurface = nil }
             )
         }
@@ -513,7 +519,10 @@ struct ChatWindow: View {
                 trusted: model.windowScope.isTrusted,
                 onRefresh: model.refreshWindows,
                 onToggle: model.toggleWindowScope,
-                onRequestAX: { Task { await model.requestPermission(.accessibility); model.refreshWindows() } },
+                onRequestAX: {
+                    permissionSetup?.show(kind: .accessibility, model: model)
+                    Task { await model.requestPermission(.accessibility); model.refreshWindows() }
+                },
                 onClose: { model.scopePickerSurface = nil }
             )
         }
@@ -652,7 +661,9 @@ struct ChatWindow: View {
                     model.doctorSurface = surface
                 }
                 iconToolbarButton("gearshape", help: "action.settings") {
-                    settingsWindow?.show(model: model, initialTab: .agents)
+                    if let permissionSetup {
+                        settingsWindow?.show(model: model, permissionSetup: permissionSetup, initialTab: .agents)
+                    }
                 }
                 if let onExpand {
                     iconToolbarButton("arrow.up.left.and.arrow.down.right", help: "action.expand", action: onExpand)
@@ -831,7 +842,9 @@ struct ChatWindow: View {
                     .foregroundStyle(FJTheme.textSecondary)
                     Spacer()
                     Button {
-                        settingsWindow?.show(model: model, initialTab: .agents)
+                        if let permissionSetup {
+                            settingsWindow?.show(model: model, permissionSetup: permissionSetup, initialTab: .agents)
+                        }
                     } label: {
                         Label(Localizer.string("action.settings"), systemImage: "gearshape")
                             .font(.system(size: 12))
