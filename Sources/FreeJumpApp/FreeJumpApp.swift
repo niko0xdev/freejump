@@ -2,9 +2,29 @@ import AppKit
 import SwiftUI
 import FreeJumpCore
 
+private struct PanelHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 { value = next }
+    }
+}
+
+@MainActor
+final class FreeJumpAppDelegate: NSObject, NSApplicationDelegate {
+    var onLaunch: (() -> Void)?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onLaunch?()
+        }
+    }
+}
+
 @main
 @MainActor
 struct FreeJumpApp: App {
+    @NSApplicationDelegateAdaptor(FreeJumpAppDelegate.self) private var appDelegate
     @StateObject private var model = ChatWindowModel()
     @StateObject private var windows = ExpandedChatController()
     @StateObject private var floating = FloatingComposerController()
@@ -42,7 +62,10 @@ struct FreeJumpApp: App {
             }
         } label: {
             Label("FreeJump", systemImage: "arrow.up.right.square")
-                .task {
+                .onAppear {
+                    appDelegate.onLaunch = {
+                        launcher.startIfNeeded(model: model, windows: windows, floating: floating)
+                    }
                     launcher.startIfNeeded(model: model, windows: windows, floating: floating)
                 }
         }
@@ -645,6 +668,15 @@ struct ChatWindow: View {
         }
         .padding(16)
         .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: PanelHeightKey.self, value: geo.size.height)
+            }
+        )
+        .onPreferenceChange(PanelHeightKey.self) { height in
+            floating?.updateHeight(height)
+        }
         .background(FJTheme.bgPopover, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
