@@ -1,24 +1,108 @@
 # FreeJump
 
-A separate macOS app for text chat with a privately configured Claude Code router and a deliberately narrow, user-confirmed Accessibility pilot. There is no voice, screen capture, browser automation, raw input injection, or background operation.
+FreeJump is an open-source macOS menu-bar companion for local AI coding agents, inspired by [Freefall](https://github.com/walidboulanouar/freefall) (MIT).
 
-## Build locally
+Instead of bundling a model brain, FreeJump drives the agent CLIs already installed on your Mac and routes them to your own Anthropic- or OpenAI-compatible router. Agents keep their native tools scoped to the workspace folder you choose, and can observe or act on explicitly scoped macOS windows through FreeJump's MCP server — always behind a native, one-use user confirmation.
 
-Requirements: Apple Silicon Mac, macOS 26 or newer for the app bundle, Xcode/Swift, and an owner-installed Claude Code executable for live, explicitly requested inference. SwiftPM uses no third-party package dependencies. The router must implement the Anthropic Messages protocol for the selected model.
+## Supported Agent CLIs
+
+| Agent | CLI | Protocols | MCP Mac Control |
+| --- | --- | --- | --- |
+| Claude Code | `claude` | Anthropic Messages | Yes |
+| Codex | `codex` | OpenAI Responses, OpenAI Chat Completions | Yes |
+| OpenCode | `opencode` | Anthropic Messages, OpenAI Chat Completions, OpenAI Responses | Yes |
+| Pi | `pi` | Anthropic Messages, OpenAI Chat Completions, OpenAI Responses | No (disabled in UI) |
+
+FreeJump isolates each CLI session inside a temporary per-session config/home directory so your global CLI configs (`~/.codex/config.toml`, OpenCode config, etc.) and history are never modified.
+
+## Router Profiles
+
+Configure one or more router profiles in **Router profiles** (gear icon):
+
+- **Protocols**: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses
+- **URL rules**: `https://` for any host; `http://` is permitted **only** for loopback hosts (`127.0.0.1`, `localhost`, `::1`). Userinfo, query strings, and fragments are rejected.
+- **Auth modes**: `None`, `Bearer`, or `x-api-key`. Tokens are stored exclusively in macOS Keychain under `io.github.niko0xdev.freejump.router`, keyed by profile UUID.
+- **Compatibility**: Incompatible agent + protocol combinations are blocked before sending.
+- **Permission mode**: `read-only`, `ask` (default), or `auto`, mapped to each CLI's native flags.
+
+## Mac Control & Safety Model
+
+- Mac control is exposed to compatible agents through the bundled `FreeJumpMCP` stdio helper executable.
+- `FreeJumpMCP` holds **no Accessibility permission** of its own; it forwards calls over a per-session Unix domain socket (`0600`) authenticated with a random token.
+- Strict JSON Schemas live in [`contracts/`](contracts/):
+  - Read tools: `list_scoped_windows`, `read_window`
+  - Mutating tools: `focus_window`, `press`, `set_value`
+- Secure text fields (`AXSecureTextField`) are never read or written.
+- Every mutating call blocks on a native confirmation card showing the app, window, element role/label, operation, and exact text. **Default is Deny**; pressing Return or the Send shortcut never confirms a Mac action.
+- Executed actions are verified by Accessibility read-back and reported honestly as `verified`, `refused`, or `uncertain` (with no automatic retries).
+- **Stop** terminates the agent's entire POSIX process group (`SIGTERM` → `SIGKILL`), invalidates pending approvals, closes the MCP bridge socket, and ignores late events.
+
+## Privacy: What Leaves the Machine
+
+- Only the prompt you submit, the workspace context the agent's native tools read, and (when you explicitly grant a window scope and the agent calls `read_window`) bounded non-secure AX snapshots are sent to the router endpoint you configured.
+- FreeJump sends zero telemetry, has no built-in cloud service, and never writes prompts, secrets, or document contents to logs or exported diagnostics.
+- Transcripts live in memory only and are discarded on **New chat** or quit.
+
+## Requirements
+
+- macOS 14.0 (Sonoma) or later
+- Swift 5.10+ / Xcode Command Line Tools
+- At least one supported agent CLI installed locally (optional for building and running unit tests)
+
+## Build, Test, and Run
 
 ```sh
+# Build all targets (FreeJump, FreeJumpMCP, FreeJumpFixture)
+swift build
+
+# Run the unit test suite (no real CLI or Accessibility permission required)
 swift test
-mkdir -p "$HOME/Downloads/FreeJump-local"
-sh scripts/bundle.sh "$HOME/Downloads/FreeJump-local"
+
+# Run optional local loopback compatibility probes against installed CLIs
+python3 Tests/Fixtures/claude_loopback_probe.py
+python3 Tests/Fixtures/codex_loopback_probe.py
+python3 Tests/Fixtures/opencode_loopback_probe.py
+
+# Build an ad-hoc-signed local FreeJump.app bundle (includes FreeJumpMCP)
+mkdir -p dist
+sh scripts/bundle.sh dist
+open dist/FreeJump.app
 ```
 
-The script verifies the resulting local app bundle and never installs or launches it. It refuses to overwrite an existing app. By default it signs ad hoc, not with an Apple Developer identity and not for distribution. If your Mac already has an authorized identity, set FREEJUMP_SIGN_IDENTITY to its exact label for the local build; the script does not create or register any identity/provisioning profile or notarize. Keep the app's identity/path stable when testing accessibility.
+### Ad-hoc Local Builds & Gatekeeper
 
-## Use
-1. Start FreeJump. Select **Router…** and enter the trusted HTTPS router URL, an explicit Claude model, token type, and the path to your installed Claude Code. Enter the router token inside the app, not in chat, shell history, or Git. The token is stored in macOS Keychain, bound to the profile. Test with harmless text only. Responses and draft stay in RAM while FreeJump is open.
-2. **Chat** sends only on your action, streams text and supports Stop. A reply is not proof of an action. Router changes clear the current chat; dropped sessions are not replayed.
-3. **Điều khiển** is an experimental pilot: open one blank, unsaved TextEdit document that contains no personal data. If you choose to test it, manually grant Accessibility to FreeJump in System Settings; chat needs no permission. Find and select that exact window. Type the literal safe text you want entered, e.g. 'FreeJump demo'. Review the proposal, then choose **Áp dụng một bước** yourself. Nothing is saved. FreeJump verifies locally or reports it could not verify. Missing, unsupported, ambiguous, lost, saved, or nonblank targets are refused. It will not silently fall back to keyboard/clipboard or re-attempt uncertain actions.
-4. **Dừng** invalidates pending actions and late model events; it does not undo actions already dispatched and cannot refund upstream inference.
+Open-source builds produced locally or from CI without a Developer ID identity are ad-hoc signed and **not notarized**. If macOS blocks the first launch of a downloaded zip:
 
-## Build boundary
-Review the CLI and router versions before release. Environment and CLI flags constrain configured behavior; they are not an OS network sandbox by themselves. No private or sensitive prompts, screenshots or fields should be used for the pilot. Real provider availability/retention and signed distribution are separate release checks. For license provenance, see [docs/UPSTREAM.md](docs/UPSTREAM.md). [GitHub task list](https://github.com/niko0xdev/freejump/issues).
+1. Verify the checksum against `SHA256SUMS.txt`:
+   ```sh
+   shasum -a 256 -c SHA256SUMS.txt
+   ```
+2. Extract and move `FreeJump.app` to `/Applications` (or run from your chosen folder).
+3. Right-click `FreeJump.app` → **Open**, or allow it in **System Settings → Privacy & Security**.
+
+### Accessibility Permission
+
+FreeJump never prompts for Accessibility automatically. To enable Mac window control, grant Accessibility permission to `FreeJump.app` in **System Settings → Privacy & Security → Accessibility**.
+
+## Localisation
+
+FreeJump defaults to English (`en`) and ships a Vietnamese (`vi`) String Catalog at `Sources/FreeJumpApp/Resources/Localizable.xcstrings`.
+
+To preview a specific language:
+
+```sh
+open -a dist/FreeJump.app --args -AppleLanguages "(en)"
+open -a dist/FreeJump.app --args -AppleLanguages "(vi)"
+```
+
+## Contributing & Security
+
+- See [CONTRIBUTING.md](CONTRIBUTING.md) for development workflow and PR expectations.
+- See [SECURITY.md](SECURITY.md) to report vulnerabilities privately.
+- See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards.
+- See [docs/UPSTREAM.md](docs/UPSTREAM.md) for attribution and licence details.
+- See [docs/acceptance.md](docs/acceptance.md) for the v0.4 acceptance record.
+
+## Licence
+
+FreeJump is licensed under the [Apache License 2.0](LICENSE). Upstream Freefall-derived portions remain under the MIT License in [ThirdParty/Freefall-MIT.txt](ThirdParty/Freefall-MIT.txt).

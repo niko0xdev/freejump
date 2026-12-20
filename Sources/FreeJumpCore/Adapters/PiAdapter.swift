@@ -1,0 +1,301 @@
+import Foundation
+import Darwin
+
+/// AgentBackend adapter for Pi coding agent (`pi-coding-agent` / pi-mono) in `--mode json`.
+/// NOTE: Pi is not installed on the development Mac; protocol is based on pi-coding-agent's
+/// headless JSON mode. `capabilities.mcp` is `false` so Mac control is disabled for Pi
+/// sessions and the UI explains why.
+public actor PiAdapter: AgentBackend {
+    public nonisolated let kind: AgentKind = .pi
+    public nonisolated let capabilities: AgentCapabilities = AgentKind.pi.defaultCapabilities
+    public nonisolated let events: AsyncStream<AgentEvent>
+    private let continuation: AsyncStream<AgentEvent>.Continuation
+
+    private var session: AgentSessionConfig?
+    private var isolatedDir: IsolatedTempDirectory?
+    private var processGroup: OwnedProcessGroup?
+    private var sessionFilePath: String?
+    private var busy = false
+    private var cancelled = false
+
+    public init() {
+        var captured: AsyncStream<AgentEvent>.Continuation!
+        self.events = AsyncStream { continuation in
+            captured = continuation
+        }
+        self.continuation = captured
+    }
+
+    public func probe() async -> AgentProbeResult {
+        let registry = AgentRegistry()
+        let desc = await registry.discover(.pi)
+        return AgentProbeResult(status: desc.status, executablePath: desc.executablePath, version: desc.version)
+    }
+
+    public static func buildArguments(
+        for session: AgentSessionConfig,
+        sessionFilePath: String? = nil,
+        prompt: String
+    ) -> [String] {
+        var args = [
+            "--mode", "json",
+            "--print",
+            "--model", session.profile.model
+        ]
+        if let sessionFilePath, !sessionFilePath.isEmpty {
+            args += ["--session", sessionFilePath]
+        }
+        switch session.profile.permissionMode {
+        case .readOnly:
+            args += ["--tools", "read,grep,find,ls"]
+        case .ask, .auto:
+            break
+        }
+        args.append(prompt)
+        return args
+    }
+
+    public static func buildEnvironment(
+        for session: AgentSessionConfig,
+        isolatedDir: URL
+    ) -> [String: String] {
+        var env: [String: String] = [
+            "HOME": isolatedDir.path,
+            "PI_CODING_AGENT_DIR": isolatedDir.path,
+            "PATH": ChildEnvironmentBuilder.buildPATH(executablePath: session.executablePath),
+            "NO_COLOR": "1"
+        ]
+        switch session.profile.protocolKind {
+        case .anthropicMessages:
+            env["ANTHROPIC_BASE_URL"] = session.profile.baseURLString
+            if session.profile.authMode.requiresSecret {
+                env["ANTHROPIC_API_KEY"] = session.secret
+            }
+        case .openAIChatCompletions, .openAIResponses:
+            env["OPENAI_BASE_URL"] = session.profile.baseURLString
+            if session.profile.authMode.requiresSecret {
+                env["OPENAI_API_KEY"] = session.secret
+            }
+        }
+        return env
+    }
+
+    public func start(session: AgentSessionConfig) async throws {
+        try session.profile.validate(secret: session.secret, for: .pi)
+        await cancel()
+        self.session = session
+        self.cancelled = false
+        let dir = try IsolatedTempDirectory(prefix: "freejump-pi")
+        self.isolatedDir = dir
+        self.sessionFilePath = dir.url.appendingPathComponent("session.jsonl").path
+    }
+
+    public func send(turn: AgentTurnRequest) async throws {
+        guard !busy else { throw AgentBackendError.busy }
+        guard let session, let isolatedDir else { throw AgentBackendError.notStarted }
+        let trimmed = turn.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, turn.prompt.utf8.count <= session.profile.limits.maxPromptBytes else {
+            throw AgentBackendError.code(.invalidPrompt, "Prompt is empty or exceeds size limit.")
+        }
+
+        busy = true
+        cancelled = false
+
+        let args = Self.buildArguments(for: session, sessionFilePath: sessionFilePath, prompt: turn.prompt)
+        let env = Self.buildEnvironment(for: session, isolatedDir: isolatedDir.url)
+        let proc: OwnedProcessGroup
+        do {
+            proc = try OwnedProcessGroup.spawn(
+                executablePath: session.executablePath,
+                arguments: args,
+                currentDirectory: session.workspaceURL,
+                environment: env,
+                captureStderr: true
+            )
+            proc.closeStdin()
+            self.processGroup = proc
+        } catch {
+            busy = false
+            throw AgentBackendError.code(.launchFailed, "Failed to launch Pi CLI.")
+        }
+
+        let cont = continuation
+        let secret = session.secret
+        let limits = session.profile.limits
+        let turnID = turn.turnID
+
+        Task.detached { [weak self] in
+            var normalizer = PiStreamNormalizer(secret: secret, turnID: turnID)
+            var buffer = NDJSONLineBuffer(maxLineBytes: limits.maxLineBytes, maxTotalBytes: limits.maxOutputBytes)
+            var chunk = [UInt8](repeating: 0, count: 8192)
+            let deadline = Date().addingTimeInterval(limits.timeoutSeconds)
+            var terminalEmitted = false
+
+            while !terminalEmitted {
+                if Date() >= deadline {
+                    proc.terminateGroup(graceMilliseconds: 250)
+                    cont.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .failure(code: .timedOut, message: "Pi turn timed out."))))
+                    terminalEmitted = true
+                    break
+                }
+                var pfd = pollfd(fd: proc.stdoutFD, events: Int16(POLLIN), revents: 0)
+                let pr = poll(&pfd, 1, 100)
+                if pr < 0 {
+                    if errno == EINTR { continue }
+                    break
+                }
+                if pr == 0 {
+                    if !proc.isRunning() { break }
+                    continue
+                }
+                let n = chunk.withUnsafeMutableBytes { Darwin.read(proc.stdoutFD, $0.baseAddress, $0.count) }
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    break
+                }
+                if n == 0 { break }
+
+                do {
+                    let lines = try buffer.consume(Data(chunk.prefix(n)))
+                    for line in lines {
+                        let events = try normalizer.consume(line)
+                        for event in events {
+                            cont.yield(event)
+                            if case .terminal = event { terminalEmitted = true }
+                        }
+                        if terminalEmitted { break }
+                    }
+                } catch let err as AgentBackendError {
+                    let (code, msg): (AgentErrorCode, String)
+                    if case .code(let c, let m) = err { (code, msg) = (c, m) }
+                    else { (code, msg) = (.malformedEvent, "Invalid Pi stream event.") }
+                    cont.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .failure(code: code, message: msg))))
+                    terminalEmitted = true
+                    proc.terminateGroup(graceMilliseconds: 200)
+                } catch {
+                    cont.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .failure(code: .malformedEvent, message: "Malformed Pi event."))))
+                    terminalEmitted = true
+                    proc.terminateGroup(graceMilliseconds: 200)
+                }
+            }
+
+            if !terminalEmitted, let trailing = try? buffer.flush(), let events = try? normalizer.consume(trailing) {
+                for event in events {
+                    cont.yield(event)
+                    if case .terminal = event { terminalEmitted = true }
+                }
+            }
+
+            let rawExit = proc.waitForExit()
+            let exitCode = proc.normalizedExitCode(rawStatus: rawExit)
+            proc.closeStdout()
+            proc.closeStderr()
+
+            if !terminalEmitted {
+                let wasCancelled = await self?.wasCancelled() ?? false
+                if wasCancelled {
+                    cont.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .cancelled)))
+                } else if exitCode == 0 {
+                    cont.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .success(finalText: normalizer.accumulatedText))))
+                } else {
+                    cont.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .failure(code: .modelFailure, message: "Pi exited with code \(exitCode)."))))
+                }
+            }
+
+            await self?.finishTurn()
+        }
+    }
+
+    public func respondToPermission(requestID: String, allow: Bool) async throws {
+        continuation.yield(.diagnostic("pi.permission_response.\(allow ? "allow" : "deny").\(requestID)"))
+    }
+
+    public func cancel() async {
+        cancelled = true
+        busy = false
+        sessionFilePath = nil
+        if let proc = processGroup {
+            processGroup = nil
+            await Task.detached {
+                proc.terminateGroup(graceMilliseconds: 300)
+                proc.closeStdin()
+                proc.closeStdout()
+                proc.closeStderr()
+            }.value
+        }
+        if let dir = isolatedDir {
+            isolatedDir = nil
+            dir.cleanup()
+        }
+    }
+
+    private func wasCancelled() -> Bool { cancelled }
+    private func finishTurn() {
+        busy = false
+        processGroup = nil
+    }
+}
+
+/// Normalises Pi (`pi-coding-agent --mode json`) JSONL events into typed `AgentEvent` values.
+public struct PiStreamNormalizer: Sendable {
+    private let secret: String
+    private let turnID: UUID
+    public private(set) var accumulatedText = ""
+    private var emittedTerminal = false
+
+    public init(secret: String = "", turnID: UUID = UUID()) {
+        self.secret = secret
+        self.turnID = turnID
+    }
+
+    public mutating func consume(_ line: Data) throws -> [AgentEvent] {
+        guard !emittedTerminal else { return [] }
+        let obj = try NDJSONLineBuffer.decodeObject(line)
+        guard let type = obj["type"] as? String else {
+            return [.diagnostic("pi: event missing 'type' field")]
+        }
+
+        switch type {
+        case "message_update":
+            guard let delta = obj["assistantMessageEvent"] as? [String: Any],
+                  let deltaType = delta["type"] as? String else {
+                return [.diagnostic("pi.message_update")]
+            }
+            if deltaType == "text_delta", let text = delta["delta"] as? String, !text.isEmpty {
+                let safe = SecretRedactor.redact(text, secret: secret)
+                accumulatedText += safe
+                return [.textDelta(safe)]
+            }
+            if deltaType == "thinking_delta", let text = delta["delta"] as? String, !text.isEmpty {
+                let safe = SecretRedactor.redact(text, secret: secret)
+                return [.thinkingDelta(safe)]
+            }
+            return []
+
+        case "tool_execution_start":
+            let id = obj["toolCallId"] as? String ?? UUID().uuidString
+            let name = obj["toolName"] as? String ?? "tool"
+            let argsSummary = SecretRedactor.redact(String(describing: obj["args"] ?? "").prefix(500).description, secret: secret)
+            return [.toolCall(ToolCallEvent(callID: id, name: name, inputSummary: argsSummary))]
+
+        case "tool_execution_end":
+            let id = obj["toolCallId"] as? String ?? UUID().uuidString
+            let name = obj["toolName"] as? String
+            let isError = obj["isError"] as? Bool ?? false
+            let resultSummary = SecretRedactor.redact(String(describing: obj["result"] ?? "").prefix(1000).description, secret: secret)
+            return [.toolResult(ToolResultEvent(callID: id, name: name, outputSummary: resultSummary, isError: isError))]
+
+        case "agent_end":
+            emittedTerminal = true
+            return [.terminal(TerminalEvent(turnID: turnID, outcome: .success(finalText: accumulatedText)))]
+
+        case "error":
+            emittedTerminal = true
+            let msg = SecretRedactor.redact((obj["message"] as? String) ?? "Pi error", secret: secret)
+            return [.terminal(TerminalEvent(turnID: turnID, outcome: .failure(code: .modelFailure, message: msg)))]
+
+        default:
+            return [.diagnostic("pi.unknown.\(type)")]
+        }
+    }
+}

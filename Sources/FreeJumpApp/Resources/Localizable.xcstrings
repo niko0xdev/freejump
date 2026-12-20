@@ -1,0 +1,438 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "accessibility.composer" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Message composer" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Soạn tin nhắn" } }
+      }
+    },
+    "accessibility.status" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Status: %@" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Trạng thái: %@" } }
+      }
+    },
+    "accessibility.approval_card" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Mac action confirmation required" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Cần xác nhận thao tác trên Mac" } }
+      }
+    },
+    "action.approve_once" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Approve once" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Xác nhận một lần" } }
+      }
+    },
+    "action.allow_once" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Allow once" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Cho phép một lần" } }
+      }
+    },
+    "action.deny" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Deny" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Từ chối" } }
+      }
+    },
+    "action.send" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Send" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Gửi" } }
+      }
+    },
+    "action.stop" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Stop" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Dừng" } }
+      }
+    },
+    "action.stopping" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Stopping…" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang dừng…" } }
+      }
+    },
+    "action.new_chat" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "New chat" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Chat mới" } }
+      }
+    },
+    "action.cancel" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cancel" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Hủy" } }
+      }
+    },
+    "action.save" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Save" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Lưu" } }
+      }
+    },
+    "action.delete" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Delete" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Xóa" } }
+      }
+    },
+    "action.add_profile" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Add profile" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Thêm cấu hình" } }
+      }
+    },
+    "action.choose_workspace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Choose folder…" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Chọn thư mục…" } }
+      }
+    },
+    "action.refresh_windows" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Refresh windows" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Làm mới cửa sổ" } }
+      }
+    },
+    "action.mac_scope" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Mac scope" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Cửa sổ Mac" } }
+      }
+    },
+    "action.doctor" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Doctor" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Kiểm tra hệ thống" } }
+      }
+    },
+    "action.settings" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Router profiles" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Cấu hình router" } }
+      }
+    },
+    "action.expand" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open chat window" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Mở cửa sổ chat" } }
+      }
+    },
+    "action.quit" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Quit FreeJump" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Thoát FreeJump" } }
+      }
+    },
+    "action.jump_to_tail" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Jump to latest" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Xuống tin cuối" } }
+      }
+    },
+    "action.check_reachability" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Check reachability" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Kiểm tra kết nối" } }
+      }
+    },
+    "action.copy_diagnostics" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Copy redacted diagnostics" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Sao chép chẩn đoán đã ẩn bí mật" } }
+      }
+    },
+    "action.done" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Done" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Xong" } }
+      }
+    },
+    "label.agent" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Agent" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Agent" } }
+      }
+    },
+    "label.profile" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Profile" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Router" } }
+      }
+    },
+    "label.workspace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Workspace" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Thư mục" } }
+      }
+    },
+    "label.you" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "You" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Bạn" } }
+      }
+    },
+    "label.thinking" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Thinking" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Suy luận" } }
+      }
+    },
+    "label.tool_call" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Tool call" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Gọi công cụ" } }
+      }
+    },
+    "label.tool_result" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Tool result" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Kết quả công cụ" } }
+      }
+    },
+    "label.permission_request" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Permission request" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Yêu cầu quyền" } }
+      }
+    },
+    "label.incomplete" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Incomplete" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Chưa hoàn chỉnh" } }
+      }
+    },
+    "label.now" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Now" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Hiện tại" } }
+      }
+    },
+    "label.no_profile" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No router configured" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Chưa cấu hình router" } }
+      }
+    },
+    "label.no_workspace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No folder selected" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Chưa chọn thư mục" } }
+      }
+    },
+    "label.mcp_unsupported" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Mac control unavailable for this agent (MCP unsupported)." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Điều khiển Mac không khả dụng cho agent này (không hỗ trợ MCP)." } }
+      }
+    },
+    "label.composer_placeholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ask your agent…" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Nhập yêu cầu cho agent…" } }
+      }
+    },
+    "label.composer_hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Return to send · Shift–Return for newline" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Return để gửi · Shift–Return xuống dòng" } }
+      }
+    },
+    "label.empty_title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ready to work with your agent" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Sẵn sàng làm việc cùng agent" } }
+      }
+    },
+    "label.empty_subtitle" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pick an agent, router profile, and workspace folder." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Chọn agent, cấu hình router và thư mục làm việc." } }
+      }
+    },
+    "label.waiting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Waiting…" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang chờ…" } }
+      }
+    },
+    "label.confirm_mac_action" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Confirm Mac action" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Xác nhận thao tác trên Mac" } }
+      }
+    },
+    "label.confirm_clear_draft" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Discard draft and start a new chat?" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Bỏ bản nháp để mở chat mới?" } }
+      }
+    },
+    "label.discard_and_new" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Discard draft & start new chat" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Bỏ bản nháp và mở chat mới" } }
+      }
+    },
+    "label.doctor_title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Doctor & Readiness" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Kiểm tra & Sẵn sàng" } }
+      }
+    },
+    "label.doctor_subtitle" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Never displays secrets, prompts, or document contents." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không bao giờ hiển thị bí mật, prompt hay nội dung tài liệu." } }
+      }
+    },
+    "label.doctor_cost_note" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reachability check sends a minimal request to your router (may incur cost)." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Kiểm tra kết nối gửi một yêu cầu nhỏ đến router (có thể phát sinh chi phí)." } }
+      }
+    },
+    "label.router_title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Router Profiles" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Cấu hình Router" } }
+      }
+    },
+    "label.router_subtitle" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "HTTPS anywhere, or HTTP on loopback hosts only. Secrets stay in Keychain." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "HTTPS cho mọi máy chủ, HTTP chỉ cho localhost/loopback. Bí mật lưu trong Keychain." } }
+      }
+    },
+    "label.incompatible_protocol" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Incompatible with selected agent" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Không tương thích với agent đã chọn" } }
+      }
+    },
+    "label.ax_not_granted" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Accessibility permission is off. Enable FreeJump in System Settings → Privacy & Security → Accessibility." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Chưa cấp quyền Accessibility. Bật FreeJump trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng." } }
+      }
+    },
+    "label.scoped_windows_count" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%d window(s)" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "%d cửa sổ" } }
+      }
+    },
+    "label.field_name" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Name" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Tên cấu hình" } }
+      }
+    },
+    "label.field_protocol" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Protocol" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Giao thức" } }
+      }
+    },
+    "label.field_url" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Base URL" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "URL gốc" } }
+      }
+    },
+    "label.field_model" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Model" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Model" } }
+      }
+    },
+    "label.field_auth" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Auth mode" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Kiểu xác thực" } }
+      }
+    },
+    "label.field_token" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Router token" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Token router" } }
+      }
+    },
+    "label.field_permission" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Permission mode" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Chế độ quyền" } }
+      }
+    },
+    "label.field_timeout" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Timeout (s)" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Giới hạn thời gian (giây)" } }
+      }
+    },
+    "status.ready" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ready" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Sẵn sàng" } }
+      }
+    },
+    "status.completed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Completed." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Hoàn tất lượt." } }
+      }
+    },
+    "status.stopped" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Stopped." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đã dừng phiên trong FreeJump." } }
+      }
+    },
+    "status.stopping" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Stopping…" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang ngắt phiên…" } }
+      }
+    },
+    "status.connecting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connecting to router…" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang kết nối router…" } }
+      }
+    },
+    "status.streaming" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Streaming response…" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang trả lời…" } }
+      }
+    },
+    "status.thinking" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Thinking…" } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đang suy luận…" } }
+      }
+    },
+    "status.saved_profile" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Saved router profile. Not yet tested." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Đã lưu cấu hình router. Chưa thử kết nối." } }
+      }
+    },
+    "status.missing_agent" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Selected agent CLI is not installed. Check Doctor." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Agent đã chọn chưa được cài đặt. Mở Kiểm tra hệ thống." } }
+      }
+    },
+    "status.incompatible" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Router protocol is incompatible with the selected agent." } },
+        "vi" : { "stringUnit" : { "state" : "translated", "value" : "Giao thức router không tương thích với agent đã chọn." } }
+      }
+    }
+  },
+  "version" : "1.0"
+}

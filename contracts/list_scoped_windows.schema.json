@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niko0xdev/freejump/contracts/list_scoped_windows.schema.json",
+  "title": "list_scoped_windows",
+  "description": "List windows explicitly granted to the active FreeJump session. Returns opaque per-session window refs only (no PIDs or native handles).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {},
+  "required": []
+}

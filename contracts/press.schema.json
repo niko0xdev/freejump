@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niko0xdev/freejump/contracts/press.schema.json",
+  "title": "press",
+  "description": "Perform AXPress on an element ref from the latest non-expired snapshot after explicit one-use user confirmation.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "element_ref": {
+      "type": "string",
+      "pattern": "^el_[a-zA-Z0-9_-]{8,64}$",
+      "maxLength": 72
+    }
+  },
+  "required": ["element_ref"]
+}

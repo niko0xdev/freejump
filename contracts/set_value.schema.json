@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niko0xdev/freejump/contracts/set_value.schema.json",
+  "title": "set_value",
+  "description": "Set kAXValueAttribute on a non-secure element ref from the latest non-expired snapshot after explicit one-use user confirmation.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "element_ref": {
+      "type": "string",
+      "pattern": "^el_[a-zA-Z0-9_-]{8,64}$",
+      "maxLength": 72
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  },
+  "required": ["element_ref", "text"]
+}

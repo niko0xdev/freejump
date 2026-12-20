@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niko0xdev/freejump/contracts/read_window.schema.json",
+  "title": "read_window",
+  "description": "Read a bounded Accessibility snapshot of a scoped window. Secure text fields are never read. Returned element refs are opaque, per-snapshot, and expire.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "window_ref": {
+      "type": "string",
+      "pattern": "^win_[a-zA-Z0-9_-]{8,64}$",
+      "maxLength": 72
+    }
+  },
+  "required": ["window_ref"]
+}

@@ -1,0 +1,65 @@
+import Foundation
+import Testing
+@testable import FreeJumpCore
+
+@Suite("PiAdapter")
+struct PiAdapterTests {
+    @Test("Declares MCP unsupported so Mac control is disabled for Pi sessions")
+    func capabilitiesDisableMCP() {
+        #expect(AgentKind.pi.defaultCapabilities.mcp == false)
+        #expect(AgentKind.pi.defaultCapabilities.streaming == true)
+    }
+
+    @Test("Normalises pi-coding-agent JSON mode events")
+    func streamNormalisation() throws {
+        let turnID = UUID()
+        var normalizer = PiStreamNormalizer(secret: "sk-pi-secret", turnID: turnID)
+
+        let lines: [String] = [
+            #"{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"hmm"}}"#,
+            #"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Result sk-pi-secret"}}"#,
+            #"{"type":"tool_execution_start","toolCallId":"t1","toolName":"read","args":{"path":"README.md"}}"#,
+            #"{"type":"tool_execution_end","toolCallId":"t1","toolName":"read","result":"contents","isError":false}"#,
+            #"{"type":"custom_future_event"}"#,
+            #"{"type":"agent_end"}"#
+        ]
+
+        var allEvents: [AgentEvent] = []
+        for line in lines {
+            allEvents += try normalizer.consume(Data(line.utf8))
+        }
+
+        #expect(allEvents.contains { if case .thinkingDelta("hmm") = $0 { return true }; return false })
+        #expect(allEvents.contains {
+            if case .textDelta(let s) = $0, s.contains("[REDACTED]") && !s.contains("sk-pi-secret") { return true }
+            return false
+        })
+        #expect(allEvents.contains { if case .toolCall(let c) = $0, c.name == "read" { return true }; return false })
+        #expect(allEvents.contains { if case .toolResult(let r) = $0, r.callID == "t1" { return true }; return false })
+        #expect(allEvents.contains { if case .diagnostic(let d) = $0, d.contains("custom_future_event") { return true }; return false })
+        #expect(allEvents.contains { if case .terminal(let t) = $0, case .success = t.outcome { return true }; return false })
+    }
+
+    @Test("Read-only mode restricts Pi tool set")
+    func readOnlyArguments() {
+        let profile = RouterProfileV2(
+            name: "Pi",
+            protocolKind: .openAIChatCompletions,
+            baseURLString: "http://127.0.0.1:8080/v1",
+            model: "local-model",
+            authMode: .none,
+            permissionMode: .readOnly
+        )
+        let session = AgentSessionConfig(
+            executablePath: "/usr/local/bin/pi",
+            profile: profile,
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp/ws")
+        )
+        let args = PiAdapter.buildArguments(for: session, sessionFilePath: "/tmp/pi/session.jsonl", prompt: "hello")
+        #expect(args.contains("--mode"))
+        #expect(args.contains("json"))
+        #expect(args.contains("--tools"))
+        #expect(args.contains("read,grep,find,ls"))
+    }
+}

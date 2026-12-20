@@ -1,10 +1,12 @@
-# Upstream and clean import
+# Upstream Attribution
 
-FreeJump is a standalone private macOS application. The destination was an owner-created seed repository; it does not include the source project's Git history. We use Freefall's MIT-licensed deterministic SwiftUI search-fixture model as an adapted test reference, not its full desktop runtime.
+FreeJump is an independent open-source macOS app licensed under the Apache License 2.0 (see [LICENSE](../LICENSE)).
 
-- Upstream: https://github.com/walidboulanouar/freefall
-- Reviewed/imported source revision: 67d375713405aab12cea4bc5eadab121d822af71
-- Source for the fixture pattern: app/Sources/FixtureApp/main.swift
-- Attribution: ThirdParty/Freefall-MIT.txt preserves the upstream MIT copyright and license; the existing top-level repository license is unchanged.
-- Excluded: original product marks and icons, realtime voice, ScreenCaptureKit, global pointer/keyboard input, Python brain, upstream CLI/MCP, application updates, release workflows and signing identities.
-- Claude Code is the user's existing installation and is not redistributed or packaged.
+## Freefall (MIT)
+
+FreeJump takes inspiration from and adapts specific test-fixture patterns from [Freefall](https://github.com/walidboulanouar/freefall) (MIT License):
+
+- `Sources/FreeJumpFixture/main.swift` adapts the deterministic search/check fixture model and accessible query/result controls from Freefall's `FixtureApp`.
+- The full Freefall MIT license notice is preserved in [ThirdParty/Freefall-MIT.txt](../ThirdParty/Freefall-MIT.txt) and bundled inside `FreeJump.app/Contents/Resources/Freefall-MIT.txt`.
+
+FreeJump does not vendor Freefall's model runtime, voice stack, or screen capture engine.

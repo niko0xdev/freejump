@@ -1,134 +1,174 @@
 import Foundation
-import Security
 import SwiftUI
 import FreeJumpCore
 
-struct SavedRouter: Codable, Equatable {
-    var executablePath = "/opt/homebrew/bin/claude"
-    var baseURL = ""
-    var model = ""
-    var auth = "bearer"
-
-    static let localAccount = "router-token"
-    static let keychainService = "dev.freejump.router"
-    static let preferencesKey = "dev.freejump.router-profile"
-    static let profileDecodeError = "Không thể đọc cấu hình router."
-
-    var profile: RouterProfile? {
-        guard let u = URLComponents(string: baseURL), u.scheme?.lowercased() == "https",
-              let host = u.host, !host.isEmpty, u.user == nil, u.password == nil,
-              u.query == nil, u.fragment == nil, let url = u.url,
-              !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              executablePath.hasPrefix("/") else { return nil }
-        return RouterProfile(executablePath: executablePath, baseURL: url, model: model,
-                             authMode: auth == "apiKey" ? .apiKey : .bearer)
-    }
-
-    static func load() -> SavedRouter {
-        guard let data = UserDefaults.standard.data(forKey: preferencesKey),
-              let p = try? JSONDecoder().decode(Self.self, from: data) else { return .init() }
-        return p
-    }
-
-    func save(secret: String) throws {
-        guard profile != nil else { throw CredentialError.invalidProfile }
-        let old = Self.load()
-        let credentialScopeChanged = old.baseURL != baseURL || old.auth != auth
-        if !secret.isEmpty {
-            try RouterCredential.write(secret, credentialScope: credentialScope)
-        } else if credentialScopeChanged || (try? RouterCredential.read(credentialScope: credentialScope)) == nil {
-            throw CredentialError.missingToken
-        }
-        UserDefaults.standard.set(try JSONEncoder().encode(self), forKey: Self.preferencesKey)
-        if credentialScopeChanged { RouterCredential.remove(credentialScope: old.credentialScope) }
-    }
-
-    var credentialScope: String { "\(auth)|\(baseURL)" }
-}
-
-enum CredentialError: LocalizedError {
-    case invalidProfile, missingToken, keychain
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidProfile: return "Nhập URL HTTPS, model và đường dẫn tuyệt đối đến Claude Code."
-        case .missingToken: return "Nhập token dành riêng cho router này."
-        case .keychain: return "Không thể truy cập token trong macOS Keychain."
-        }
-    }
-}
-
-enum RouterCredential {
-    private static func query(_ scope: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: SavedRouter.keychainService,
-         kSecAttrAccount as String: scope]
-    }
-
-    static func read(credentialScope: String) throws -> String {
-        var query = query(credentialScope)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status != errSecItemNotFound else { throw CredentialError.missingToken }
-        guard status == errSecSuccess, let data = item as? Data,
-              let text = String(data: data, encoding: .utf8), !text.isEmpty else {
-            throw CredentialError.keychain
-        }
-        return text
-    }
-
-    static func write(_ secret: String, credentialScope: String) throws {
-        guard !secret.isEmpty, !secret.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
-        else { throw CredentialError.missingToken }
-        let q = query(credentialScope)
-        let value = [kSecValueData as String: Data(secret.utf8)]
-        let status = SecItemUpdate(q as CFDictionary, value as CFDictionary)
-        if status == errSecSuccess { return }
-        guard status == errSecItemNotFound,
-              SecItemAdd(q.merging(value) { _, new in new } as CFDictionary, nil) == errSecSuccess
-        else { throw CredentialError.keychain }
-    }
-
-    static func remove(credentialScope: String) {
-        _ = SecItemDelete(query(credentialScope) as CFDictionary)
-    }
-}
-
-struct RouterSettings: View {
-    @State var profile: SavedRouter
+struct RouterSettingsView: View {
+    @State var profiles: [RouterProfileV2]
+    @State private var selectedID: UUID?
+    @State private var draft: RouterProfileV2
     @State private var secret = ""
-    @State private var error: String?
-    let onSaved: (SavedRouter) -> Void
+    @State private var errorMessage: String?
+    @State private var statusMessage: String?
+
+    let credentials: any RouterCredentialStore
+    let onSave: ([RouterProfileV2], UUID?) -> Void
     let onClose: () -> Void
 
+    init(
+        profiles: [RouterProfileV2],
+        selectedID: UUID?,
+        credentials: any RouterCredentialStore = KeychainCredentialStore(),
+        onSave: @escaping ([RouterProfileV2], UUID?) -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self._profiles = State(initialValue: profiles)
+        let active = profiles.first(where: { $0.id == selectedID }) ?? profiles.first ?? RouterProfileV2(
+            name: "Local Router",
+            protocolKind: .openAIChatCompletions,
+            baseURLString: "http://127.0.0.1:8080/v1",
+            model: "local-model",
+            authMode: .none,
+            permissionMode: .ask
+        )
+        self._selectedID = State(initialValue: profiles.contains(where: { $0.id == active.id }) ? active.id : nil)
+        self._draft = State(initialValue: active)
+        self.credentials = credentials
+        self.onSave = onSave
+        self.onClose = onClose
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Kết nối Claude Code").font(.title2.bold())
-            Text("Tin nhắn đi qua router bạn chọn. Không gửi token trong chat.").foregroundStyle(.secondary)
-            Form {
-                TextField("Claude CLI", text: $profile.executablePath)
-                TextField("URL HTTPS", text: $profile.baseURL, prompt: Text("https://router.example"))
-                TextField("Model", text: $profile.model)
-                Picker("Kiểu token", selection: $profile.auth) {
-                    Text("Bearer").tag("bearer")
-                    Text("x-api-key").tag("apiKey")
+        VStack(alignment: .leading, spacing: 14) {
+            Text(Localizer.string("label.router_title")).font(.title2.bold())
+            Text(Localizer.string("label.router_subtitle")).font(.callout).foregroundStyle(.secondary)
+
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    List(selection: $selectedID) {
+                        ForEach(profiles) { item in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name).font(.body.weight(.medium))
+                                Text(item.protocolKind.displayName).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .tag(Optional(item.id))
+                        }
+                    }
+                    .frame(width: 190, height: 240)
+                    .onChange(of: selectedID) { _, newID in
+                        if let newID, let match = profiles.first(where: { $0.id == newID }) {
+                            draft = match
+                            secret = ""
+                            errorMessage = nil
+                            statusMessage = nil
+                        }
+                    }
+
+                    HStack {
+                        Button(Localizer.string("action.add_profile")) {
+                            let newProfile = RouterProfileV2(
+                                name: "New Router",
+                                protocolKind: .anthropicMessages,
+                                baseURLString: "https://router.example.com",
+                                model: "claude-sonnet-4-6",
+                                authMode: .apiKey,
+                                permissionMode: .ask
+                            )
+                            profiles.append(newProfile)
+                            selectedID = newProfile.id
+                            draft = newProfile
+                            secret = ""
+                            errorMessage = nil
+                        }
+                        Spacer()
+                        if let id = selectedID {
+                            Button(Localizer.string("action.delete"), role: .destructive) {
+                                credentials.remove(profileID: id)
+                                profiles.removeAll { $0.id == id }
+                                selectedID = profiles.first?.id
+                                if let first = profiles.first {
+                                    draft = first
+                                }
+                            }
+                        }
+                    }
                 }
-                SecureField("Token router", text: $secret)
+
+                Form {
+                    TextField(Localizer.string("label.field_name"), text: $draft.name)
+                    Picker(Localizer.string("label.field_protocol"), selection: $draft.protocolKind) {
+                        ForEach(RouterProtocol.allCases) { proto in
+                            Text(proto.displayName).tag(proto)
+                        }
+                    }
+                    TextField(Localizer.string("label.field_url"), text: $draft.baseURLString, prompt: Text("https://router.example.com"))
+                    TextField(Localizer.string("label.field_model"), text: $draft.model)
+                    Picker(Localizer.string("label.field_auth"), selection: $draft.authMode) {
+                        ForEach(RouterAuthMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    if draft.authMode.requiresSecret {
+                        SecureField(Localizer.string("label.field_token"), text: $secret)
+                    }
+                    Picker(Localizer.string("label.field_permission"), selection: $draft.permissionMode) {
+                        ForEach(PermissionMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    TextField(
+                        Localizer.string("label.field_timeout"),
+                        value: $draft.limits.timeoutSeconds,
+                        format: .number
+                    )
+                }
+                .frame(minWidth: 320)
             }
-            if let error { Text(error).foregroundStyle(.red) }
+
+            if let errorMessage {
+                Text(errorMessage).foregroundStyle(.red).font(.callout)
+            } else if let statusMessage {
+                Text(statusMessage).foregroundStyle(.secondary).font(.callout)
+            }
+
             HStack {
                 Spacer()
-                Button("Hủy", action: onClose)
-                Button("Lưu cấu hình") {
-                    do {
-                        try profile.save(secret: secret)
-                        secret = ""
-                        onSaved(profile)
-                    } catch { self.error = error.localizedDescription }
-                }.keyboardShortcut(.defaultAction)
+                Button(Localizer.string("action.cancel"), action: onClose)
+                Button(Localizer.string("action.save")) {
+                    saveCurrent()
+                }
+                .keyboardShortcut(.defaultAction)
             }
-        }.padding(22).frame(width: 530)
+        }
+        .padding(22)
+        .frame(width: 600)
+    }
+
+    private func saveCurrent() {
+        do {
+            try draft.validate(secret: secret.isEmpty ? nil : secret)
+            if draft.authMode.requiresSecret {
+                if !secret.isEmpty {
+                    try credentials.write(secret, profileID: draft.id)
+                } else if (try? credentials.read(profileID: draft.id)) == nil {
+                    throw RouterProfileValidationError.missingSecret
+                }
+            } else {
+                credentials.remove(profileID: draft.id)
+            }
+            if let idx = profiles.firstIndex(where: { $0.id == draft.id }) {
+                profiles[idx] = draft
+            } else {
+                profiles.append(draft)
+            }
+            selectedID = draft.id
+            secret = ""
+            errorMessage = nil
+            statusMessage = Localizer.string("status.saved_profile")
+            onSave(profiles, selectedID)
+        } catch let error as RouterProfileValidationError {
+            errorMessage = DoctorChecker.validationRemediation(error)
+        } catch {
+            errorMessage = "Could not store credential in macOS Keychain."
+        }
     }
 }

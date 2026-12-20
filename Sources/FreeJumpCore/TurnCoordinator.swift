@@ -1,0 +1,462 @@
+import Foundation
+
+public struct TranscriptItem: Identifiable, Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case user(String)
+        case assistant(text: String, thinking: String, isIncomplete: Bool, receipt: String?)
+        case toolCall(ToolCallEvent)
+        case toolResult(ToolResultEvent)
+        case permissionRequest(PermissionRequestEvent, decision: PermissionDecision?)
+        case diagnostic(String)
+    }
+
+    public enum PermissionDecision: Equatable, Sendable {
+        case allowedOnce
+        case denied
+    }
+
+    public let id: UUID
+    public let turnID: UUID
+    public var kind: Kind
+
+    public init(id: UUID = UUID(), turnID: UUID, kind: Kind) {
+        self.id = id
+        self.turnID = turnID
+        self.kind = kind
+    }
+}
+
+public enum TurnCoordinatorState: Equatable, Sendable {
+    case idle
+    case running(turnID: UUID, generation: UInt64)
+    case stopping(generation: UInt64)
+}
+
+public struct TurnCoordinatorSnapshot: Equatable, Sendable {
+    public let sessionID: UUID
+    public let generation: UInt64
+    public let state: TurnCoordinatorState
+    public let transcript: [TranscriptItem]
+    public let statusText: String
+    public let pendingPermission: PermissionRequestEvent?
+    public let lastTerminal: TerminalEvent?
+    public let isBusy: Bool
+    public let isStopping: Bool
+
+    public init(
+        sessionID: UUID,
+        generation: UInt64,
+        state: TurnCoordinatorState,
+        transcript: [TranscriptItem],
+        statusText: String,
+        pendingPermission: PermissionRequestEvent?,
+        lastTerminal: TerminalEvent?,
+        isBusy: Bool,
+        isStopping: Bool
+    ) {
+        self.sessionID = sessionID
+        self.generation = generation
+        self.state = state
+        self.transcript = transcript
+        self.statusText = statusText
+        self.pendingPermission = pendingPermission
+        self.lastTerminal = lastTerminal
+        self.isBusy = isBusy
+        self.isStopping = isStopping
+    }
+}
+
+public enum TurnCoordinatorError: Error, Equatable, Sendable {
+    case busy
+    case stopping
+    case emptyPrompt
+    case promptTooLong(limit: Int)
+    case incompatibleProtocol
+    case invalidConfiguration(String)
+}
+
+/// Owns session and turn lifecycle independently of any CLI adapter or UI view.
+/// Guarantees:
+/// - Monotonic generation fencing (stale callbacks are discarded).
+/// - Single terminal event per turn.
+/// - Duplicate send rejection while a turn is running or stopping.
+/// - Agent, profile, or workspace changes cancel in-flight work and start a new session.
+/// - No persisted transcript and no automatic replay after Stop or relaunch.
+public actor TurnCoordinator {
+    public typealias SnapshotListener = @Sendable (TurnCoordinatorSnapshot) -> Void
+    public typealias CancelHook = @Sendable () async -> Void
+
+    public private(set) var sessionID = UUID()
+    public private(set) var generation: UInt64 = 1
+    public private(set) var state: TurnCoordinatorState = .idle
+    public private(set) var transcript: [TranscriptItem] = []
+    public private(set) var statusText = "Ready"
+    public private(set) var pendingPermission: PermissionRequestEvent?
+    public private(set) var lastTerminal: TerminalEvent?
+
+    private var activeBackend: (any AgentBackend)?
+    private var activeSessionConfig: AgentSessionConfig?
+    private var activeEventTask: Task<Void, Never>?
+    private var activeTurnID: UUID?
+    private var activeAssistantItemID: UUID?
+    private var terminalSeenForTurn: Set<UUID> = []
+    private var sessionStarted = false
+    private var listeners: [UUID: SnapshotListener] = [:]
+    private var cancelHooks: [UUID: CancelHook] = [:]
+
+    public init() {}
+
+    public func addListener(_ listener: @escaping SnapshotListener) -> UUID {
+        let id = UUID()
+        listeners[id] = listener
+        listener(snapshot())
+        return id
+    }
+
+    public func removeListener(_ id: UUID) {
+        listeners.removeValue(forKey: id)
+    }
+
+    public func addCancelHook(_ hook: @escaping CancelHook) -> UUID {
+        let id = UUID()
+        cancelHooks[id] = hook
+        return id
+    }
+
+    public func removeCancelHook(_ id: UUID) {
+        cancelHooks.removeValue(forKey: id)
+    }
+
+    public func snapshot() -> TurnCoordinatorSnapshot {
+        let isBusy: Bool
+        let isStopping: Bool
+        switch state {
+        case .idle: isBusy = false; isStopping = false
+        case .running: isBusy = true; isStopping = false
+        case .stopping: isBusy = false; isStopping = true
+        }
+        return TurnCoordinatorSnapshot(
+            sessionID: sessionID,
+            generation: generation,
+            state: state,
+            transcript: transcript,
+            statusText: statusText,
+            pendingPermission: pendingPermission,
+            lastTerminal: lastTerminal,
+            isBusy: isBusy,
+            isStopping: isStopping
+        )
+    }
+
+    private func notify() {
+        let snap = snapshot()
+        for listener in listeners.values {
+            listener(snap)
+        }
+    }
+
+    /// Reconfigures agent/profile/workspace. If anything changed, fences old work and starts a fresh session.
+    public func configureSession(
+        backend: any AgentBackend,
+        executablePath: String,
+        profile: RouterProfileV2,
+        secret: String,
+        workspaceURL: URL,
+        mcpServer: MCPServerConfig? = nil
+    ) async {
+        let changed: Bool
+        if let existing = activeSessionConfig {
+            changed = existing.profile != profile
+                || existing.workspaceURL != workspaceURL
+                || existing.executablePath != executablePath
+                || existing.secret != secret
+                || activeBackend?.kind != backend.kind
+                || existing.mcpServer != mcpServer
+        } else {
+            changed = true
+        }
+
+        if changed {
+            await fenceAndReset(clearTranscript: false, reason: "Session reset")
+            sessionID = UUID()
+            sessionStarted = false
+            activeBackend = backend
+            activeSessionConfig = AgentSessionConfig(
+                sessionID: sessionID,
+                generation: generation,
+                executablePath: executablePath,
+                profile: profile,
+                secret: secret,
+                workspaceURL: workspaceURL,
+                mcpServer: mcpServer
+            )
+            statusText = "Ready"
+            notify()
+        }
+    }
+
+    public func send(prompt: String) async throws -> UUID {
+        switch state {
+        case .running: throw TurnCoordinatorError.busy
+        case .stopping: throw TurnCoordinatorError.stopping
+        case .idle: break
+        }
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw TurnCoordinatorError.emptyPrompt }
+        guard let config = activeSessionConfig, let backend = activeBackend else {
+            throw TurnCoordinatorError.invalidConfiguration("No agent session configured.")
+        }
+        guard prompt.utf8.count <= config.profile.limits.maxPromptBytes else {
+            throw TurnCoordinatorError.promptTooLong(limit: config.profile.limits.maxPromptBytes)
+        }
+        guard backend.capabilities.supportedProtocols.contains(config.profile.protocolKind) else {
+            throw TurnCoordinatorError.incompatibleProtocol
+        }
+
+        let turnID = UUID()
+        let turnGeneration = generation
+        activeTurnID = turnID
+        state = .running(turnID: turnID, generation: turnGeneration)
+        pendingPermission = nil
+        statusText = "Connecting to router..."
+
+        transcript.append(TranscriptItem(turnID: turnID, kind: .user(prompt)))
+        let assistantItem = TranscriptItem(
+            turnID: turnID,
+            kind: .assistant(text: "", thinking: "", isIncomplete: false, receipt: nil)
+        )
+        transcript.append(assistantItem)
+        activeAssistantItemID = assistantItem.id
+        notify()
+
+        if !sessionStarted {
+            let refreshedConfig = AgentSessionConfig(
+                sessionID: sessionID,
+                generation: turnGeneration,
+                executablePath: config.executablePath,
+                profile: config.profile,
+                secret: config.secret,
+                workspaceURL: config.workspaceURL,
+                mcpServer: backend.capabilities.mcp ? config.mcpServer : nil
+            )
+            activeSessionConfig = refreshedConfig
+            startEventPump(for: backend, generation: turnGeneration)
+            do {
+                try await backend.start(session: refreshedConfig)
+                guard generation == turnGeneration, activeTurnID == turnID else {
+                    return turnID
+                }
+                sessionStarted = true
+            } catch {
+                handleEvent(
+                    .terminal(TerminalEvent(turnID: turnID, outcome: .failure(code: .launchFailed, message: "Failed to start agent session."))),
+                    generation: turnGeneration
+                )
+                throw error
+            }
+        }
+
+        let request = AgentTurnRequest(turnID: turnID, generation: turnGeneration, prompt: prompt)
+        do {
+            try await backend.send(turn: request)
+        } catch {
+            handleEvent(
+                .terminal(TerminalEvent(turnID: turnID, outcome: .failure(code: .transportFailed, message: "Failed to send prompt."))),
+                generation: turnGeneration
+            )
+            throw error
+        }
+        return turnID
+    }
+
+    public func respondToPermission(requestID: String, allow: Bool) async {
+        guard let current = pendingPermission, current.requestID == requestID,
+              let backend = activeBackend else { return }
+        pendingPermission = nil
+        let decision: TranscriptItem.PermissionDecision = allow ? .allowedOnce : .denied
+        if let idx = transcript.lastIndex(where: {
+            if case .permissionRequest(let ev, _) = $0.kind, ev.requestID == requestID { return true }
+            return false
+        }) {
+            transcript[idx].kind = .permissionRequest(current, decision: decision)
+        }
+        statusText = allow ? "Permission granted once." : "Permission denied."
+        notify()
+        try? await backend.respondToPermission(requestID: requestID, allow: allow)
+    }
+
+    public func stop(clearTranscript: Bool = false) async {
+        await fenceAndReset(clearTranscript: clearTranscript, reason: clearTranscript ? "New session" : "Stopped")
+    }
+
+    private func fenceAndReset(clearTranscript: Bool, reason: String) async {
+        let wasRunningTurnID = activeTurnID
+        let wasAssistantID = activeAssistantItemID
+        generation &+= 1
+        state = .stopping(generation: generation)
+        pendingPermission = nil
+        activeTurnID = nil
+        activeAssistantItemID = nil
+        sessionStarted = false
+
+        if let wasAssistantID, wasRunningTurnID != nil,
+           let idx = transcript.firstIndex(where: { $0.id == wasAssistantID }),
+           case .assistant(let text, let thinking, _, _) = transcript[idx].kind {
+            transcript[idx].kind = .assistant(
+                text: text,
+                thinking: thinking,
+                isIncomplete: true,
+                receipt: "Stopped before completion."
+            )
+        }
+
+        if let wasRunningTurnID, !terminalSeenForTurn.contains(wasRunningTurnID) {
+            terminalSeenForTurn.insert(wasRunningTurnID)
+            lastTerminal = TerminalEvent(turnID: wasRunningTurnID, outcome: .cancelled)
+        }
+
+        statusText = "Stopping..."
+        notify()
+
+        activeEventTask?.cancel()
+        activeEventTask = nil
+
+        for hook in cancelHooks.values {
+            await hook()
+        }
+        if let backend = activeBackend {
+            await backend.cancel()
+        }
+
+        if clearTranscript {
+            transcript = []
+            terminalSeenForTurn = []
+            lastTerminal = nil
+            sessionID = UUID()
+            if let existing = activeSessionConfig {
+                activeSessionConfig = AgentSessionConfig(
+                    sessionID: sessionID,
+                    generation: generation,
+                    executablePath: existing.executablePath,
+                    profile: existing.profile,
+                    secret: existing.secret,
+                    workspaceURL: existing.workspaceURL,
+                    mcpServer: existing.mcpServer
+                )
+            }
+        }
+
+        state = .idle
+        statusText = reason
+        notify()
+    }
+
+    private func startEventPump(for backend: any AgentBackend, generation pumpGeneration: UInt64) {
+        activeEventTask?.cancel()
+        let stream = backend.events
+        activeEventTask = Task { [weak self] in
+            for await event in stream {
+                guard !Task.isCancelled else { break }
+                await self?.handleEvent(event, generation: pumpGeneration)
+            }
+        }
+    }
+
+    /// Exposed internally/for deterministic tests to simulate out-of-order or stale callbacks.
+    public func handleEvent(_ event: AgentEvent, generation eventGeneration: UInt64) {
+        guard eventGeneration == generation else { return }
+        guard let turnID = activeTurnID else { return }
+
+        switch event {
+        case .textDelta(let delta):
+            updateActiveAssistant { text, thinking, incomplete, receipt in
+                (text + delta, thinking, incomplete, receipt)
+            }
+            statusText = "Streaming response..."
+            notify()
+
+        case .thinkingDelta(let delta):
+            updateActiveAssistant { text, thinking, incomplete, receipt in
+                (text, thinking + delta, incomplete, receipt)
+            }
+            statusText = "Thinking..."
+            notify()
+
+        case .toolCall(let call):
+            transcript.append(TranscriptItem(turnID: turnID, kind: .toolCall(call)))
+            statusText = "Running tool: \(call.name)"
+            notify()
+
+        case .toolResult(let result):
+            transcript.append(TranscriptItem(turnID: turnID, kind: .toolResult(result)))
+            notify()
+
+        case .permissionRequest(let request):
+            pendingPermission = request
+            transcript.append(TranscriptItem(turnID: turnID, kind: .permissionRequest(request, decision: nil)))
+            statusText = "Waiting for permission: \(request.toolName)"
+            notify()
+
+        case .usage:
+            break
+
+        case .diagnostic(let message):
+            transcript.append(TranscriptItem(turnID: turnID, kind: .diagnostic(message)))
+            notify()
+
+        case .terminal(let terminal):
+            guard terminal.turnID == turnID else { return }
+            guard !terminalSeenForTurn.contains(turnID) else { return }
+            terminalSeenForTurn.insert(turnID)
+            lastTerminal = terminal
+            pendingPermission = nil
+
+            switch terminal.outcome {
+            case .success(let finalText):
+                if let finalText, !finalText.isEmpty {
+                    updateActiveAssistant { currentText, thinking, _, _ in
+                        let resolved = currentText.isEmpty ? finalText : (finalText.count >= currentText.count ? finalText : currentText)
+                        return (resolved, thinking, false, nil)
+                    }
+                }
+                statusText = "Completed."
+            case .failure(_, let message):
+                updateActiveAssistant { text, thinking, _, _ in
+                    (text, thinking, true, "Incomplete: \(message)")
+                }
+                statusText = message
+            case .cancelled:
+                updateActiveAssistant { text, thinking, _, _ in
+                    (text, thinking, true, "Stopped before completion.")
+                }
+                statusText = "Stopped."
+            case .uncertain(let message):
+                updateActiveAssistant { text, thinking, _, _ in
+                    (text, thinking, true, "Uncertain: \(message)")
+                }
+                statusText = message
+            }
+
+            activeTurnID = nil
+            activeAssistantItemID = nil
+            state = .idle
+            notify()
+        }
+    }
+
+    private func updateActiveAssistant(
+        _ transform: (String, String, Bool, String?) -> (String, String, Bool, String?)
+    ) {
+        guard let assistantID = activeAssistantItemID,
+              let idx = transcript.firstIndex(where: { $0.id == assistantID }),
+              case .assistant(let text, let thinking, let incomplete, let receipt) = transcript[idx].kind
+        else { return }
+        let updated = transform(text, thinking, incomplete, receipt)
+        transcript[idx].kind = .assistant(
+            text: updated.0,
+            thinking: updated.1,
+            isIncomplete: updated.2,
+            receipt: updated.3
+        )
+    }
+}

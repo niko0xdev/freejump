@@ -1,0 +1,628 @@
+import AppKit
+import ApplicationServices
+import Foundation
+
+/// Public, opaque representation of a scoped window.
+/// Never exposes native handles, AXUIElements, or PIDs outside the app process.
+public struct ScopedWindowInfo: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { windowRef }
+    public let windowRef: String
+    public let appName: String
+    public let title: String
+    public let displayLabel: String
+
+    public init(windowRef: String, appName: String, title: String, displayLabel: String? = nil) {
+        self.windowRef = windowRef
+        self.appName = appName
+        self.title = title
+        self.displayLabel = displayLabel ?? (title.isEmpty ? appName : "\(appName) — \(title)")
+    }
+}
+
+/// Process-internal identity for a window (never serialized or sent to agents/routers).
+public struct NativeWindowIdentity: Equatable, Hashable, Sendable {
+    public let pid: pid_t
+    public let launchDate: Date
+    public let windowIndexFallback: Int
+    public let appName: String
+    public let title: String
+    public let bundleIdentifier: String?
+
+    public init(
+        pid: pid_t,
+        launchDate: Date,
+        windowIndexFallback: Int = 0,
+        appName: String,
+        title: String,
+        bundleIdentifier: String? = nil
+    ) {
+        self.pid = pid
+        self.launchDate = launchDate
+        self.windowIndexFallback = windowIndexFallback
+        self.appName = appName
+        self.title = title
+        self.bundleIdentifier = bundleIdentifier
+    }
+}
+
+public struct AXSnapshotLimits: Equatable, Sendable {
+    public let maxDepth: Int
+    public let maxNodes: Int
+    public let maxTextLength: Int
+    public let snapshotTTLSeconds: TimeInterval
+
+    public static let `default` = AXSnapshotLimits(
+        maxDepth: 6,
+        maxNodes: 200,
+        maxTextLength: 512,
+        snapshotTTLSeconds: 60
+    )
+
+    public init(maxDepth: Int = 6, maxNodes: Int = 200, maxTextLength: Int = 512, snapshotTTLSeconds: TimeInterval = 60) {
+        self.maxDepth = max(1, min(maxDepth, 16))
+        self.maxNodes = max(1, min(maxNodes, 1000))
+        self.maxTextLength = max(16, min(maxTextLength, 4096))
+        self.snapshotTTLSeconds = max(1, min(snapshotTTLSeconds, 300))
+    }
+}
+
+public struct AXSnapshotNode: Codable, Equatable, Sendable {
+    public let elementRef: String
+    public let role: String
+    public let subrole: String?
+    public let label: String
+    public let value: String?
+    public let isEnabled: Bool
+    public let isSecure: Bool
+    public let isSettable: Bool
+    public let actions: [String]
+    public let depth: Int
+
+    public init(
+        elementRef: String,
+        role: String,
+        subrole: String? = nil,
+        label: String,
+        value: String?,
+        isEnabled: Bool,
+        isSecure: Bool,
+        isSettable: Bool,
+        actions: [String],
+        depth: Int
+    ) {
+        self.elementRef = elementRef
+        self.role = role
+        self.subrole = subrole
+        self.label = label
+        self.value = value
+        self.isEnabled = isEnabled
+        self.isSecure = isSecure
+        self.isSettable = isSettable
+        self.actions = actions
+        self.depth = depth
+    }
+}
+
+public struct WindowSnapshot: Codable, Equatable, Sendable {
+    public let snapshotID: String
+    public let windowRef: String
+    public let appName: String
+    public let title: String
+    public let nodes: [AXSnapshotNode]
+    public let truncated: Bool
+
+    public init(snapshotID: String, windowRef: String, appName: String, title: String, nodes: [AXSnapshotNode], truncated: Bool) {
+        self.snapshotID = snapshotID
+        self.windowRef = windowRef
+        self.appName = appName
+        self.title = title
+        self.nodes = nodes
+        self.truncated = truncated
+    }
+}
+
+public enum WindowScopeError: String, Error, Equatable, Sendable {
+    case accessibilityDenied = "accessibility_denied"
+    case windowNotInScope = "window_not_in_scope"
+    case windowClosedOrChanged = "window_closed_or_changed"
+    case staleElementRef = "stale_element_ref"
+    case secureFieldForbidden = "secure_field_forbidden"
+    case snapshotUnavailable = "snapshot_unavailable"
+}
+
+public struct RawAXElementEntry: Sendable {
+    public let localHandle: UUID
+    public let role: String
+    public let subrole: String?
+    public let label: String
+    public let value: String?
+    public let isEnabled: Bool
+    public let isSecure: Bool
+    public let isSettable: Bool
+    public let actions: [String]
+    public let depth: Int
+
+    public init(
+        localHandle: UUID = UUID(),
+        role: String,
+        subrole: String? = nil,
+        label: String,
+        value: String?,
+        isEnabled: Bool = true,
+        isSecure: Bool = false,
+        isSettable: Bool = false,
+        actions: [String] = [],
+        depth: Int = 0
+    ) {
+        self.localHandle = localHandle
+        self.role = role
+        self.subrole = subrole
+        self.label = label
+        self.value = value
+        self.isEnabled = isEnabled
+        self.isSecure = isSecure
+        self.isSettable = isSettable
+        self.actions = actions
+        self.depth = depth
+    }
+}
+
+public protocol WindowScopeDriver: AnyObject {
+    /// Checks AXIsProcessTrusted() without ever prompting the user.
+    var isTrusted: Bool { get }
+    func availableWindows() -> [(token: UUID, identity: NativeWindowIdentity)]
+    func isWindowValid(_ token: UUID, matching identity: NativeWindowIdentity) -> Bool
+    func snapshotWindow(_ token: UUID, matching identity: NativeWindowIdentity, limits: AXSnapshotLimits) -> (nodes: [RawAXElementEntry], truncated: Bool)?
+    func performPress(windowToken: UUID, elementHandle: UUID) -> VerifiedActionOutcome
+    func performSetValue(windowToken: UUID, elementHandle: UUID, text: String) -> VerifiedActionOutcome
+    func performFocusWindow(windowToken: UUID, matching identity: NativeWindowIdentity) -> VerifiedActionOutcome
+}
+
+/// Manages session-scoped windows for any macOS app via Accessibility.
+/// Enforces opaque refs, duplicate-title disambiguation, expiration, secure-field exclusion,
+/// and strict permission checks without ever auto-prompting.
+public final class WindowScopeManager: @unchecked Sendable {
+    private let lock = NSLock()
+    private let driver: any WindowScopeDriver
+    private let limits: AXSnapshotLimits
+    private let nowProvider: () -> Date
+
+    private var listedByRef: [String: (token: UUID, identity: NativeWindowIdentity, info: ScopedWindowInfo)] = [:]
+    private var selectedRefs: [String] = []
+
+    private struct SnapshotRecord {
+        let id: String
+        let windowRef: String
+        let expiry: Date
+        let elementsByRef: [String: (handle: UUID, node: AXSnapshotNode)]
+    }
+
+    private var latestSnapshots: [String: SnapshotRecord] = [:]
+    private var refToSnapshot: [String: String] = [:]
+
+    public convenience init(limits: AXSnapshotLimits = .default) {
+        self.init(driver: LiveAXWindowDriver(), limits: limits)
+    }
+
+    public init(
+        driver: any WindowScopeDriver,
+        limits: AXSnapshotLimits = .default,
+        nowProvider: @escaping () -> Date = { Date() }
+    ) {
+        self.driver = driver
+        self.limits = limits
+        self.nowProvider = nowProvider
+    }
+
+    public var isTrusted: Bool { driver.isTrusted }
+
+    /// Lists all discoverable windows across running apps (for the native UI picker only).
+    public func refreshAvailableWindows() -> [ScopedWindowInfo] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard driver.isTrusted else {
+            listedByRef = [:]
+            selectedRefs = []
+            latestSnapshots = [:]
+            refToSnapshot = [:]
+            return []
+        }
+
+        let discovered = driver.availableWindows()
+        // Disambiguate duplicate (appName, title) pairs so users can distinguish two identically titled windows.
+        var titleCounts: [String: Int] = [:]
+        for item in discovered {
+            let key = "\(item.identity.appName)|\(item.identity.title)"
+            titleCounts[key, default: 0] += 1
+        }
+        var seenCounts: [String: Int] = [:]
+        var nextListed: [String: (token: UUID, identity: NativeWindowIdentity, info: ScopedWindowInfo)] = [:]
+        var infos: [ScopedWindowInfo] = []
+
+        for item in discovered {
+            let key = "\(item.identity.appName)|\(item.identity.title)"
+            let index = (seenCounts[key] ?? 0) + 1
+            seenCounts[key] = index
+            let base = item.identity.title.isEmpty ? item.identity.appName : "\(item.identity.appName) — \(item.identity.title)"
+            let label = (titleCounts[key] ?? 1) > 1 ? "\(base) (#\(index))" : base
+            let ref = "win_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased()
+            let info = ScopedWindowInfo(windowRef: String(ref), appName: item.identity.appName, title: item.identity.title, displayLabel: label)
+            nextListed[info.windowRef] = (token: item.token, identity: item.identity, info: info)
+            infos.append(info)
+        }
+
+        listedByRef = nextListed
+        selectedRefs = []
+        latestSnapshots = [:]
+        refToSnapshot = [:]
+        return infos
+    }
+
+    public func setScopedWindows(_ windowRefs: [String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        selectedRefs = windowRefs.filter { listedByRef[$0] != nil }
+        latestSnapshots = [:]
+        refToSnapshot = [:]
+    }
+
+    public func scopedWindows() -> [ScopedWindowInfo] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard driver.isTrusted else {
+            selectedRefs = []
+            return []
+        }
+        var valid: [ScopedWindowInfo] = []
+        var keptRefs: [String] = []
+        for ref in selectedRefs {
+            guard let entry = listedByRef[ref],
+                  driver.isWindowValid(entry.token, matching: entry.identity) else {
+                continue
+            }
+            keptRefs.append(ref)
+            valid.append(entry.info)
+        }
+        selectedRefs = keptRefs
+        return valid
+    }
+
+    public func invalidateAllSnapshots() {
+        lock.lock()
+        defer { lock.unlock() }
+        latestSnapshots = [:]
+        refToSnapshot = [:]
+    }
+
+    public func clearScope() {
+        lock.lock()
+        defer { lock.unlock() }
+        selectedRefs = []
+        latestSnapshots = [:]
+        refToSnapshot = [:]
+    }
+
+    public func readWindow(windowRef: String) throws -> WindowSnapshot {
+        lock.lock()
+        defer { lock.unlock() }
+        guard driver.isTrusted else { throw WindowScopeError.accessibilityDenied }
+        guard selectedRefs.contains(windowRef), let entry = listedByRef[windowRef] else {
+            throw WindowScopeError.windowNotInScope
+        }
+        guard driver.isWindowValid(entry.token, matching: entry.identity) else {
+            selectedRefs.removeAll { $0 == windowRef }
+            throw WindowScopeError.windowClosedOrChanged
+        }
+        guard let raw = driver.snapshotWindow(entry.token, matching: entry.identity, limits: limits) else {
+            throw WindowScopeError.snapshotUnavailable
+        }
+
+        // Expire old snapshot refs for this window so stale refs can never be reused.
+        if let old = latestSnapshots.removeValue(forKey: windowRef) {
+            for oldRef in old.elementsByRef.keys {
+                refToSnapshot.removeValue(forKey: oldRef)
+            }
+        }
+
+        let snapID = "snap_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased()
+        var nodes: [AXSnapshotNode] = []
+        var map: [String: (handle: UUID, node: AXSnapshotNode)] = [:]
+
+        for item in raw.nodes.prefix(limits.maxNodes) {
+            let elRef = "el_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased()
+            let isSecure = item.isSecure || item.role == kAXSecureTextFieldSubrole || item.subrole == kAXSecureTextFieldSubrole
+            let redactedValue: String? = isSecure ? nil : item.value.map { String($0.prefix(limits.maxTextLength)) }
+            let safeLabel = String(item.label.prefix(limits.maxTextLength))
+            let node = AXSnapshotNode(
+                elementRef: String(elRef),
+                role: item.role,
+                subrole: item.subrole,
+                label: safeLabel,
+                value: redactedValue,
+                isEnabled: item.isEnabled,
+                isSecure: isSecure,
+                isSettable: isSecure ? false : item.isSettable,
+                actions: isSecure ? [] : item.actions,
+                depth: min(item.depth, limits.maxDepth)
+            )
+            nodes.append(node)
+            map[node.elementRef] = (handle: item.localHandle, node: node)
+            refToSnapshot[node.elementRef] = windowRef
+        }
+
+        let record = SnapshotRecord(
+            id: String(snapID),
+            windowRef: windowRef,
+            expiry: nowProvider().addingTimeInterval(limits.snapshotTTLSeconds),
+            elementsByRef: map
+        )
+        latestSnapshots[windowRef] = record
+        return WindowSnapshot(
+            snapshotID: record.id,
+            windowRef: windowRef,
+            appName: entry.info.appName,
+            title: entry.info.title,
+            nodes: nodes,
+            truncated: raw.truncated || raw.nodes.count > limits.maxNodes
+        )
+    }
+
+    public struct ResolvedWindowTarget: Sendable {
+        public let windowRef: String
+        public let token: UUID
+        public let identity: NativeWindowIdentity
+        public let info: ScopedWindowInfo
+    }
+
+    public struct ResolvedElementTarget: Sendable {
+        public let window: ResolvedWindowTarget
+        public let elementRef: String
+        public let elementHandle: UUID
+        public let node: AXSnapshotNode
+    }
+
+    public func resolveWindow(windowRef: String) throws -> ResolvedWindowTarget {
+        lock.lock()
+        defer { lock.unlock() }
+        guard driver.isTrusted else { throw WindowScopeError.accessibilityDenied }
+        guard selectedRefs.contains(windowRef), let entry = listedByRef[windowRef] else {
+            throw WindowScopeError.windowNotInScope
+        }
+        guard driver.isWindowValid(entry.token, matching: entry.identity) else {
+            selectedRefs.removeAll { $0 == windowRef }
+            throw WindowScopeError.windowClosedOrChanged
+        }
+        return ResolvedWindowTarget(windowRef: windowRef, token: entry.token, identity: entry.identity, info: entry.info)
+    }
+
+    public func resolveElement(elementRef: String, requireNonSecure: Bool = true) throws -> ResolvedElementTarget {
+        lock.lock()
+        defer { lock.unlock() }
+        guard driver.isTrusted else { throw WindowScopeError.accessibilityDenied }
+        guard let windowRef = refToSnapshot[elementRef],
+              let snapshot = latestSnapshots[windowRef],
+              nowProvider() < snapshot.expiry,
+              let elEntry = snapshot.elementsByRef[elementRef] else {
+            throw WindowScopeError.staleElementRef
+        }
+        if requireNonSecure && elEntry.node.isSecure {
+            throw WindowScopeError.secureFieldForbidden
+        }
+        guard selectedRefs.contains(windowRef), let winEntry = listedByRef[windowRef] else {
+            throw WindowScopeError.windowNotInScope
+        }
+        guard driver.isWindowValid(winEntry.token, matching: winEntry.identity) else {
+            selectedRefs.removeAll { $0 == windowRef }
+            throw WindowScopeError.windowClosedOrChanged
+        }
+        return ResolvedElementTarget(
+            window: ResolvedWindowTarget(windowRef: windowRef, token: winEntry.token, identity: winEntry.identity, info: winEntry.info),
+            elementRef: elementRef,
+            elementHandle: elEntry.handle,
+            node: elEntry.node
+        )
+    }
+
+    func executePress(target: ResolvedElementTarget) -> VerifiedActionOutcome {
+        guard driver.isTrusted, driver.isWindowValid(target.window.token, matching: target.window.identity) else {
+            return .refused(reason: "Target window or Accessibility permission is no longer valid.")
+        }
+        return driver.performPress(windowToken: target.window.token, elementHandle: target.elementHandle)
+    }
+
+    func executeSetValue(target: ResolvedElementTarget, text: String) -> VerifiedActionOutcome {
+        guard !target.node.isSecure else {
+            return .refused(reason: "Cannot set value on a secure text field.")
+        }
+        guard driver.isTrusted, driver.isWindowValid(target.window.token, matching: target.window.identity) else {
+            return .refused(reason: "Target window or Accessibility permission is no longer valid.")
+        }
+        return driver.performSetValue(windowToken: target.window.token, elementHandle: target.elementHandle, text: text)
+    }
+
+    func executeFocusWindow(target: ResolvedWindowTarget) -> VerifiedActionOutcome {
+        guard driver.isTrusted, driver.isWindowValid(target.token, matching: target.identity) else {
+            return .refused(reason: "Target window or Accessibility permission is no longer valid.")
+        }
+        return driver.performFocusWindow(windowToken: target.token, matching: target.identity)
+    }
+}
+
+/// Real macOS Accessibility driver. Never prompts for permission.
+public final class LiveAXWindowDriver: WindowScopeDriver {
+    private var windowElements: [UUID: AXUIElement] = [:]
+    private var elementHandles: [UUID: AXUIElement] = [:]
+
+    public init() {}
+
+    public var isTrusted: Bool { AXIsProcessTrusted() }
+
+    public func availableWindows() -> [(token: UUID, identity: NativeWindowIdentity)] {
+        windowElements = [:]
+        elementHandles = [:]
+        guard isTrusted else { return [] }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        var results: [(token: UUID, identity: NativeWindowIdentity)] = []
+
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated && app.processIdentifier != ownPID {
+            guard let launchDate = app.launchDate else { continue }
+            let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
+            let root = AXUIElementCreateApplication(app.processIdentifier)
+            guard AXUIElementSetMessagingTimeout(root, 0.2) == .success,
+                  let windows = copyAttr(root, kAXWindowsAttribute) as? [AXUIElement] else {
+                continue
+            }
+            for (idx, win) in windows.prefix(30).enumerated() {
+                guard (copyAttr(win, kAXRoleAttribute) as? String) == kAXWindowRole else { continue }
+                let title = (copyAttr(win, kAXTitleAttribute) as? String) ?? ""
+                let token = UUID()
+                windowElements[token] = win
+                results.append((
+                    token: token,
+                    identity: NativeWindowIdentity(
+                        pid: app.processIdentifier,
+                        launchDate: launchDate,
+                        windowIndexFallback: idx,
+                        appName: appName,
+                        title: title,
+                        bundleIdentifier: app.bundleIdentifier
+                    )
+                ))
+            }
+        }
+        return results
+    }
+
+    public func isWindowValid(_ token: UUID, matching identity: NativeWindowIdentity) -> Bool {
+        guard isTrusted,
+              let win = windowElements[token],
+              let app = NSRunningApplication(processIdentifier: identity.pid),
+              !app.isTerminated,
+              app.launchDate == identity.launchDate else {
+            return false
+        }
+        let root = AXUIElementCreateApplication(identity.pid)
+        guard AXUIElementSetMessagingTimeout(root, 0.2) == .success,
+              let windows = copyAttr(root, kAXWindowsAttribute) as? [AXUIElement] else {
+            return false
+        }
+        return windows.contains { CFEqual($0, win) }
+    }
+
+    public func snapshotWindow(_ token: UUID, matching identity: NativeWindowIdentity, limits: AXSnapshotLimits) -> (nodes: [RawAXElementEntry], truncated: Bool)? {
+        guard isWindowValid(token, matching: identity), let rootWin = windowElements[token] else {
+            return nil
+        }
+        var queue: [(el: AXUIElement, depth: Int)] = [(rootWin, 0)]
+        var nodes: [RawAXElementEntry] = []
+        var truncated = false
+
+        while !queue.isEmpty {
+            if nodes.count >= limits.maxNodes {
+                truncated = true
+                break
+            }
+            let (el, depth) = queue.removeFirst()
+            let role = (copyAttr(el, kAXRoleAttribute) as? String) ?? "AXUnknown"
+            let subrole = copyAttr(el, kAXSubroleAttribute) as? String
+            let isSecure = subrole == kAXSecureTextFieldSubrole
+            let title = (copyAttr(el, kAXTitleAttribute) as? String) ?? ""
+            let desc = (copyAttr(el, kAXDescriptionAttribute) as? String) ?? ""
+            let label = !title.isEmpty ? title : desc
+            let value = isSecure ? nil : (copyAttr(el, kAXValueAttribute) as? String)
+            let isEnabled = (copyAttr(el, kAXEnabledAttribute) as? Bool) ?? true
+
+            var settable = DarwinBoolean(false)
+            let isSettable = !isSecure && (AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue)
+
+            var actionNamesRef: CFArray?
+            let actions: [String]
+            if AXUIElementCopyActionNames(el, &actionNamesRef) == .success,
+               let arr = actionNamesRef as? [String] {
+                actions = arr
+            } else {
+                actions = []
+            }
+
+            let handle = UUID()
+            elementHandles[handle] = el
+            nodes.append(RawAXElementEntry(
+                localHandle: handle,
+                role: role,
+                subrole: subrole,
+                label: label,
+                value: value,
+                isEnabled: isEnabled,
+                isSecure: isSecure,
+                isSettable: isSettable,
+                actions: actions,
+                depth: depth
+            ))
+
+            if depth < limits.maxDepth,
+               let children = copyAttr(el, kAXChildrenAttribute) as? [AXUIElement] {
+                for child in children {
+                    queue.append((child, depth + 1))
+                }
+            }
+        }
+        return (nodes, truncated)
+    }
+
+    public func performPress(windowToken: UUID, elementHandle: UUID) -> VerifiedActionOutcome {
+        guard isTrusted, let el = elementHandles[elementHandle] else {
+            return .refused(reason: "Element is no longer available.")
+        }
+        let err = AXUIElementPerformAction(el, kAXPressAction as CFString)
+        if err == .success {
+            return .verified(detail: "AXPress performed and acknowledged by target element.")
+        }
+        return .uncertain(reason: "AXPress returned status \(err.rawValue); verify the window state manually.")
+    }
+
+    public func performSetValue(windowToken: UUID, elementHandle: UUID, text: String) -> VerifiedActionOutcome {
+        guard isTrusted, let el = elementHandles[elementHandle] else {
+            return .refused(reason: "Element is no longer available.")
+        }
+        let subrole = copyAttr(el, kAXSubroleAttribute) as? String
+        if subrole == kAXSecureTextFieldSubrole {
+            return .refused(reason: "Refused to write to a secure text field.")
+        }
+        let err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFString)
+        guard err == .success else {
+            return .uncertain(reason: "AX set value returned status \(err.rawValue); no retry performed.")
+        }
+        guard let observed = copyAttr(el, kAXValueAttribute) as? String else {
+            return .uncertain(reason: "Value was set, but read-back returned no string.")
+        }
+        if observed == text {
+            return .verified(detail: "Value set and verified by AX read-back.")
+        }
+        return .uncertain(reason: "Read-back value did not exactly match requested text; no retry performed.")
+    }
+
+    public func performFocusWindow(windowToken: UUID, matching identity: NativeWindowIdentity) -> VerifiedActionOutcome {
+        guard isWindowValid(windowToken, matching: identity),
+              let win = windowElements[windowToken],
+              let app = NSRunningApplication(processIdentifier: identity.pid) else {
+            return .refused(reason: "Window is no longer valid.")
+        }
+        _ = app.activate()
+        let err = AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+        if err != .success {
+            return .uncertain(reason: "Raise action returned status \(err.rawValue).")
+        }
+        let root = AXUIElementCreateApplication(identity.pid)
+        if let focused = copyAttr(root, kAXFocusedWindowAttribute),
+           CFGetTypeID(focused) == AXUIElementGetTypeID(),
+           CFEqual(focused, win) {
+            return .verified(detail: "Window focused and verified by AX read-back.")
+        }
+        return .uncertain(reason: "Raise sent, but focused window could not be verified.")
+    }
+
+    private func copyAttr(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+}

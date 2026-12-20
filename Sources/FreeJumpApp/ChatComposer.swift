@@ -24,7 +24,7 @@ struct ChatComposer: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.textContainerInset = NSSize(width: 10, height: 9)
         view.font = .preferredFont(forTextStyle: .body)
-        view.setAccessibilityLabel("Soạn tin nhắn")
+        view.setAccessibilityLabel(Localizer.string("accessibility.composer"))
         view.delegate = context.coordinator
         view.string = draft
         view.onSend = { [weak owner = context.coordinator] in owner?.parent.onSend() }

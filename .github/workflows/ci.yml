@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Swift and macOS versions
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Build all targets
+        run: swift build
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Bundle FreeJump.app into temporary directory
+        run: |
+          out="$(mktemp -d)"
+          sh scripts/bundle.sh "$out"
+          codesign --verify --deep --strict "$out/FreeJump.app"
+          codesign -dv --verbose=4 "$out/FreeJump.app"
