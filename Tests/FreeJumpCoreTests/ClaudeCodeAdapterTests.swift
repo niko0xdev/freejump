@@ -74,7 +74,7 @@ struct ClaudeCodeAdapterTests {
         #expect(ClaudeCodeAdapter.buildArguments(for: autoSession).contains("acceptEdits"))
     }
 
-    @Test("CLI default mode preserves user HOME and omits bare/router overrides")
+    @Test("CLI default mode preserves user HOME and enables lean fast desktop flags")
     func cliDefaultMode() {
         let session = AgentSessionConfig(
             executablePath: "/opt/homebrew/bin/claude",
@@ -85,11 +85,18 @@ struct ClaudeCodeAdapterTests {
         let args = ClaudeCodeAdapter.buildArguments(for: session)
         #expect(!args.contains("--bare"))
         #expect(!args.contains("--setting-sources"))
-        #expect(!args.contains("--strict-mcp-config"))
         #expect(!args.contains("--model"))
+        #expect(args.contains("--safe-mode"))
+        #expect(args.contains("--disable-slash-commands"))
+        #expect(args.contains("--strict-mcp-config"))
+        #expect(args.contains("--effort"))
+        #expect(args.contains("low"))
+        #expect(args.contains("--tools"))
+        #expect(args.contains("--system-prompt"))
         let env = ClaudeCodeAdapter.buildEnvironment(for: session, isolatedDir: URL(fileURLWithPath: "/tmp/isolated"))
         #expect(env["HOME"] != "/tmp/isolated")
         #expect(env["ANTHROPIC_BASE_URL"] == nil)
         #expect(env["ANTHROPIC_API_KEY"] == nil)
+        #expect(env["MAX_THINKING_TOKENS"] == "0")
     }
 }

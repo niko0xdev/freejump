@@ -534,13 +534,33 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
         return windows.contains { CFEqual($0, win) }
     }
 
+    private static let containerOnlyRoles: Set<String> = [
+        "AXWindow",
+        "AXGroup",
+        "AXScrollArea",
+        "AXSplitGroup",
+        "AXToolbar",
+        "AXLayoutArea",
+        "AXList",
+        "AXOutline"
+    ]
+
     public func snapshotWindow(_ token: UUID, matching identity: NativeWindowIdentity, limits: AXSnapshotLimits) -> (nodes: [RawAXElementEntry], truncated: Bool)? {
         guard isWindowValid(token, matching: identity), let rootWin = windowElements[token] else {
             return nil
         }
+        _ = AXUIElementSetMessagingTimeout(rootWin, 0.25)
         var queue: [(el: AXUIElement, depth: Int)] = [(rootWin, 0)]
         var nodes: [RawAXElementEntry] = []
         var truncated = false
+        let baseAttrs = [
+            kAXRoleAttribute,
+            kAXSubroleAttribute,
+            kAXTitleAttribute,
+            kAXDescriptionAttribute,
+            kAXEnabledAttribute,
+            kAXChildrenAttribute
+        ]
 
         while !queue.isEmpty {
             if nodes.count >= limits.maxNodes {
@@ -548,17 +568,25 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
                 break
             }
             let (el, depth) = queue.removeFirst()
-            let role = (copyAttr(el, kAXRoleAttribute) as? String) ?? "AXUnknown"
-            let subrole = copyAttr(el, kAXSubroleAttribute) as? String
+            let attrs = copyMultipleAttrs(el, baseAttrs)
+            let role = (attrs[kAXRoleAttribute] as? String) ?? "AXUnknown"
+            let subrole = attrs[kAXSubroleAttribute] as? String
             let isSecure = subrole == kAXSecureTextFieldSubrole
-            let title = (copyAttr(el, kAXTitleAttribute) as? String) ?? ""
-            let desc = (copyAttr(el, kAXDescriptionAttribute) as? String) ?? ""
+            let title = (attrs[kAXTitleAttribute] as? String) ?? ""
+            let desc = (attrs[kAXDescriptionAttribute] as? String) ?? ""
             let label = !title.isEmpty ? title : desc
-            let value = isSecure ? nil : (copyAttr(el, kAXValueAttribute) as? String)
-            let isEnabled = (copyAttr(el, kAXEnabledAttribute) as? Bool) ?? true
+            let isEnabled = (attrs[kAXEnabledAttribute] as? Bool) ?? true
 
-            var settable = DarwinBoolean(false)
-            let isSettable = !isSecure && (AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue)
+            let value: String?
+            let isSettable: Bool
+            if isSecure || Self.containerOnlyRoles.contains(role) {
+                value = nil
+                isSettable = false
+            } else {
+                value = copyAttr(el, kAXValueAttribute) as? String
+                var settable = DarwinBoolean(false)
+                isSettable = AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue
+            }
 
             var actionNamesRef: CFArray?
             let actions: [String]
@@ -585,7 +613,7 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
             ))
 
             if depth < limits.maxDepth,
-               let children = copyAttr(el, kAXChildrenAttribute) as? [AXUIElement] {
+               let children = attrs[kAXChildrenAttribute] as? [AXUIElement] {
                 for child in children {
                     queue.append((child, depth + 1))
                 }
@@ -649,6 +677,32 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
     private func copyAttr(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+
+    /// Reads multiple Accessibility attributes in a single Mach IPC round-trip.
+    private func copyMultipleAttrs(_ element: AXUIElement, _ names: [String]) -> [String: CFTypeRef] {
+        var valuesRef: CFArray?
+        let err = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &valuesRef)
+        guard err == .success, let arr = valuesRef as? [AnyObject], arr.count == names.count else {
+            // Fallback to individual reads if the target app rejects batched calls.
+            var dict: [String: CFTypeRef] = [:]
+            for name in names {
+                if let val = copyAttr(element, name) {
+                    dict[name] = val
+                }
+            }
+            return dict
+        }
+        var dict: [String: CFTypeRef] = [:]
+        for (idx, name) in names.enumerated() {
+            let item = arr[idx] as CFTypeRef
+            if CFGetTypeID(item) == AXValueGetTypeID(),
+               AXValueGetType(item as! AXValue) == .axError {
+                continue
+            }
+            dict[name] = item
+        }
+        return dict
     }
 
     /// Reads the process start timestamp from the kernel (`KERN_PROC_PID`) when

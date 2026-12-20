@@ -76,7 +76,9 @@ public actor CodexAdapter: AgentBackend {
             args += ["-s", sandbox]
         }
 
-        if !session.profile.isCLIDefault {
+        if session.profile.isCLIDefault {
+            args += ["-c", #"model_reasoning_effort="low""#]
+        } else {
             let wireAPI = session.profile.protocolKind == .openAIResponses ? "responses" : "chat"
             args += [
                 "-c", "model_provider=\"freejump\"",

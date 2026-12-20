@@ -31,6 +31,8 @@ public actor ClaudeCodeAdapter: AgentBackend {
         return AgentProbeResult(status: desc.status, executablePath: desc.executablePath, version: desc.version)
     }
 
+    public static let fastDesktopSystemPrompt = "You are FreeJump, a fast macOS desktop assistant. Reply concisely and act directly. When asked to inspect or control macOS apps or windows, prefer the attached FreeJump MCP tools (list_scoped_windows, read_window, focus_window, press, set_value) instead of slow shell scripts. Do not narrate long plans for simple requests."
+
     public static func buildArguments(for session: AgentSessionConfig, mcpConfigJSON: String? = nil) -> [String] {
         if session.profile.isCLIDefault {
             var args = [
@@ -39,22 +41,39 @@ public actor ClaudeCodeAdapter: AgentBackend {
                 "--output-format", "stream-json",
                 "--verbose",
                 "--include-partial-messages",
+                "--safe-mode",
+                "--disable-slash-commands",
+                "--effort", "low",
+                "--settings", #"{"alwaysThinkingEnabled":false}"#,
                 "--no-chrome",
-                "--no-session-persistence"
+                "--no-session-persistence",
+                "--system-prompt", Self.fastDesktopSystemPrompt
             ]
             if !session.profile.model.isEmpty {
                 args += ["--model", session.profile.model]
             }
             switch session.profile.permissionMode {
             case .readOnly:
-                args += ["--permission-mode", "plan", "--disallowedTools", "Edit,Write,MultiEdit,Bash"]
+                args += [
+                    "--tools", "Read,Glob,Grep",
+                    "--permission-mode", "plan",
+                    "--disallowedTools", "Edit,Write,MultiEdit,Bash"
+                ]
             case .ask:
-                args += ["--permission-mode", "default"]
+                args += [
+                    "--tools", "Bash,Read,Edit,Write,Glob,Grep",
+                    "--permission-mode", "default"
+                ]
             case .auto:
-                args += ["--permission-mode", "acceptEdits"]
+                args += [
+                    "--tools", "Bash,Read,Edit,Write,Glob,Grep",
+                    "--permission-mode", "acceptEdits"
+                ]
             }
             if let mcpConfigJSON {
-                args += ["--mcp-config", mcpConfigJSON]
+                args += ["--strict-mcp-config", "--mcp-config", mcpConfigJSON]
+            } else {
+                args += ["--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#]
             }
             return args
         }
@@ -109,6 +128,7 @@ public actor ClaudeCodeAdapter: AgentBackend {
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = ChildEnvironmentBuilder.buildPATH(executablePath: session.executablePath)
             env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+            env["MAX_THINKING_TOKENS"] = "0"
             return env
         }
         var env: [String: String] = [

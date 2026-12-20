@@ -408,9 +408,16 @@ final class ChatWindowModel: ObservableObject {
 
             let backend = makeBackendIfNeeded(for: selectedAgentKind)
             var mcpConfig: MCPServerConfig? = nil
-            if selectedAgentKind.defaultCapabilities.mcp && !selectedWindowRefs.isEmpty,
+            if selectedAgentKind.defaultCapabilities.mcp && windowScope.isTrusted,
                let helperPath = Self.locateMCPHelper(),
                let executor = actionExecutor {
+                if selectedWindowRefs.isEmpty {
+                    // Auto-scope all non-blocked visible windows for Floating Pill usage;
+                    // secure apps (1Password, Keychain Access, Passwords, Bitwarden) remain strictly excluded,
+                    // and every mutating action still requires explicit native one-use approval.
+                    let discovered = windowScope.refreshAvailableWindows()
+                    windowScope.setScopedWindows(discovered.map(\.windowRef))
+                }
                 if mcpBridge == nil {
                     let bridge = MCPBridgeServer { name, args in
                         await executor.executeTool(name: name, arguments: args)
