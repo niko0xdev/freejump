@@ -1,5 +1,6 @@
 #!/bin/sh
 # Build, sign, optionally notarize, and package FreeJump.app into a macOS DMG.
+# Supports FREEJUMP_ARCH=arm64|x86_64|universal (defaults to host architecture).
 # By default, requires a valid "Developer ID Application: ..." signing identity
 # in the macOS Keychain. Pass --allow-adhoc only for local preview DMGs.
 set -eu
@@ -29,7 +30,7 @@ done
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 out=${1:-"$root/dist"}
 version=${2:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$root/Resources/Info.plist")}
-arch=$(uname -m)
+arch=${FREEJUMP_ARCH:-$(uname -m)}
 
 identity=${FREEJUMP_SIGN_IDENTITY:-}
 if [ -z "$identity" ] || [ "$identity" = "auto" ]; then
@@ -72,7 +73,7 @@ stage="$work/stage"
 dmg_root="$work/dmg"
 mkdir -p "$stage" "$dmg_root"
 
-FREEJUMP_SIGN_IDENTITY="$identity" sh "$root/scripts/bundle.sh" "$stage"
+FREEJUMP_ARCH="$arch" FREEJUMP_SIGN_IDENTITY="$identity" sh "$root/scripts/bundle.sh" "$stage"
 codesign --verify --deep --strict --verbose=2 "$stage/FreeJump.app"
 
 /bin/cp -R "$stage/FreeJump.app" "$dmg_root/FreeJump.app"
@@ -89,7 +90,7 @@ dmg_path="$out/$dmg_name"
 rm -f "$dmg_path"
 
 /usr/bin/hdiutil create \
-    -volname "FreeJump $version" \
+    -volname "FreeJump $version ($arch)" \
     -srcfolder "$dmg_root" \
     -ov \
     -format UDZO \
@@ -110,6 +111,12 @@ if [ "$identity" != "-" ]; then
 fi
 
 /usr/bin/hdiutil verify "$dmg_path"
-(cd "$out" && shasum -a 256 "$dmg_name" > SHA256SUMS.txt)
+(
+    cd "$out"
+    rm -f SHA256SUMS.txt
+    for f in $(ls -1 "FreeJump-${version}-"*.dmg 2>/dev/null | sort); do
+        shasum -a 256 "$f" >> SHA256SUMS.txt
+    done
+)
 cat "$out/SHA256SUMS.txt"
 printf '%s\n' "$dmg_path"

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Compile, assemble, and verify a local macOS bundle containing FreeJump and
-# FreeJumpMCP. Does not launch, install, create identities/profiles, or notarize.
+# FreeJumpMCP. Supports FREEJUMP_ARCH=arm64|x86_64|universal (defaults to host).
+# Does not launch, install, create identities/profiles, or notarize.
 set -eu
 if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
     echo "Usage: sh scripts/bundle.sh EXISTING_OUTPUT_DIRECTORY" >&2
@@ -13,12 +14,35 @@ if [ -e "$dest" ] || [ -L "$dest" ]; then
     echo "Refusing to overwrite existing FreeJump.app" >&2
     exit 2
 fi
+
+arch=${FREEJUMP_ARCH:-$(uname -m)}
+case "$arch" in
+    arm64)
+        expected_archs="arm64"
+        set -- --arch arm64
+        ;;
+    x86_64)
+        expected_archs="x86_64"
+        set -- --arch x86_64
+        ;;
+    universal)
+        expected_archs="x86_64 arm64"
+        set -- --arch arm64 --arch x86_64
+        ;;
+    *)
+        echo "Unsupported FREEJUMP_ARCH='$arch' (expected arm64, x86_64, or universal)." >&2
+        exit 2
+        ;;
+esac
+
 work=$(mktemp -d "$out/.freejump-build.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT HUP INT TERM
 scratch="$work/swift"
-swift build --package-path "$root" --scratch-path "$scratch" --configuration release --product FreeJump
-swift build --package-path "$root" --scratch-path "$scratch" --configuration release --product FreeJumpMCP
-bin=$(swift build --package-path "$root" --scratch-path "$scratch" -c release --show-bin-path)
+
+swift build --package-path "$root" --scratch-path "$scratch" --configuration release "$@" --product FreeJump
+swift build --package-path "$root" --scratch-path "$scratch" --configuration release "$@" --product FreeJumpMCP
+bin=$(swift build --package-path "$root" --scratch-path "$scratch" -c release "$@" --show-bin-path)
+
 temp="$work/FreeJump.app"
 mkdir -p "$temp/Contents/MacOS" "$temp/Contents/Resources"
 /bin/cp "$root/Resources/Info.plist" "$temp/Contents/Info.plist"
@@ -29,6 +53,25 @@ mkdir -p "$temp/Contents/MacOS" "$temp/Contents/Resources"
 if [ -d "$bin/FreeJump_FreeJumpApp.bundle" ]; then
     /bin/cp -R "$bin/FreeJump_FreeJumpApp.bundle" "$temp/Contents/Resources/FreeJump_FreeJumpApp.bundle"
 fi
+
+app_archs=$(/usr/bin/lipo -archs "$temp/Contents/MacOS/FreeJump")
+mcp_archs=$(/usr/bin/lipo -archs "$temp/Contents/MacOS/FreeJumpMCP")
+echo "Built archs: FreeJump=[$app_archs] FreeJumpMCP=[$mcp_archs] (requested: $arch)"
+case "$arch" in
+    arm64|x86_64)
+        if [ "$app_archs" != "$expected_archs" ] || [ "$mcp_archs" != "$expected_archs" ]; then
+            echo "Architecture mismatch: expected $expected_archs" >&2
+            exit 1
+        fi
+        ;;
+    universal)
+        case " $app_archs " in *" arm64 "*) ;; *) echo "Missing arm64 slice in FreeJump" >&2; exit 1;; esac
+        case " $app_archs " in *" x86_64 "*) ;; *) echo "Missing x86_64 slice in FreeJump" >&2; exit 1;; esac
+        case " $mcp_archs " in *" arm64 "*) ;; *) echo "Missing arm64 slice in FreeJumpMCP" >&2; exit 1;; esac
+        case " $mcp_archs " in *" x86_64 "*) ;; *) echo "Missing x86_64 slice in FreeJumpMCP" >&2; exit 1;; esac
+        ;;
+esac
+
 /usr/bin/plutil -lint "$temp/Contents/Info.plist"
 
 identity=${FREEJUMP_SIGN_IDENTITY:--}

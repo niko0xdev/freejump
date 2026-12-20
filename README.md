@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.4.0"><img src="https://img.shields.io/badge/release-v0.4.0-E0B45A?style=flat-square" alt="Release v0.4.0" /></a>
-  <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-25252A?style=flat-square" alt="macOS 14+ Apple Silicon" />
+  <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-516074?style=flat-square" alt="License Apache-2.0" /></a>
@@ -37,7 +37,7 @@
 - **Skydive-grade floating pill (`320×40`)** — Summon or hide anywhere with **`⌥ Space`**, drag to any screen corner (position saved), auto-wrapping growing input, live inline Markdown/tool status while running, and a quiet result whisper that dims after 30 seconds and auto-dismisses after 2 minutes.
 - **Fast by default** — Lean CLI invocation (`--safe-mode`, `--disable-slash-commands`, `--effort low`, thinking disabled for quick desktop tasks), warm persistent `FreeJumpMCP` sessions, and batched Accessibility IPC reads (`AXUIElementCopyMultipleAttributeValues`).
 - **Strict local-first Mac safety** — An unprivileged `FreeJumpMCP` stdio helper talks to `FreeJump.app` over a per-session `0600` Unix socket. Secure apps (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`) are never offered, `AXSecureTextField` values are never read or written, and every mutating action requires a native **one-use confirmation** (default **Deny**; Return never approves).
-- **Native macOS, tiny footprint** — Built with Swift, SwiftUI, and AppKit. The signed & notarized Apple Silicon DMG is **~2.9 MB**.
+- **Native macOS, tiny footprint** — Built with Swift, SwiftUI, and AppKit. Separate signed & notarized DMGs for **Apple Silicon (`arm64`)** and **Intel (`x86_64`)** (~2.9 MB each).
 
 ## Meet Glide
 
@@ -50,7 +50,9 @@
 
 ## Quick Start
 
-1. **Download** [`FreeJump-0.4.0-arm64.dmg`](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**.
+1. **Download** from [GitHub Releases (`v0.4.0`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
+   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.4.0-arm64.dmg`
+   - **Intel Mac (`x86_64`)**: `FreeJump-0.4.0-x86_64.dmg`
    ```sh
    # Optional: verify download checksum
    shasum -a 256 -c SHA256SUMS.txt
@@ -58,7 +60,7 @@
 2. **Launch &amp; summon** — Press **`⌥ Space`** (or click **Glide** in the menu bar) to toggle the floating pill. Switch your default agent anytime in **Settings → Agents**.
 3. **Enable Mac control (optional)** — Open **Settings → Permissions** and use the built-in drag-and-drop helper to grant Accessibility. See [docs/PERMISSIONS.md](docs/PERMISSIONS.md) for every permission FreeJump checks.
 
-> **Requirements:** macOS 14.0 (Sonoma) or later on Apple Silicon (`arm64`), and at least one supported agent CLI installed locally.
+> **Requirements:** macOS 14.0 (Sonoma) or later on Apple Silicon (`arm64`) or Intel (`x86_64`), and at least one supported agent CLI installed locally.
 
 ## Supported Agent CLIs
 
@@ -115,9 +117,10 @@ mkdir -p dist
 sh scripts/bundle.sh dist
 open dist/FreeJump.app
 
-# Build, Developer ID-sign, Apple-notarize, staple, and checksum a release DMG
-FREEJUMP_NOTARY_PROFILE=freejump-notary sh scripts/release-dmg.sh dist
-# (Without a Developer ID certificate, pass --allow-adhoc for a local preview DMG.)
+# Build, Developer ID-sign, Apple-notarize, staple, and checksum release DMGs
+FREEJUMP_ARCH=arm64 FREEJUMP_NOTARY_PROFILE=freejump-notary sh scripts/release-dmg.sh dist
+FREEJUMP_ARCH=x86_64 FREEJUMP_NOTARY_PROFILE=freejump-notary sh scripts/release-dmg.sh dist
+# (Also supports FREEJUMP_ARCH=universal; pass --allow-adhoc for local preview DMGs.)
 ```
 
 ### Localisation

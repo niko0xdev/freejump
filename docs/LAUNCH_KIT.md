@@ -7,7 +7,7 @@ Ready-to-copy launch copy and checklist for taking [`niko0xdev/freejump`](https:
 ## 1. Pre-Public GitHub Checklist
 
 - [ ] Upload `docs/assets/social-preview.png` (`1280×640`) in **GitHub Repo → Settings → General → Social preview**.
-- [ ] Verify release [`v0.4.0`](https://github.com/niko0xdev/freejump/releases/tag/v0.4.0) contains `FreeJump-0.4.0-arm64.dmg` (`2.9 MB`, notarized) and `SHA256SUMS.txt`.
+- [ ] Verify release [`v0.4.0`](https://github.com/niko0xdev/freejump/releases/tag/v0.4.0) contains `FreeJump-0.4.0-arm64.dmg`, `FreeJump-0.4.0-x86_64.dmg` (both notarized), and `SHA256SUMS.txt`.
 - [ ] Enable **Private vulnerability reporting** in **Settings → Security → Code security and analysis**.
 - [ ] *(Optional)* Enable **Discussions** for Q&A and agent compatibility feedback.
 - [ ] Check `git status` is clean, no private files or credentials exist in history.

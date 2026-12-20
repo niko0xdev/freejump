@@ -18,7 +18,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build, sign, and package FreeJump DMG
+      - name: Build, sign, and package FreeJump DMGs (arm64 + x86_64)
         env:
           FREEJUMP_SIGN_IDENTITY: ${{ secrets.FREEJUMP_SIGN_IDENTITY }}
         run: |
@@ -26,10 +26,12 @@ jobs:
           version="${version#v}"
           mkdir -p dist
           if [ -z "${FREEJUMP_SIGN_IDENTITY:-}" ]; then
-            echo "No Developer ID identity provided; building ad-hoc signed preview DMG (not notarized)."
-            sh scripts/release-dmg.sh --allow-adhoc dist "$version"
+            echo "No Developer ID identity provided; building ad-hoc signed preview DMGs (not notarized)."
+            FREEJUMP_ARCH=arm64 sh scripts/release-dmg.sh --allow-adhoc dist "$version"
+            FREEJUMP_ARCH=x86_64 sh scripts/release-dmg.sh --allow-adhoc dist "$version"
           else
-            sh scripts/release-dmg.sh dist "$version"
+            FREEJUMP_ARCH=arm64 sh scripts/release-dmg.sh dist "$version"
+            FREEJUMP_ARCH=x86_64 sh scripts/release-dmg.sh dist "$version"
           fi
           cat dist/SHA256SUMS.txt
 
@@ -41,6 +43,7 @@ jobs:
           version="${version#v}"
           gh release create "${{ inputs.tag }}" \
             "dist/FreeJump-${version}-arm64.dmg" \
+            "dist/FreeJump-${version}-x86_64.dmg" \
             "dist/SHA256SUMS.txt" \
             --title "FreeJump ${{ inputs.tag }}" \
-            --notes "FreeJump ${{ inputs.tag }} macOS DMG. Verify SHA-256 with \`shasum -a 256 -c SHA256SUMS.txt\`."
+            --notes "FreeJump ${{ inputs.tag }} macOS DMGs (Apple Silicon \`arm64\` and Intel \`x86_64\`). Verify SHA-256 with \`shasum -a 256 -c SHA256SUMS.txt\`."

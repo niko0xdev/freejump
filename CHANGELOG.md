@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.4.0] - 2026-12-20
 
-First signed and Apple-notarized public release of FreeJump for macOS (Apple Silicon `arm64`).
+First signed and Apple-notarized public release of FreeJump for macOS (**Apple Silicon `arm64`** and **Intel `x86_64`**).
 
 ### Added
 - **Skydive-aligned floating pill (`320×40`)**: Global **`⌥ Space`** Carbon hotkey (no Input Monitoring required), AppKit drag-to-move with saved position (`acceptsFirstMouse`), auto-wrapping growing input (`28pt`–`140pt`), live single-line running status, and a quiet completed result whisper (dims after 30 s, auto-dismisses after 2 min, pauses on hover).
@@ -16,7 +16,7 @@ First signed and Apple-notarized public release of FreeJump for macOS (Apple Sil
 - **Drag-and-drop macOS permission helper**: Floating helper window (`PermissionSetupView`) that stays beside System Settings so users can drag `FreeJump.app` directly into Privacy & Security lists, with live status polling and Relaunch button.
 - **Clean 3-tab Settings & standalone Doctor window**: Consolidated `Agents`, `Permissions`, and `General` (with `SMAppService.mainApp` Open at login).
 - **Bilingual localisation**: Full English (`en`) and Vietnamese (`vi`) String Catalog (`184` keys).
-- **Signed & notarized DMG release pipeline**: `scripts/release-dmg.sh` builds, Developer ID-signs with Hardened Runtime & timestamp, submits to Apple `notarytool`, staples the ticket, verifies with `hdiutil`, and writes `SHA256SUMS.txt`.
+- **Signed & notarized DMG release pipeline**: `scripts/bundle.sh` and `scripts/release-dmg.sh` support `FREEJUMP_ARCH=arm64|x86_64|universal`, Developer ID signing with Hardened Runtime & timestamp, Apple `notarytool` submission & stapling, `hdiutil` verification, and combined `SHA256SUMS.txt`.
 - **Open-source documentation & launch kit**: `README.md`, `CHANGELOG.md`, `docs/ARCHITECTURE.md`, `docs/PERMISSIONS.md`, `docs/LAUNCH_KIT.md`, and `1280×640` GitHub social preview banner.
 
 ### Fixed
