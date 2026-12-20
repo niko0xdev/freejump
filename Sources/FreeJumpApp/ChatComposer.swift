@@ -1,0 +1,76 @@
+import AppKit
+import SwiftUI
+
+/// Own keyboard interception at the NSTextView boundary, after the input
+/// manager has a chance to finish a marked (IME composition) string.
+struct ChatComposer: NSViewRepresentable {
+    @Binding var draft: String
+    let onSend: () -> Void
+
+    func makeCoordinator() -> Bridge { Bridge(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        let view = Editor(frame: scroll.contentView.bounds)
+        view.isRichText = false
+        view.allowsUndo = true
+        view.isVerticallyResizable = true
+        view.isHorizontallyResizable = false
+        view.autoresizingMask = [.width]
+        view.textContainer?.widthTracksTextView = true
+        view.textContainerInset = NSSize(width: 10, height: 9)
+        view.font = .preferredFont(forTextStyle: .body)
+        view.setAccessibilityLabel("Soạn tin nhắn")
+        view.delegate = context.coordinator
+        view.string = draft
+        view.onSend = { [weak owner = context.coordinator] in owner?.parent.onSend() }
+        scroll.documentView = view
+        return scroll
+    }
+
+    func updateNSView(_ nsView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let view = nsView.documentView as? Editor,
+              view.string != draft, !view.hasMarkedText() else { return }
+        view.string = draft
+    }
+
+    final class Bridge: NSObject, NSTextViewDelegate {
+        var parent: ChatComposer
+        init(_ parent: ChatComposer) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let editor = notification.object as? Editor, !editor.hasMarkedText() else { return }
+            parent.draft = editor.string
+        }
+    }
+
+    final class Editor: NSTextView {
+        var onSend: (() -> Void)?
+        private var suppressSubmit = false
+        private var newlineModifiers: NSEvent.ModifierFlags = []
+
+        override func keyDown(with event: NSEvent) {
+            suppressSubmit = hasMarkedText()
+            defer { suppressSubmit = false }
+            newlineModifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            defer { newlineModifiers = [] }
+            super.keyDown(with: event)
+        }
+
+        override func doCommand(by selector: Selector) {
+            if selector == #selector(insertNewline(_:)), !hasMarkedText(), !suppressSubmit,
+               let event = NSApp.currentEvent, event.type == .keyDown,
+               !newlineModifiers.contains(.shift), !newlineModifiers.contains(.option),
+               !newlineModifiers.contains(.control) {
+                if let bridge = delegate as? Bridge { bridge.parent.draft = string }
+                onSend?()
+                return
+            }
+            super.doCommand(by: selector)
+        }
+    }
+}
