@@ -76,7 +76,8 @@ struct FreeJumpApp: App {
                 Task { await model.terminateAfterStopping() }
             }
         } label: {
-            Label("FreeJump", systemImage: "arrow.up.right.square")
+            Image(nsImage: FreeJumpBrandIcon.menuBarTemplateImage())
+                .accessibilityLabel("FreeJump")
                 .onAppear {
                     appDelegate.onLaunch = {
                         launcher.startIfNeeded(

@@ -85,7 +85,71 @@ enum FJAppearance: String, CaseIterable, Identifiable {
     }
 }
 
-/// Minimal geometric FreeJump mark matching Figma `brand/FreeJump mark`.
+/// Normalized upward jump arc matching `scripts/render-icon.swift` and Figma `4:86`
+/// (SwiftUI top-left origin: `y = 1 - appKitY`).
+struct FreeJumpArcShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * w, y: rect.minY + (1.0 - y) * h)
+        }
+        var path = Path()
+        path.move(to: pt(0.24, 0.30))
+        path.addCurve(
+            to: pt(0.76, 0.70),
+            control1: pt(0.31, 0.64),
+            control2: pt(0.54, 0.72)
+        )
+        path.move(to: pt(0.56, 0.78))
+        path.addLine(to: pt(0.76, 0.70))
+        path.addLine(to: pt(0.68, 0.49))
+        return path
+    }
+}
+
+/// Generates crisp monochrome template icons for the macOS menu bar.
+enum FreeJumpBrandIcon {
+    static func menuBarTemplateImage(side: CGFloat = 18) -> NSImage {
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            let s = rect.width
+            let lineWidth = max(1.65, s * 0.115)
+
+            let arc = NSBezierPath()
+            arc.move(to: NSPoint(x: s * 0.18, y: s * 0.25))
+            arc.curve(
+                to: NSPoint(x: s * 0.80, y: s * 0.74),
+                controlPoint1: NSPoint(x: s * 0.27, y: s * 0.68),
+                controlPoint2: NSPoint(x: s * 0.55, y: s * 0.77)
+            )
+            arc.move(to: NSPoint(x: s * 0.57, y: s * 0.84))
+            arc.line(to: NSPoint(x: s * 0.80, y: s * 0.74))
+            arc.line(to: NSPoint(x: s * 0.71, y: s * 0.49))
+            arc.lineWidth = lineWidth
+            arc.lineCapStyle = .round
+            arc.lineJoinStyle = .round
+
+            NSColor.black.setStroke()
+            arc.stroke()
+
+            let dotR = s * 0.072
+            let dotRect = NSRect(
+                x: s * 0.17 - dotR,
+                y: s * 0.14 - dotR,
+                width: dotR * 2,
+                height: dotR * 2
+            )
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}
+
+/// Minimal geometric FreeJump mark matching Figma `brand/FreeJump mark` (`4:86`)
+/// and the macOS app icon (`Resources/FreeJump.icns`).
 struct FreeJumpBrandMark: View {
     var size: CGFloat = 20
 
@@ -93,9 +157,20 @@ struct FreeJumpBrandMark: View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
                 .fill(FJTheme.accentDefault)
-            Image(systemName: "arrow.up.right")
-                .font(.system(size: size * 0.54, weight: .bold))
-                .foregroundStyle(FJTheme.accentOn)
+            FreeJumpArcShape()
+                .stroke(
+                    FJTheme.accentOn,
+                    style: StrokeStyle(lineWidth: max(1.6, size * 0.11), lineCap: .round, lineJoin: .round)
+                )
+            if size >= 20 {
+                GeometryReader { geo in
+                    let dotSize = max(2.2, size * 0.11)
+                    Circle()
+                        .fill(FJTheme.statusLive)
+                        .frame(width: dotSize, height: dotSize)
+                        .position(x: geo.size.width * 0.24, y: geo.size.height * 0.80)
+                }
+            }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
