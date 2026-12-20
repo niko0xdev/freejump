@@ -1,6 +1,22 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "accessibility.approval_card": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac action confirmation required"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cần xác nhận thao tác trên Mac"
+          }
+        }
+      }
+    },
     "accessibility.composer": {
       "localizations": {
         "en": {
@@ -33,34 +49,34 @@
         }
       }
     },
-    "accessibility.approval_card": {
+    "action.add_folder": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac action confirmation required"
+            "value": "Add folder"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cần xác nhận thao tác trên Mac"
+            "value": "Thêm thư mục"
           }
         }
       }
     },
-    "action.approve_once": {
+    "action.add_profile": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approve once"
+            "value": "Add profile"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Xác nhận một lần"
+            "value": "Thêm cấu hình"
           }
         }
       }
@@ -81,6 +97,134 @@
         }
       }
     },
+    "action.approve_once": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve once"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xác nhận một lần"
+          }
+        }
+      }
+    },
+    "action.cancel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hủy"
+          }
+        }
+      }
+    },
+    "action.check_reachability": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check reachability"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kiểm tra kết nối"
+          }
+        }
+      }
+    },
+    "action.choose_workspace": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose folder…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chọn thư mục…"
+          }
+        }
+      }
+    },
+    "action.close": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đóng"
+          }
+        }
+      }
+    },
+    "action.collapse_panel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thu gọn"
+          }
+        }
+      }
+    },
+    "action.copy_diagnostics": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy redacted diagnostics"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sao chép chẩn đoán đã ẩn bí mật"
+          }
+        }
+      }
+    },
+    "action.delete": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa"
+          }
+        }
+      }
+    },
     "action.deny": {
       "localizations": {
         "en": {
@@ -97,6 +241,281 @@
         }
       }
     },
+    "action.dismiss": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đóng"
+          }
+        }
+      }
+    },
+    "action.doctor": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doctor"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kiểm tra hệ thống"
+          }
+        }
+      }
+    },
+    "action.done": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xong"
+          }
+        }
+      }
+    },
+    "action.drag_bar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag to move"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kéo để di chuyển"
+          }
+        }
+      }
+    },
+    "action.expand": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open chat window"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở cửa sổ chat"
+          }
+        }
+      }
+    },
+    "action.hide_panel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide composer"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ẩn composer"
+          }
+        }
+      }
+    },
+    "action.jump_to_tail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jump to latest"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xuống tin cuối"
+          }
+        }
+      }
+    },
+    "action.mac_scope": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac scope"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cửa sổ Mac"
+          }
+        }
+      }
+    },
+    "action.new_chat": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New chat"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat mới"
+          }
+        }
+      }
+    },
+    "action.open_settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở Cài đặt"
+          }
+        }
+      }
+    },
+    "action.pin": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin on top"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ghim nổi trên cùng"
+          }
+        }
+      }
+    },
+    "action.quit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit FreeJump"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thoát FreeJump"
+          }
+        }
+      }
+    },
+    "action.recheck": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Re-check"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kiểm tra lại"
+          }
+        }
+      }
+    },
+    "action.refresh_windows": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh windows"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Làm mới cửa sổ"
+          }
+        }
+      }
+    },
+    "action.request": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yêu cầu quyền"
+          }
+        }
+      }
+    },
+    "action.reset_position": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset pill position"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đặt lại vị trí thanh nổi"
+          }
+        }
+      }
+    },
+    "action.save": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lưu"
+          }
+        }
+      }
+    },
     "action.send": {
       "localizations": {
         "en": {
@@ -109,6 +528,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gửi"
+          }
+        }
+      }
+    },
+    "action.set_default": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set default"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đặt mặc định"
+          }
+        }
+      }
+    },
+    "action.settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cài đặt"
           }
         }
       }
@@ -145,258 +596,194 @@
         }
       }
     },
-    "action.new_chat": {
+    "action.toggle_composer": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New chat"
+            "value": "Show / Hide Composer"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chat mới"
+            "value": "Hiện / Ẩn Composer"
           }
         }
       }
     },
-    "action.cancel": {
+    "action.toggle_drawer": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cancel"
+            "value": "Show controls"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hủy"
+            "value": "Hiện tuỳ chọn"
           }
         }
       }
     },
-    "action.save": {
+    "action.unpin": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save"
+            "value": "Unpin (auto-hide on blur)"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lưu"
+            "value": "Bỏ ghim (tự ẩn khi rời cửa sổ)"
           }
         }
       }
     },
-    "action.delete": {
+    "appearance.dark": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete"
+            "value": "Dark"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Xóa"
+            "value": "Tối"
           }
         }
       }
     },
-    "action.add_profile": {
+    "appearance.light": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add profile"
+            "value": "Light"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thêm cấu hình"
+            "value": "Sáng"
           }
         }
       }
     },
-    "action.choose_workspace": {
+    "appearance.system": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose folder…"
+            "value": "System"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chọn thư mục…"
+            "value": "Hệ thống"
           }
         }
       }
     },
-    "action.refresh_windows": {
+    "doctor.all_ready_title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Refresh windows"
+            "value": "Everything is ready"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Làm mới cửa sổ"
+            "value": "Mọi thứ đã sẵn sàng"
           }
         }
       }
     },
-    "action.mac_scope": {
+    "doctor.attention_title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac scope"
+            "value": "%d item(s) before you start"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cửa sổ Mac"
+            "value": "%d mục cần kiểm tra trước khi bắt đầu"
           }
         }
       }
     },
-    "action.doctor": {
+    "doctor.connected_ms": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Doctor"
+            "value": "Connected · %d ms"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kiểm tra hệ thống"
+            "value": "Đã kết nối · %d ms"
           }
         }
       }
     },
-    "action.settings": {
+    "doctor.copied": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Settings"
+            "value": "Copied."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cài đặt"
+            "value": "Đã sao chép."
           }
         }
       }
     },
-    "action.expand": {
+    "doctor.subtitle_local": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open chat window"
+            "value": "Checks run on this Mac only."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mở cửa sổ chat"
+            "value": "Kiểm tra chỉ chạy cục bộ trên máy Mac này."
           }
         }
       }
     },
-    "action.quit": {
+    "doctor.unreachable": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quit FreeJump"
+            "value": "Unreachable"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thoát FreeJump"
-          }
-        }
-      }
-    },
-    "action.jump_to_tail": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jump to latest"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Xuống tin cuối"
-          }
-        }
-      }
-    },
-    "action.check_reachability": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check reachability"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kiểm tra kết nối"
-          }
-        }
-      }
-    },
-    "action.copy_diagnostics": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy redacted diagnostics"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sao chép chẩn đoán đã ẩn bí mật"
-          }
-        }
-      }
-    },
-    "action.done": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Done"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Xong"
+            "value": "Không kết nối được"
           }
         }
       }
@@ -417,6 +804,454 @@
         }
       }
     },
+    "label.ax_not_granted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accessibility permission is off. Enable FreeJump in System Settings → Privacy & Security → Accessibility."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa cấp quyền Accessibility. Bật FreeJump trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng."
+          }
+        }
+      }
+    },
+    "label.cli_default": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CLI default"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mặc định CLI"
+          }
+        }
+      }
+    },
+    "label.composer_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return to send · Shift–Return for newline"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return để gửi · Shift–Return xuống dòng"
+          }
+        }
+      }
+    },
+    "label.composer_placeholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask your agent…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập yêu cầu cho agent…"
+          }
+        }
+      }
+    },
+    "label.confirm_clear_draft": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard draft and start a new chat?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bỏ bản nháp để mở chat mới?"
+          }
+        }
+      }
+    },
+    "label.confirm_mac_action": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Mac action"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xác nhận thao tác trên Mac"
+          }
+        }
+      }
+    },
+    "label.default": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mặc định"
+          }
+        }
+      }
+    },
+    "label.discard_and_new": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard draft & start new chat"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bỏ bản nháp và mở chat mới"
+          }
+        }
+      }
+    },
+    "label.doctor_cost_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reachability check sends a minimal request to your router (may incur cost)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kiểm tra kết nối gửi một yêu cầu nhỏ đến router (có thể phát sinh chi phí)."
+          }
+        }
+      }
+    },
+    "label.doctor_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never displays secrets, prompts, or document contents."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không bao giờ hiển thị bí mật, prompt hay nội dung tài liệu."
+          }
+        }
+      }
+    },
+    "label.doctor_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doctor & Readiness"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kiểm tra & Sẵn sàng"
+          }
+        }
+      }
+    },
+    "label.empty_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick an agent, router profile, and workspace folder."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chọn agent, cấu hình router và thư mục làm việc."
+          }
+        }
+      }
+    },
+    "label.empty_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready to work with your agent"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sẵn sàng làm việc cùng agent"
+          }
+        }
+      }
+    },
+    "label.field_auth": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auth mode"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kiểu xác thực"
+          }
+        }
+      }
+    },
+    "label.field_model": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model"
+          }
+        }
+      }
+    },
+    "label.field_name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên cấu hình"
+          }
+        }
+      }
+    },
+    "label.field_permission": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permission mode"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chế độ quyền"
+          }
+        }
+      }
+    },
+    "label.field_protocol": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Protocol"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giao thức"
+          }
+        }
+      }
+    },
+    "label.field_timeout": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timeout (s)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giới hạn thời gian (giây)"
+          }
+        }
+      }
+    },
+    "label.field_token": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Router token"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token router"
+          }
+        }
+      }
+    },
+    "label.field_url": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Base URL"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URL gốc"
+          }
+        }
+      }
+    },
+    "label.incompatible_protocol": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Incompatible with selected agent"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không tương thích với agent đã chọn"
+          }
+        }
+      }
+    },
+    "label.incomplete": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Incomplete"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa hoàn chỉnh"
+          }
+        }
+      }
+    },
+    "label.mcp_unsupported": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac control unavailable for this agent (MCP unsupported)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Điều khiển Mac không khả dụng cho agent này (không hỗ trợ MCP)."
+          }
+        }
+      }
+    },
+    "label.no_profile": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No router configured"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa cấu hình router"
+          }
+        }
+      }
+    },
+    "label.no_workspace": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No folder selected"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa chọn thư mục"
+          }
+        }
+      }
+    },
+    "label.now": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Now"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện tại"
+          }
+        }
+      }
+    },
+    "label.permission_request": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permission request"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yêu cầu quyền"
+          }
+        }
+      }
+    },
     "label.profile": {
       "localizations": {
         "en": {
@@ -433,34 +1268,50 @@
         }
       }
     },
-    "label.workspace": {
+    "label.router_subtitle": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Workspace"
+            "value": "HTTPS anywhere, or HTTP on loopback hosts only. Secrets stay in Keychain."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thư mục"
+            "value": "HTTPS cho mọi máy chủ, HTTP chỉ cho localhost/loopback. Bí mật lưu trong Keychain."
           }
         }
       }
     },
-    "label.you": {
+    "label.router_title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You"
+            "value": "Router Profiles"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bạn"
+            "value": "Cấu hình Router"
+          }
+        }
+      }
+    },
+    "label.scoped_windows_count": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d window(s)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d cửa sổ"
           }
         }
       }
@@ -513,166 +1364,6 @@
         }
       }
     },
-    "label.permission_request": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Permission request"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Yêu cầu quyền"
-          }
-        }
-      }
-    },
-    "label.incomplete": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Incomplete"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chưa hoàn chỉnh"
-          }
-        }
-      }
-    },
-    "label.now": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Now"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hiện tại"
-          }
-        }
-      }
-    },
-    "label.no_profile": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No router configured"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chưa cấu hình router"
-          }
-        }
-      }
-    },
-    "label.no_workspace": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No folder selected"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chưa chọn thư mục"
-          }
-        }
-      }
-    },
-    "label.mcp_unsupported": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac control unavailable for this agent (MCP unsupported)."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Điều khiển Mac không khả dụng cho agent này (không hỗ trợ MCP)."
-          }
-        }
-      }
-    },
-    "label.composer_placeholder": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask your agent…"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nhập yêu cầu cho agent…"
-          }
-        }
-      }
-    },
-    "label.composer_hint": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Return to send · Shift–Return for newline"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Return để gửi · Shift–Return xuống dòng"
-          }
-        }
-      }
-    },
-    "label.empty_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ready to work with your agent"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sẵn sàng làm việc cùng agent"
-          }
-        }
-      }
-    },
-    "label.empty_subtitle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pick an agent, router profile, and workspace folder."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chọn agent, cấu hình router và thư mục làm việc."
-          }
-        }
-      }
-    },
     "label.waiting": {
       "localizations": {
         "en": {
@@ -689,579 +1380,258 @@
         }
       }
     },
-    "label.confirm_mac_action": {
+    "label.workspace": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Confirm Mac action"
+            "value": "Workspace"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Xác nhận thao tác trên Mac"
+            "value": "Thư mục"
           }
         }
       }
     },
-    "label.confirm_clear_draft": {
+    "label.you": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Discard draft and start a new chat?"
+            "value": "You"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bỏ bản nháp để mở chat mới?"
+            "value": "Bạn"
           }
         }
       }
     },
-    "label.discard_and_new": {
+    "mac_confirm.action": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Discard draft & start new chat"
+            "value": "Action"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bỏ bản nháp và mở chat mới"
+            "value": "Thao tác"
           }
         }
       }
     },
-    "label.doctor_title": {
+    "mac_confirm.countdown": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Doctor & Readiness"
+            "value": "%d s · then denied"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kiểm tra & Sẵn sàng"
+            "value": "%d giây · sau đó từ chối"
           }
         }
       }
     },
-    "label.doctor_subtitle": {
+    "mac_confirm.element": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Never displays secrets, prompts, or document contents."
+            "value": "Element"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không bao giờ hiển thị bí mật, prompt hay nội dung tài liệu."
+            "value": "Thành phần"
           }
         }
       }
     },
-    "label.doctor_cost_note": {
+    "mac_confirm.footer": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reachability check sends a minimal request to your router (may incur cost)."
+            "value": "Requested by %@ · Return does not approve"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kiểm tra kết nối gửi một yêu cầu nhỏ đến router (có thể phát sinh chi phí)."
+            "value": "Yêu cầu bởi %@ · phím Return không xác nhận"
           }
         }
       }
     },
-    "label.router_title": {
+    "mac_confirm.title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Router Profiles"
+            "value": "Approve one Mac action"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cấu hình Router"
+            "value": "Xác nhận một thao tác trên Mac"
           }
         }
       }
     },
-    "label.router_subtitle": {
+    "mac_confirm.window": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "HTTPS anywhere, or HTTP on loopback hosts only. Secrets stay in Keychain."
+            "value": "Window"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "HTTPS cho mọi máy chủ, HTTP chỉ cho localhost/loopback. Bí mật lưu trong Keychain."
+            "value": "Cửa sổ"
           }
         }
       }
     },
-    "label.incompatible_protocol": {
+    "mac_perm.accessibility.desc": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Incompatible with selected agent"
+            "value": "Read scoped app windows and perform actions after your confirmation."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không tương thích với agent đã chọn"
+            "value": "Đọc cửa sổ ứng dụng đã chọn và thao tác sau khi bạn xác nhận."
           }
         }
       }
     },
-    "label.ax_not_granted": {
+    "mac_perm.accessibility.title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Accessibility permission is off. Enable FreeJump in System Settings → Privacy & Security → Accessibility."
+            "value": "Accessibility"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chưa cấp quyền Accessibility. Bật FreeJump trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng."
+            "value": "Trợ năng (Accessibility)"
           }
         }
       }
     },
-    "label.scoped_windows_count": {
+    "mac_perm.inputMonitoring.desc": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%d window(s)"
+            "value": "Detect global interrupt shortcuts such as Escape during active tasks."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "%d cửa sổ"
+            "value": "Phát hiện phím dừng khẩn cấp toàn cục như Escape khi đang chạy."
           }
         }
       }
     },
-    "label.field_name": {
+    "mac_perm.inputMonitoring.title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Name"
+            "value": "Input Monitoring"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tên cấu hình"
+            "value": "Giám sát nhập liệu (Input Monitoring)"
           }
         }
       }
     },
-    "label.field_protocol": {
+    "mac_perm.microphone.desc": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Protocol"
+            "value": "Optional voice commands (push-to-talk, planned for v2)."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Giao thức"
+            "value": "Lệnh giọng nói tuỳ chọn (nhấn để nói, dự kiến cho v2)."
           }
         }
       }
     },
-    "label.field_url": {
+    "mac_perm.microphone.title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Base URL"
+            "value": "Microphone"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "URL gốc"
+            "value": "Micrô (Microphone)"
           }
         }
       }
     },
-    "label.field_model": {
+    "mac_perm.screenRecording.desc": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Model"
+            "value": "Optional visual context when sharing your screen with an agent."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Model"
+            "value": "Ngữ cảnh hình ảnh tuỳ chọn khi chia sẻ màn hình cho agent."
           }
         }
       }
     },
-    "label.field_auth": {
+    "mac_perm.screenRecording.title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auth mode"
+            "value": "Screen Recording"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kiểu xác thực"
-          }
-        }
-      }
-    },
-    "label.field_token": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Router token"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Token router"
-          }
-        }
-      }
-    },
-    "label.field_permission": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Permission mode"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chế độ quyền"
-          }
-        }
-      }
-    },
-    "label.field_timeout": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Timeout (s)"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Giới hạn thời gian (giây)"
-          }
-        }
-      }
-    },
-    "status.ready": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ready"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sẵn sàng"
-          }
-        }
-      }
-    },
-    "status.completed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Completed."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hoàn tất lượt."
-          }
-        }
-      }
-    },
-    "status.stopped": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stopped."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đã dừng phiên trong FreeJump."
-          }
-        }
-      }
-    },
-    "status.stopping": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stopping…"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đang ngắt phiên…"
-          }
-        }
-      }
-    },
-    "status.connecting": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Starting agent…"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đang khởi chạy agent…"
-          }
-        }
-      }
-    },
-    "status.streaming": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Streaming response…"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đang trả lời…"
-          }
-        }
-      }
-    },
-    "status.thinking": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thinking…"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đang suy luận…"
-          }
-        }
-      }
-    },
-    "status.saved_profile": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved router profile. Not yet tested."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đã lưu cấu hình router. Chưa thử kết nối."
-          }
-        }
-      }
-    },
-    "status.missing_agent": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selected agent CLI is not installed. Check Doctor."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent đã chọn chưa được cài đặt. Mở Kiểm tra hệ thống."
-          }
-        }
-      }
-    },
-    "status.incompatible": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Router protocol is incompatible with the selected agent."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Giao thức router không tương thích với agent đã chọn."
-          }
-        }
-      }
-    },
-    "appearance.system": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "System"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hệ thống"
-          }
-        }
-      }
-    },
-    "appearance.light": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Light"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sáng"
-          }
-        }
-      }
-    },
-    "appearance.dark": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dark"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tối"
-          }
-        }
-      }
-    },
-    "panel.working": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Working"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đang chạy"
-          }
-        }
-      }
-    },
-    "panel.waiting": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for you"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chờ bạn duyệt"
-          }
-        }
-      }
-    },
-    "panel.placeholder_idle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask any agent to do something…"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nhập yêu cầu cho agent…"
-          }
-        }
-      }
-    },
-    "panel.placeholder_followup": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask a follow-up…"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hỏi tiếp…"
+            "value": "Ghi màn hình (Screen Recording)"
           }
         }
       }
@@ -1298,691 +1668,82 @@
         }
       }
     },
-    "permission.agent_wants": {
+    "panel.pill_placeholder": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ wants to use %@"
+            "value": "Control computer"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ muốn dùng %@"
+            "value": "Điều khiển máy tính"
           }
         }
       }
     },
-    "permission.context_line": {
+    "panel.placeholder_followup": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In %@ · mode: %@"
+            "value": "Ask a follow-up…"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trong %@ · chế độ: %@"
+            "value": "Hỏi tiếp…"
           }
         }
       }
     },
-    "mac_confirm.title": {
+    "panel.placeholder_idle": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approve one Mac action"
+            "value": "Ask any agent to do something…"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Xác nhận một thao tác trên Mac"
+            "value": "Nhập yêu cầu cho agent…"
           }
         }
       }
     },
-    "mac_confirm.countdown": {
+    "panel.waiting": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%d s · then denied"
+            "value": "Waiting for you"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "%d giây · sau đó từ chối"
+            "value": "Chờ bạn duyệt"
           }
         }
       }
     },
-    "mac_confirm.window": {
+    "panel.working": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Window"
+            "value": "Working"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cửa sổ"
-          }
-        }
-      }
-    },
-    "mac_confirm.element": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Element"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thành phần"
-          }
-        }
-      }
-    },
-    "mac_confirm.action": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Action"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thao tác"
-          }
-        }
-      }
-    },
-    "mac_confirm.footer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Requested by %@ · Return does not approve"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Yêu cầu bởi %@ · phím Return không xác nhận"
-          }
-        }
-      }
-    },
-    "scope.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose windows for this session"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chọn cửa sổ cho phiên này"
-          }
-        }
-      }
-    },
-    "scope.subtitle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The agent can read and, with your approval, act only in windows you tick. Secure fields are never read."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent chỉ đọc và thao tác (khi bạn duyệt) trong cửa sổ bạn chọn. Ô mật khẩu không bao giờ được đọc."
-          }
-        }
-      }
-    },
-    "scope.filter_placeholder": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Filter windows"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lọc cửa sổ"
-          }
-        }
-      }
-    },
-    "scope.blocked_note": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Blocked: secure app, never offered"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đã chặn: ứng dụng bảo mật, không bao giờ hiển thị"
-          }
-        }
-      }
-    },
-    "scope.footer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Closing or relaunching a window removes it."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đóng hoặc mở lại cửa sổ sẽ xoá khỏi phạm vi."
-          }
-        }
-      }
-    },
-    "doctor.all_ready_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Everything is ready"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mọi thứ đã sẵn sàng"
-          }
-        }
-      }
-    },
-    "doctor.attention_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d item(s) before you start"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d mục cần kiểm tra trước khi bắt đầu"
-          }
-        }
-      }
-    },
-    "doctor.subtitle_local": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checks run on this Mac only."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kiểm tra chỉ chạy cục bộ trên máy Mac này."
-          }
-        }
-      }
-    },
-    "doctor.copied": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copied."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đã sao chép."
-          }
-        }
-      }
-    },
-    "doctor.connected_ms": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connected · %d ms"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đã kết nối · %d ms"
-          }
-        }
-      }
-    },
-    "doctor.unreachable": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unreachable"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Không kết nối được"
-          }
-        }
-      }
-    },
-    "action.open_settings": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Settings"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mở Cài đặt"
-          }
-        }
-      }
-    },
-    "action.set_default": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Set default"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đặt mặc định"
-          }
-        }
-      }
-    },
-    "action.recheck": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Re-check"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kiểm tra lại"
-          }
-        }
-      }
-    },
-    "action.add_folder": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add folder"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thêm thư mục"
-          }
-        }
-      }
-    },
-    "label.default": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Default"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mặc định"
-          }
-        }
-      }
-    },
-    "window.session_label": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SESSION"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PHIÊN HIỆN TẠI"
-          }
-        }
-      }
-    },
-    "window.mac_always_ask": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac actions always ask first"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thao tác trên Mac luôn hỏi trước"
-          }
-        }
-      }
-    },
-    "settings.tab.agents": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agents"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agents"
-          }
-        }
-      }
-    },
-    "settings.tab.routers": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Routers"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Routers"
-          }
-        }
-      }
-    },
-    "settings.tab.permissions": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Permissions"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quyền hạn"
-          }
-        }
-      }
-    },
-    "settings.tab.mac_control": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac control"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Điều khiển Mac"
-          }
-        }
-      }
-    },
-    "settings.tab.general": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "General"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chung"
-          }
-        }
-      }
-    },
-    "settings.agents.subtitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump runs your installed agent CLI using its existing login and configuration."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump chạy trực tiếp agent CLI đã cài bằng tài khoản và cấu hình sẵn có."
-          }
-        }
-      }
-    },
-    "settings.agents.not_found": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not found on PATH"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Không tìm thấy trên PATH"
-          }
-        }
-      }
-    },
-    "settings.agents.footer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New agents are detected on launch and when you press Re-check in Doctor."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent mới được phát hiện khi mở ứng dụng hoặc bấm Kiểm tra lại."
-          }
-        }
-      }
-    },
-    "settings.routers.url_hint": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Plain http only on this Mac (127.0.0.1, ::1, localhost)."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "HTTP thường chỉ được phép trên loopback (127.0.0.1, ::1, localhost)."
-          }
-        }
-      }
-    },
-    "settings.routers.hint_anthropic": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Works with Claude Code, OpenCode, and Pi. Codex needs an OpenAI protocol."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hoạt động với Claude Code, OpenCode và Pi. Codex cần giao thức OpenAI."
-          }
-        }
-      }
-    },
-    "settings.routers.hint_openai": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Works with Codex, OpenCode, and Pi. Claude Code needs Anthropic Messages."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hoạt động với Codex, OpenCode và Pi. Claude Code cần Anthropic Messages."
-          }
-        }
-      }
-    },
-    "settings.permissions.subtitle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When an agent wants to run a tool"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Khi agent muốn chạy công cụ"
-          }
-        }
-      }
-    },
-    "settings.permissions.workspaces": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Workspaces"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thư mục làm việc"
-          }
-        }
-      }
-    },
-    "settings.permissions.mac_always_ask": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac actions always ask, whatever the mode."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thao tác trên Mac luôn hỏi xác nhận ở mọi chế độ."
-          }
-        }
-      }
-    },
-    "perm.read_only.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read only"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chỉ đọc"
-          }
-        }
-      }
-    },
-    "perm.read_only.desc": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agents can read files; every change is refused"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent chỉ đọc tệp; mọi thay đổi đều bị từ chối"
-          }
-        }
-      }
-    },
-    "perm.ask.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hỏi trước"
+            "value": "Đang chạy"
           }
         }
       }
@@ -2003,6 +1764,38 @@
         }
       }
     },
+    "perm.ask.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hỏi trước"
+          }
+        }
+      }
+    },
+    "perm.auto.desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Safe workspace edits and non-sensitive GUI actions run without asking; sensitive actions always ask"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thao tác an toàn trong workspace và GUI tự chạy; hành động nhạy cảm luôn hỏi"
+          }
+        }
+      }
+    },
     "perm.auto.title": {
       "localizations": {
         "en": {
@@ -2019,690 +1812,50 @@
         }
       }
     },
-    "perm.auto.desc": {
+    "perm.read_only.desc": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Edits inside the workspace run without asking; commands still ask"
+            "value": "Agents can read files; every change is refused"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chỉnh sửa trong thư mục tự chạy; lệnh vẫn hỏi"
+            "value": "Agent chỉ đọc tệp; mọi thay đổi đều bị từ chối"
           }
         }
       }
     },
-    "settings.mac.accessibility": {
+    "perm.read_only.title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Accessibility"
+            "value": "Read only"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trợ năng (Accessibility)"
+            "value": "Chỉ đọc"
           }
         }
       }
     },
-    "settings.mac.ax_granted": {
+    "perm_drag.copy_path": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Granted · ready for windows you choose"
+            "value": "Copy path"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đã cấp quyền · sẵn sàng cho cửa sổ bạn chọn"
-          }
-        }
-      }
-    },
-    "settings.mac.ax_missing": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not granted · needed to read and act in windows you choose"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chưa cấp quyền · cần để đọc và thao tác cửa sổ bạn chọn"
-          }
-        }
-      }
-    },
-    "settings.mac.expiry_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask expires after"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thời gian hết hạn xác nhận"
-          }
-        }
-      }
-    },
-    "settings.mac.expiry_desc": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Expiry always denies; Return never approves"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hết hạn sẽ từ chối; phím Return không bao giờ duyệt"
-          }
-        }
-      }
-    },
-    "settings.mac.outline_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show target outline"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Viền vùng mục tiêu"
-          }
-        }
-      }
-    },
-    "settings.mac.outline_desc": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Draw a ring around the field before you approve"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vẽ viền quanh trường mục tiêu trước khi bạn xác nhận"
-          }
-        }
-      }
-    },
-    "settings.mac.never_offered": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Never offered"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Không bao giờ hiển thị"
-          }
-        }
-      }
-    },
-    "settings.mac.built_in_block": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Built in"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mặc định"
-          }
-        }
-      }
-    },
-    "settings.general.open_at_login": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open at login"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mở khi đăng nhập"
-          }
-        }
-      }
-    },
-    "settings.general.appearance": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appearance"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Giao diện"
-          }
-        }
-      }
-    },
-    "settings.general.language": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Language"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ngôn ngữ"
-          }
-        }
-      }
-    },
-    "settings.general.privacy_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Privacy · Session history"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quyền riêng tư · Lịch sử phiên"
-          }
-        }
-      }
-    },
-    "settings.general.history_off": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off: sessions stay in memory and are cleared when you quit"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tắt: phiên chỉ lưu trong bộ nhớ và xoá khi thoát"
-          }
-        }
-      }
-    },
-    "action.toggle_composer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show / Hide Composer"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hiện / Ẩn Composer"
-          }
-        }
-      }
-    },
-    "action.pin": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pin on top"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ghim nổi trên cùng"
-          }
-        }
-      }
-    },
-    "action.unpin": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unpin (auto-hide on blur)"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bỏ ghim (tự ẩn khi rời cửa sổ)"
-          }
-        }
-      }
-    },
-    "action.hide_panel": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hide composer"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ẩn composer"
-          }
-        }
-      }
-    },
-    "settings.general.shortcut": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Global shortcut"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Phím tắt toàn cục"
-          }
-        }
-      }
-    },
-    "panel.pill_placeholder": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Control computer"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Điều khiển máy tính"
-          }
-        }
-      }
-    },
-    "action.toggle_drawer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show controls"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hiện tuỳ chọn"
-          }
-        }
-      }
-    },
-    "label.cli_default": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CLI default"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mặc định CLI"
-          }
-        }
-      }
-    },
-    "settings.routers.optional_note": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional. By default, FreeJump uses your installed agent CLI's existing login and configuration. Add a custom router only if you want to override it."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Không bắt buộc. Mặc định FreeJump dùng luôn tài khoản và cấu hình sẵn có của agent CLI. Chỉ thêm router riêng khi bạn muốn ghi đè."
-          }
-        }
-      }
-    },
-    "action.collapse_panel": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapse"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thu gọn"
-          }
-        }
-      }
-    },
-    "action.request": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Request"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Yêu cầu quyền"
-          }
-        }
-      }
-    },
-    "settings.mac.permissions_subtitle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Grant macOS permissions so FreeJump can observe and act on apps you approve."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cấp quyền macOS để FreeJump có thể đọc và thao tác ứng dụng bạn duyệt."
-          }
-        }
-      }
-    },
-    "settings.mac.approvals_heading": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approvals"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Xác nhận thao tác"
-          }
-        }
-      }
-    },
-    "settings.mac.relaunch_note": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quit & reopen FreeJump after toggling this permission in System Settings."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thoát và mở lại FreeJump sau khi bật quyền này trong Cài đặt hệ thống."
-          }
-        }
-      }
-    },
-    "perm_state.granted": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Granted"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đã cấp"
-          }
-        }
-      }
-    },
-    "perm_state.denied": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Denied"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đã từ chối"
-          }
-        }
-      }
-    },
-    "perm_state.not_granted": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not granted"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chưa cấp"
-          }
-        }
-      }
-    },
-    "perm_tier.required": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Required"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bắt buộc"
-          }
-        }
-      }
-    },
-    "perm_tier.recommended": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recommended"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Khuyên dùng"
-          }
-        }
-      }
-    },
-    "perm_tier.optional": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tuỳ chọn"
-          }
-        }
-      }
-    },
-    "mac_perm.accessibility.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Accessibility"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trợ năng (Accessibility)"
-          }
-        }
-      }
-    },
-    "mac_perm.accessibility.desc": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read scoped app windows and perform actions after your confirmation."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đọc cửa sổ ứng dụng đã chọn và thao tác sau khi bạn xác nhận."
-          }
-        }
-      }
-    },
-    "mac_perm.screenRecording.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Screen Recording"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ghi màn hình (Screen Recording)"
-          }
-        }
-      }
-    },
-    "mac_perm.screenRecording.desc": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional visual context when sharing your screen with an agent."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ngữ cảnh hình ảnh tuỳ chọn khi chia sẻ màn hình cho agent."
-          }
-        }
-      }
-    },
-    "mac_perm.inputMonitoring.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Input Monitoring"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Giám sát nhập liệu (Input Monitoring)"
-          }
-        }
-      }
-    },
-    "mac_perm.inputMonitoring.desc": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Detect global interrupt shortcuts such as Escape during active tasks."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Phát hiện phím dừng khẩn cấp toàn cục như Escape khi đang chạy."
-          }
-        }
-      }
-    },
-    "mac_perm.microphone.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Microphone"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Micrô (Microphone)"
-          }
-        }
-      }
-    },
-    "mac_perm.microphone.desc": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional voice commands (push-to-talk, planned for v2)."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lệnh giọng nói tuỳ chọn (nhấn để nói, dự kiến cho v2)."
+            "value": "Sao chép đường dẫn"
           }
         }
       }
@@ -2723,22 +1876,6 @@
         }
       }
     },
-    "perm_drag.target": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Privacy & Security › %@"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quyền riêng tư & Bảo mật › %@"
-          }
-        }
-      }
-    },
     "perm_drag.enabled": {
       "localizations": {
         "en": {
@@ -2755,50 +1892,34 @@
         }
       }
     },
-    "action.close": {
+    "perm_drag.float_hint": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Close"
+            "value": "This window stays on top while you drag"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đóng"
+            "value": "Cửa sổ này luôn nổi trên cùng khi bạn kéo thả"
           }
         }
       }
     },
-    "perm_drag.title": {
+    "perm_drag.granted_message": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enable %@"
+            "value": "Permission granted. You're all set!"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bật quyền %@"
-          }
-        }
-      }
-    },
-    "perm_drag.subtitle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drag into System Settings list"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kéo thả vào danh sách Cài đặt hệ thống"
+            "value": "Đã cấp quyền thành công!"
           }
         }
       }
@@ -2815,6 +1936,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Không thấy FreeJump trong Cài đặt hệ thống? Kéo thả FreeJump.app thẳng vào danh sách."
+          }
+        }
+      }
+    },
+    "perm_drag.relaunch": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relaunch"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở lại app"
+          }
+        }
+      }
+    },
+    "perm_drag.reveal_finder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reveal in Finder"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện trong Finder"
           }
         }
       }
@@ -2867,116 +2020,258 @@
         }
       }
     },
-    "perm_drag.reveal_finder": {
+    "perm_drag.subtitle": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reveal in Finder"
+            "value": "Drag into System Settings list"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hiện trong Finder"
+            "value": "Kéo thả vào danh sách Cài đặt hệ thống"
           }
         }
       }
     },
-    "perm_drag.copy_path": {
+    "perm_drag.target": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy path"
+            "value": "Privacy & Security › %@"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sao chép đường dẫn"
+            "value": "Quyền riêng tư & Bảo mật › %@"
           }
         }
       }
     },
-    "perm_drag.relaunch": {
+    "perm_drag.title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Relaunch"
+            "value": "Enable %@"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mở lại app"
+            "value": "Bật quyền %@"
           }
         }
       }
     },
-    "perm_drag.float_hint": {
+    "perm_state.denied": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This window stays on top while you drag"
+            "value": "Denied"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cửa sổ này luôn nổi trên cùng khi bạn kéo thả"
+            "value": "Đã từ chối"
           }
         }
       }
     },
-    "perm_drag.granted_message": {
+    "perm_state.granted": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Permission granted. You're all set!"
+            "value": "Granted"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đã cấp quyền thành công!"
+            "value": "Đã cấp"
           }
         }
       }
     },
-    "action.drag_bar": {
-      "extractionState": "manual",
+    "perm_state.not_granted": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drag to move"
+            "value": "Not granted"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kéo để di chuyển"
+            "value": "Chưa cấp"
           }
         }
       }
     },
-    "action.dismiss": {
-      "extractionState": "manual",
+    "perm_tier.optional": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dismiss"
+            "value": "Optional"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đóng"
+            "value": "Tuỳ chọn"
+          }
+        }
+      }
+    },
+    "perm_tier.recommended": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recommended"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khuyên dùng"
+          }
+        }
+      }
+    },
+    "perm_tier.required": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Required"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bắt buộc"
+          }
+        }
+      }
+    },
+    "permission.agent_wants": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ wants to use %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ muốn dùng %@"
+          }
+        }
+      }
+    },
+    "permission.context_line": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In %@ · mode: %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trong %@ · chế độ: %@"
+          }
+        }
+      }
+    },
+    "scope.blocked_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocked: secure app, never offered"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã chặn: ứng dụng bảo mật, không bao giờ hiển thị"
+          }
+        }
+      }
+    },
+    "scope.filter_placeholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter windows"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lọc cửa sổ"
+          }
+        }
+      }
+    },
+    "scope.footer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closing or relaunching a window removes it."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đóng hoặc mở lại cửa sổ sẽ xoá khỏi phạm vi."
+          }
+        }
+      }
+    },
+    "scope.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent can read and, with your approval, act only in windows you tick. Secure fields are never read."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent chỉ đọc và thao tác (khi bạn duyệt) trong cửa sổ bạn chọn. Ô mật khẩu không bao giờ được đọc."
+          }
+        }
+      }
+    },
+    "scope.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose windows for this session"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chọn cửa sổ cho phiên này"
           }
         }
       }
@@ -2998,19 +2293,772 @@
         }
       }
     },
-    "action.reset_position": {
-      "extractionState": "manual",
+    "settings.agents.footer": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reset pill position"
+            "value": "New agents are detected on launch and when you press Re-check in Doctor."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đặt lại vị trí thanh nổi"
+            "value": "Agent mới được phát hiện khi mở ứng dụng hoặc bấm Kiểm tra lại."
+          }
+        }
+      }
+    },
+    "settings.agents.not_found": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not found on PATH"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không tìm thấy trên PATH"
+          }
+        }
+      }
+    },
+    "settings.agents.subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump runs your installed agent CLI using its existing login and configuration."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump chạy trực tiếp agent CLI đã cài bằng tài khoản và cấu hình sẵn có."
+          }
+        }
+      }
+    },
+    "settings.fast_gui.badge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhanh"
+          }
+        }
+      }
+    },
+    "settings.fast_gui.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast GUI (Direct)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast GUI (Trực tiếp)"
+          }
+        }
+      }
+    },
+    "settings.fast_gui.unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure Claude Code, OpenCode, or an API key env var to enable"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cấu hình Claude Code, OpenCode hoặc biến môi trường API key để bật"
+          }
+        }
+      }
+    },
+    "settings.general.appearance": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appearance"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giao diện"
+          }
+        }
+      }
+    },
+    "settings.general.history_off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off: sessions stay in memory and are cleared when you quit"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tắt: phiên chỉ lưu trong bộ nhớ và xoá khi thoát"
+          }
+        }
+      }
+    },
+    "settings.general.language": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ngôn ngữ"
+          }
+        }
+      }
+    },
+    "settings.general.open_at_login": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open at login"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở khi đăng nhập"
+          }
+        }
+      }
+    },
+    "settings.general.privacy_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy · Session history"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quyền riêng tư · Lịch sử phiên"
+          }
+        }
+      }
+    },
+    "settings.general.shortcut": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global shortcut"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phím tắt toàn cục"
+          }
+        }
+      }
+    },
+    "settings.mac.accessibility": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accessibility"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trợ năng (Accessibility)"
+          }
+        }
+      }
+    },
+    "settings.mac.approvals_heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approvals"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xác nhận thao tác"
+          }
+        }
+      }
+    },
+    "settings.mac.ax_granted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Granted · ready for windows you choose"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã cấp quyền · sẵn sàng cho cửa sổ bạn chọn"
+          }
+        }
+      }
+    },
+    "settings.mac.ax_missing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not granted · needed to read and act in windows you choose"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa cấp quyền · cần để đọc và thao tác cửa sổ bạn chọn"
+          }
+        }
+      }
+    },
+    "settings.mac.built_in_block": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Built in"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mặc định"
+          }
+        }
+      }
+    },
+    "settings.mac.expiry_desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expiry always denies; Return never approves"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hết hạn sẽ từ chối; phím Return không bao giờ duyệt"
+          }
+        }
+      }
+    },
+    "settings.mac.expiry_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask expires after"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thời gian hết hạn xác nhận"
+          }
+        }
+      }
+    },
+    "settings.mac.never_offered": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never offered"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không bao giờ hiển thị"
+          }
+        }
+      }
+    },
+    "settings.mac.outline_desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draw a ring around the field before you approve"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vẽ viền quanh trường mục tiêu trước khi bạn xác nhận"
+          }
+        }
+      }
+    },
+    "settings.mac.outline_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show target outline"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viền vùng mục tiêu"
+          }
+        }
+      }
+    },
+    "settings.mac.permissions_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grant macOS permissions so FreeJump can observe and act on apps you approve."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cấp quyền macOS để FreeJump có thể đọc và thao tác ứng dụng bạn duyệt."
+          }
+        }
+      }
+    },
+    "settings.mac.relaunch_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit & reopen FreeJump after toggling this permission in System Settings."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thoát và mở lại FreeJump sau khi bật quyền này trong Cài đặt hệ thống."
+          }
+        }
+      }
+    },
+    "settings.permissions.mac_always_ask": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto mode runs safe GUI actions directly (open app, open URL, navigate). Password managers, secure fields, and destructive actions always require approval. Press Esc twice anytime to stop."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chế độ Auto tự chạy các thao tác GUI an toàn (mở app, mở URL, điều hướng). Trình quản lý mật khẩu, ô mật khẩu và thao tác nguy hiểm luôn yêu cầu xác nhận. Nhấn Esc 2 lần để dừng ngay."
+          }
+        }
+      }
+    },
+    "settings.permissions.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When an agent wants to run a tool"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khi agent muốn chạy công cụ"
+          }
+        }
+      }
+    },
+    "settings.permissions.workspaces": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspaces"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thư mục làm việc"
+          }
+        }
+      }
+    },
+    "settings.routers.hint_anthropic": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Works with Claude Code, OpenCode, and Pi. Codex needs an OpenAI protocol."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hoạt động với Claude Code, OpenCode và Pi. Codex cần giao thức OpenAI."
+          }
+        }
+      }
+    },
+    "settings.routers.hint_openai": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Works with Codex, OpenCode, and Pi. Claude Code needs Anthropic Messages."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hoạt động với Codex, OpenCode và Pi. Claude Code cần Anthropic Messages."
+          }
+        }
+      }
+    },
+    "settings.routers.optional_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional. By default, FreeJump uses your installed agent CLI's existing login and configuration. Add a custom router only if you want to override it."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không bắt buộc. Mặc định FreeJump dùng luôn tài khoản và cấu hình sẵn có của agent CLI. Chỉ thêm router riêng khi bạn muốn ghi đè."
+          }
+        }
+      }
+    },
+    "settings.routers.url_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plain http only on this Mac (127.0.0.1, ::1, localhost)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTTP thường chỉ được phép trên loopback (127.0.0.1, ::1, localhost)."
+          }
+        }
+      }
+    },
+    "settings.tab.agents": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents"
+          }
+        }
+      }
+    },
+    "settings.tab.general": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "General"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chung"
+          }
+        }
+      }
+    },
+    "settings.tab.mac_control": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac control"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Điều khiển Mac"
+          }
+        }
+      }
+    },
+    "settings.tab.permissions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permissions"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quyền hạn"
+          }
+        }
+      }
+    },
+    "settings.tab.routers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Routers"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Routers"
+          }
+        }
+      }
+    },
+    "status.completed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Completed."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hoàn tất lượt."
+          }
+        }
+      }
+    },
+    "status.connecting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting agent…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang khởi chạy agent…"
+          }
+        }
+      }
+    },
+    "status.incompatible": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Router protocol is incompatible with the selected agent."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giao thức router không tương thích với agent đã chọn."
+          }
+        }
+      }
+    },
+    "status.missing_agent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected agent CLI is not installed. Check Doctor."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent đã chọn chưa được cài đặt. Mở Kiểm tra hệ thống."
+          }
+        }
+      }
+    },
+    "status.ready": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sẵn sàng"
+          }
+        }
+      }
+    },
+    "status.saved_profile": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved router profile. Not yet tested."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã lưu cấu hình router. Chưa thử kết nối."
+          }
+        }
+      }
+    },
+    "status.stopped": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã dừng phiên trong FreeJump."
+          }
+        }
+      }
+    },
+    "status.stopping": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopping…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang ngắt phiên…"
+          }
+        }
+      }
+    },
+    "status.streaming": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Streaming response…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang trả lời…"
+          }
+        }
+      }
+    },
+    "status.thinking": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thinking…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang suy luận…"
+          }
+        }
+      }
+    },
+    "window.mac_always_ask": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac actions always ask first"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thao tác trên Mac luôn hỏi trước"
+          }
+        }
+      }
+    },
+    "window.session_label": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SESSION"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PHIÊN HIỆN TẠI"
           }
         }
       }

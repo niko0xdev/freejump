@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niko0xdev/freejump/contracts/click.schema.json",
+  "title": "click",
+  "description": "Click at logical screen coordinates (x, y) via native CGEvent pointer events while refusing blocked apps and FreeJump windows.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "x": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 16384
+    },
+    "y": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 16384
+    },
+    "button": {
+      "type": "string",
+      "enum": ["left", "right"]
+    },
+    "clicks": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2
+    }
+  },
+  "required": ["x", "y"]
+}

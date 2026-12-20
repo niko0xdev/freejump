@@ -93,6 +93,8 @@ public actor CodexAdapter: AgentBackend {
         args += ["-c", "approval_policy=\"\(approvalPolicy)\""]
 
         if let mcp = session.mcpServer {
+            let instructions = "You are FreeJump on macOS. When asked to open an app/browser or interact with the screen, ALWAYS use the freejump MCP GUI tools (open_app, open_url, capture_screen, click, type_text, press_key, scroll) visibly on screen rather than headless curl/playwright."
+            args += ["-c", "developer_instructions=\"\(tomlEscape(instructions))\""]
             args += ["-c", "mcp_servers.\(mcp.name).command=\"\(tomlEscape(mcp.executablePath))\""]
             let escapedArgs = mcp.arguments.map { "\"\(tomlEscape($0))\"" }.joined(separator: ",")
             args += ["-c", "mcp_servers.\(mcp.name).args=[\(escapedArgs)]"]

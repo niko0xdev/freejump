@@ -79,22 +79,30 @@ struct OpenCodeAdapterTests {
         #expect(!c2.contains("sk-o"))
     }
 
-    @Test("CLI default mode preserves user config and omits custom model override")
+    @Test("CLI default mode preserves user config and injects MCP via OPENCODE_CONFIG_CONTENT")
     func cliDefaultMode() {
         let session = AgentSessionConfig(
             executablePath: "/Users/test/.bun/bin/opencode",
             profile: .cliDefault(permissionMode: .ask),
             secret: "",
-            workspaceURL: URL(fileURLWithPath: "/tmp/ws")
+            workspaceURL: URL(fileURLWithPath: "/tmp/ws"),
+            mcpServer: MCPServerConfig(executablePath: "/tmp/FreeJumpMCP")
         )
         let args = OpenCodeAdapter.buildArguments(for: session, prompt: "hi")
         #expect(!args.contains("--model"))
+        #expect(args.contains("--standalone"))
+        let warmArgs = OpenCodeAdapter.buildArguments(for: session, serverURL: "http://127.0.0.1:4321", prompt: "hi")
+        #expect(warmArgs.contains("--server"))
+        #expect(!warmArgs.contains("--standalone"))
         let env = OpenCodeAdapter.buildEnvironment(
             for: session,
             isolatedDir: URL(fileURLWithPath: "/tmp/isolated"),
-            configPath: URL(fileURLWithPath: "/tmp/isolated/opencode.json")
+            configPath: URL(fileURLWithPath: "/tmp/isolated/opencode.json"),
+            serverPassword: "pw123"
         )
         #expect(env["HOME"] != "/tmp/isolated")
         #expect(env["OPENCODE_CONFIG"] != "/tmp/isolated/opencode.json")
+        #expect(env["OPENCODE_CONFIG_CONTENT"]?.contains("FreeJumpMCP") == true)
+        #expect(env["OPENCODE_PASSWORD"] == "pw123")
     }
 }

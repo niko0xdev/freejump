@@ -90,7 +90,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.4.0 · Apache-2.0")
+                Text("FreeJump 0.5.0 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -155,9 +155,63 @@ struct SettingsView: View {
                 .foregroundStyle(FJTheme.textSecondary)
 
             VStack(spacing: 8) {
+                // Fast GUI (Direct) engine card — FreeFall-style zero-CLI-overhead mode.
+                let fastAvailable = model.fastGUIProvider != nil
+                let isFastDefault = model.useFastGUIEngine && fastAvailable
+                Button {
+                    model.selectFastGUIEngine()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: isFastDefault ? "largecircle.fill.circle" : "circle")
+                            .foregroundStyle(isFastDefault ? FJTheme.accentDefault : FJTheme.textTertiary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(Localizer.string("settings.fast_gui.title"))
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(FJTheme.textPrimary)
+                                FJStatusBadge(text: Localizer.string("settings.fast_gui.badge"), tone: .live)
+                                if isFastDefault {
+                                    FJStatusBadge(text: Localizer.string("label.default"), tone: .success)
+                                }
+                            }
+                            Text(model.fastGUIProvider?.redactedLabel ?? Localizer.string("settings.fast_gui.unavailable"))
+                                .font(.system(size: 11.5, design: fastAvailable ? .monospaced : .default))
+                                .foregroundStyle(fastAvailable ? FJTheme.textSecondary : FJTheme.textTertiary)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer()
+                        if fastAvailable && !isFastDefault {
+                            Text(Localizer.string("action.set_default"))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(FJTheme.textPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                                        .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                                )
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        isFastDefault ? FJTheme.bgHover : FJTheme.bgBody.opacity(0.6),
+                        in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                            .strokeBorder(isFastDefault ? FJTheme.borderEmphasized : FJTheme.borderDefault, lineWidth: isFastDefault ? 1.5 : 1)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(!fastAvailable)
+                .opacity(fastAvailable ? 1.0 : 0.6)
+
                 ForEach(AgentKind.allCases) { kind in
                     let desc = model.agents.first { $0.kind == kind }
-                    let isDefault = kind == model.selectedAgentKind
+                    let isDefault = !model.useFastGUIEngine && kind == model.selectedAgentKind
                     let available = desc?.status == .available
                     let subtitle: String = {
                         guard let desc else {

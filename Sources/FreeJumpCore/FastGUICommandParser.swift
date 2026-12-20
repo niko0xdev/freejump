@@ -1,0 +1,239 @@
+import Foundation
+
+public enum FastGUICommand: Equatable, Sendable {
+    case openApp(String)
+    case openURL(url: String, appName: String?)
+    case click(x: Double, y: Double, button: String, clicks: Int)
+    case typeText(text: String, submit: Bool)
+    case pressKey(String)
+    case scroll(x: Double, y: Double, dx: Int, dy: Int)
+    case wait(milliseconds: Int)
+    case say(String)
+    case done(String)
+}
+
+/// FreeFall-style incremental line-command parser.
+/// Emits each command as soon as its newline arrives so GUI actions run while the model streams.
+public struct FastGUICommandParser: Sendable {
+    private var buffer = ""
+    private var proseLines: [String] = []
+    private var inCodeFence = false
+
+    public init() {}
+
+    public mutating func consume(_ chunk: String) -> [FastGUICommand] {
+        buffer.append(chunk)
+        var emitted: [FastGUICommand] = []
+        while let nl = buffer.firstIndex(of: "\n") {
+            let line = String(buffer[..<nl]).replacingOccurrences(of: "\r", with: "")
+            buffer.removeSubrange(...nl)
+            if let cmd = parseLine(line) {
+                emitted.append(cmd)
+            }
+        }
+        return emitted
+    }
+
+    public mutating func flush() -> (commands: [FastGUICommand], prose: String) {
+        var emitted: [FastGUICommand] = []
+        if !buffer.isEmpty {
+            let tail = buffer.replacingOccurrences(of: "\r", with: "")
+            buffer = ""
+            if let cmd = parseLine(tail) {
+                emitted.append(cmd)
+            }
+        }
+        let prose = proseLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (emitted, prose)
+    }
+
+    public mutating func parseLine(_ rawLine: String) -> FastGUICommand? {
+        var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return nil }
+        if line.hasPrefix("```") {
+            inCodeFence.toggle()
+            return nil
+        }
+
+        // Strip common list bullets, numbering, and wrapping inline backticks.
+        if let range = line.range(of: #"^(?:[-*•]\s+|\d+[.)]\s+)"#, options: .regularExpression) {
+            line = String(line[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+        }
+        if line.hasPrefix("`") && line.hasSuffix("`") && line.count >= 2 {
+            line = String(line.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        guard !line.isEmpty else { return nil }
+
+        // Split verb from remainder.
+        let verbRange = line.range(of: #"^[a-zA-Z_]+"#, options: .regularExpression)
+        guard let verbRange else {
+            proseLines.append(rawLine)
+            return nil
+        }
+        let verb = String(line[verbRange]).lowercased()
+        let rest = String(line[verbRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+
+        switch verb {
+        case "open":
+            let strings = parseQuotedStrings(rest)
+            if strings.count >= 2 {
+                let first = strings[0]
+                let second = strings[1]
+                if looksLikeURL(first) {
+                    return .openURL(url: first, appName: second)
+                }
+            }
+            if let first = strings.first {
+                if looksLikeURL(first) {
+                    return .openURL(url: first, appName: nil)
+                }
+                return .openApp(first)
+            }
+            if !rest.isEmpty {
+                if looksLikeURL(rest) { return .openURL(url: rest, appName: nil) }
+                return .openApp(rest)
+            }
+            return nil
+
+        case "open_url", "openurl":
+            let strings = parseQuotedStrings(rest)
+            guard let url = strings.first ?? (rest.isEmpty ? nil : rest.split(separator: " ").first.map(String.init)) else {
+                return nil
+            }
+            let appName = strings.count >= 2 ? strings[1] : nil
+            return .openURL(url: url, appName: appName)
+
+        case "click", "rightclick", "right_click":
+            let nums = parseNumbers(rest)
+            guard nums.count >= 2 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            let lowered = rest.lowercased()
+            let button = (verb != "click" || lowered.contains("right")) ? "right" : "left"
+            let clicks = (lowered.contains("x2") || lowered.contains("double")) ? 2 : 1
+            return .click(x: nums[0], y: nums[1], button: button, clicks: clicks)
+
+        case "double", "doubleclick", "double_click":
+            let nums = parseNumbers(rest)
+            guard nums.count >= 2 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .click(x: nums[0], y: nums[1], button: "left", clicks: 2)
+
+        case "type", "write":
+            let strings = parseQuotedStrings(rest)
+            guard var text = strings.first else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            var submit = false
+            if text.hasSuffix("\n") {
+                submit = true
+                text.removeLast()
+            }
+            guard !text.isEmpty else { return submit ? .pressKey("return") : nil }
+            return .typeText(text: text, submit: submit)
+
+        case "press", "key", "hotkey":
+            let rawCombo = parseQuotedStrings(rest).first ?? rest
+            let combo = rawCombo.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (try? MacToolContractValidator.validateKeyCombo(combo)) != nil else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .pressKey(combo)
+
+        case "scroll":
+            let nums = parseNumbers(rest)
+            guard nums.count >= 4 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .scroll(
+                x: nums[0],
+                y: nums[1],
+                dx: max(-2000, min(2000, Int(nums[2].rounded()))),
+                dy: max(-2000, min(2000, Int(nums[3].rounded())))
+            )
+
+        case "wait", "sleep":
+            let nums = parseNumbers(rest)
+            guard let ms = nums.first else { return nil }
+            return .wait(milliseconds: max(50, min(10_000, Int(ms.rounded()))))
+
+        case "say":
+            if let text = parseQuotedStrings(rest).first {
+                return .say(text)
+            }
+            return rest.isEmpty ? nil : .say(rest)
+
+        case "done", "finish":
+            if let text = parseQuotedStrings(rest).first {
+                return .done(text)
+            }
+            return rest.isEmpty ? .done("Done.") : .done(rest)
+
+        default:
+            proseLines.append(rawLine)
+            return nil
+        }
+    }
+
+    private func looksLikeURL(_ s: String) -> Bool {
+        let lower = s.lowercased()
+        return lower.hasPrefix("https://") || lower.hasPrefix("http://") || lower.hasPrefix("mailto:")
+    }
+
+    private func parseQuotedStrings(_ text: String) -> [String] {
+        // Normalize curly quotes to ASCII quotes.
+        let normalized = text
+            .replacingOccurrences(of: "\u{201C}", with: "\"")
+            .replacingOccurrences(of: "\u{201D}", with: "\"")
+        var results: [String] = []
+        var i = normalized.startIndex
+        while i < normalized.endIndex {
+            guard normalized[i] == "\"" else {
+                i = normalized.index(after: i)
+                continue
+            }
+            i = normalized.index(after: i)
+            var current = ""
+            var escaped = false
+            while i < normalized.endIndex {
+                let ch = normalized[i]
+                i = normalized.index(after: i)
+                if escaped {
+                    switch ch {
+                    case "n": current.append("\n")
+                    case "t": current.append("\t")
+                    case "r": current.append("\r")
+                    case "\"": current.append("\"")
+                    case "\\": current.append("\\")
+                    default: current.append(ch)
+                    }
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    break
+                } else {
+                    current.append(ch)
+                }
+            }
+            results.append(current)
+        }
+        return results
+    }
+
+    private func parseNumbers(_ text: String) -> [Double] {
+        let cleaned = text
+            .replacingOccurrences(of: "(", with: " ")
+            .replacingOccurrences(of: ")", with: " ")
+            .replacingOccurrences(of: ",", with: " ")
+        return cleaned
+            .split(whereSeparator: { $0.isWhitespace })
+            .compactMap { Double($0) }
+    }
+}

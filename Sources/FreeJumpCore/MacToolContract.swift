@@ -6,12 +6,19 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
     case focusWindow = "focus_window"
     case press = "press"
     case setValue = "set_value"
+    case openApp = "open_app"
+    case openURL = "open_url"
+    case captureScreen = "capture_screen"
+    case click = "click"
+    case typeText = "type_text"
+    case pressKey = "press_key"
+    case scroll = "scroll"
 
     public var isMutating: Bool {
         switch self {
-        case .listScopedWindows, .readWindow:
+        case .listScopedWindows, .readWindow, .captureScreen:
             return false
-        case .focusWindow, .press, .setValue:
+        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pressKey, .scroll:
             return true
         }
     }
@@ -69,6 +76,139 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
                 ],
                 "required": ["element_ref", "text"]
             ]
+        case .openApp:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "app_name": [
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                    ]
+                ],
+                "required": ["app_name"]
+            ]
+        case .openURL:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "url": [
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048
+                    ],
+                    "app_name": [
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                    ]
+                ],
+                "required": ["url"]
+            ]
+        case .captureScreen:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "window_ref": [
+                        "type": "string",
+                        "pattern": "^win_[a-zA-Z0-9_-]{8,64}$",
+                        "maxLength": 72
+                    ],
+                    "max_width": [
+                        "type": "integer",
+                        "minimum": 320,
+                        "maximum": 1920
+                    ]
+                ],
+                "required": []
+            ]
+        case .click:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "x": [
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 16384
+                    ],
+                    "y": [
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 16384
+                    ],
+                    "button": [
+                        "type": "string",
+                        "enum": ["left", "right"]
+                    ],
+                    "clicks": [
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2
+                    ]
+                ],
+                "required": ["x", "y"]
+            ]
+        case .typeText:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "text": [
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4096
+                    ],
+                    "submit": [
+                        "type": "boolean"
+                    ]
+                ],
+                "required": ["text"]
+            ]
+        case .pressKey:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "combo": [
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                    ]
+                ],
+                "required": ["combo"]
+            ]
+        case .scroll:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "x": [
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 16384
+                    ],
+                    "y": [
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 16384
+                    ],
+                    "dx": [
+                        "type": "integer",
+                        "minimum": -2000,
+                        "maximum": 2000
+                    ],
+                    "dy": [
+                        "type": "integer",
+                        "minimum": -2000,
+                        "maximum": 2000
+                    ]
+                ],
+                "required": ["x", "y", "dx", "dy"]
+            ]
         }
     }
 
@@ -79,11 +219,25 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
         case .readWindow:
             return "Read a bounded Accessibility snapshot of a scoped window."
         case .focusWindow:
-            return "Bring a scoped window to the front (requires explicit user confirmation)."
+            return "Bring a scoped window to the front."
         case .press:
-            return "Press an element ref via Accessibility (requires explicit user confirmation)."
+            return "Press an element ref via Accessibility."
         case .setValue:
-            return "Set text on a non-secure element ref via Accessibility (requires explicit user confirmation)."
+            return "Set text on a non-secure element ref via Accessibility."
+        case .openApp:
+            return "Open or bring forward a macOS application visibly on screen (e.g. Google Chrome, Safari, Notes)."
+        case .openURL:
+            return "Open an http, https, or mailto URL visibly on screen, optionally in a specific browser/app (e.g. Google Chrome)."
+        case .captureScreen:
+            return "Capture a JPEG screenshot of the screen or a scoped window (requires Screen Recording permission; excludes FreeJump and password managers)."
+        case .click:
+            return "Click at logical screen coordinates (x, y) via native macOS pointer events."
+        case .typeText:
+            return "Type Unicode text into the currently focused non-secure field, optionally pressing Return."
+        case .pressKey:
+            return "Press a keyboard shortcut or key combo (e.g. cmd+l, cmd+t, return, escape, cmd+shift+t)."
+        case .scroll:
+            return "Scroll by pixel delta (dx, dy) at logical screen coordinates (x, y)."
         }
     }
 }
@@ -94,6 +248,13 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
     case focusWindow(windowRef: String)
     case press(elementRef: String)
     case setValue(elementRef: String, text: String)
+    case openApp(appName: String)
+    case openURL(url: String, appName: String?)
+    case captureScreen(windowRef: String?, maxWidth: Int)
+    case click(x: Double, y: Double, button: String, clicks: Int)
+    case typeText(text: String, submit: Bool)
+    case pressKey(combo: String)
+    case scroll(x: Double, y: Double, dx: Int, dy: Int)
 
     public var name: MacToolName {
         switch self {
@@ -102,6 +263,13 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .focusWindow: return .focusWindow
         case .press: return .press
         case .setValue: return .setValue
+        case .openApp: return .openApp
+        case .openURL: return .openURL
+        case .captureScreen: return .captureScreen
+        case .click: return .click
+        case .typeText: return .typeText
+        case .pressKey: return .pressKey
+        case .scroll: return .scroll
         }
     }
 
@@ -114,6 +282,13 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .focusWindow(let ref): return "window_ref=\(ref)"
         case .press(let ref): return "element_ref=\(ref)"
         case .setValue(let ref, let text): return "element_ref=\(ref)|text=\(text)"
+        case .openApp(let name): return "app_name=\(name)"
+        case .openURL(let url, let appName): return "url=\(url)|app_name=\(appName ?? "")"
+        case .captureScreen(let windowRef, let maxWidth): return "window_ref=\(windowRef ?? "")|max_width=\(maxWidth)"
+        case .click(let x, let y, let button, let clicks): return "x=\(x)|y=\(y)|button=\(button)|clicks=\(clicks)"
+        case .typeText(let text, let submit): return "text=\(text)|submit=\(submit)"
+        case .pressKey(let combo): return "combo=\(combo)"
+        case .scroll(let x, let y, let dx, let dy): return "x=\(x)|y=\(y)|dx=\(dx)|dy=\(dy)"
         }
     }
 }
@@ -127,10 +302,50 @@ public enum MacToolContractError: String, Error, Equatable, Sendable {
     case textTooLong = "text_too_long"
     case emptyText = "empty_text"
     case forbiddenCharacters = "forbidden_characters"
+    case invalidURL = "invalid_url"
+    case invalidKeyCombo = "invalid_key_combo"
+    case outOfBounds = "out_of_bounds"
 }
 
 public enum MacToolContractValidator {
     public static let maxTextBytes = 4096
+    public static let maxAppNameBytes = 120
+    public static let maxURLBytes = 2048
+    public static let maxKeyComboBytes = 64
+    public static let maxCoordinate: Double = 16384
+    public static let maxScrollDelta = 2000
+
+    private static let allowedModifiers: Set<String> = [
+        "cmd", "command", "shift", "opt", "option", "alt", "ctrl", "control"
+    ]
+
+    private static let allowedKeyNames: Set<String> = {
+        var set: Set<String> = [
+            "return", "enter", "tab", "space", "escape", "esc",
+            "backspace", "delete", "forwarddelete", "del",
+            "up", "down", "left", "right",
+            "home", "end", "pageup", "pagedown",
+            "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+            "-", "=", "[", "]", "/", ".", ",", ";", "'", "\\", "`"
+        ]
+        for ch in "abcdefghijklmnopqrstuvwxyz0123456789" {
+            set.insert(String(ch))
+        }
+        return set
+    }()
+
+    private static let destructiveCombos: Set<String> = [
+        "cmd+q", "cmd+backspace", "cmd+delete", "shift+delete", "shift+backspace",
+        "cmd+shift+backspace", "cmd+shift+delete", "cmd+opt+esc", "cmd+opt+escape",
+        "cmd+option+esc", "cmd+option+escape", "cmd+alt+esc", "cmd+alt+escape"
+    ]
+
+    private static let sensitiveLabelKeywords: [String] = [
+        "confirm payment", "delete", "remove", "erase", "format",
+        "purchase", "checkout", "sign out", "reset", "submit",
+        "pay", "buy", "send",
+        "thanh toán", "xóa", "mua", "gửi"
+    ]
 
     public static func validate(toolName: String, arguments: [String: Any]) throws -> ValidatedMacToolCall {
         guard let tool = MacToolName(rawValue: toolName) else {
@@ -178,7 +393,165 @@ public enum MacToolContractValidator {
             try validateRef(ref, prefix: "el_")
             try validateText(text)
             return .setValue(elementRef: ref, text: text)
+
+        case .openApp:
+            let allowed = Set(["app_name"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let appName = arguments["app_name"] as? String else {
+                throw MacToolContractError.missingRequiredField
+            }
+            let trimmed = try validateAppName(appName)
+            return .openApp(appName: trimmed)
+
+        case .openURL:
+            let allowed = Set(["url", "app_name"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let urlString = arguments["url"] as? String else {
+                throw MacToolContractError.missingRequiredField
+            }
+            let cleanURL = try validateURLString(urlString)
+            var cleanApp: String? = nil
+            if let rawApp = arguments["app_name"] {
+                guard let appStr = rawApp as? String else {
+                    throw MacToolContractError.invalidArguments
+                }
+                cleanApp = try validateAppName(appStr)
+            }
+            return .openURL(url: cleanURL, appName: cleanApp)
+
+        case .captureScreen:
+            let allowed = Set(["window_ref", "max_width"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            var windowRef: String? = nil
+            if let rawRef = arguments["window_ref"] {
+                guard let refStr = rawRef as? String else {
+                    throw MacToolContractError.invalidArguments
+                }
+                try validateRef(refStr, prefix: "win_")
+                windowRef = refStr
+            }
+            var maxWidth = 1280
+            if let rawWidth = arguments["max_width"] {
+                guard let w = extractExactInt(rawWidth) else {
+                    throw MacToolContractError.invalidArguments
+                }
+                guard (320...1920).contains(w) else {
+                    throw MacToolContractError.outOfBounds
+                }
+                maxWidth = w
+            }
+            return .captureScreen(windowRef: windowRef, maxWidth: maxWidth)
+
+        case .click:
+            let allowed = Set(["x", "y", "button", "clicks"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let rawX = arguments["x"], let rawY = arguments["y"] else {
+                throw MacToolContractError.missingRequiredField
+            }
+            guard let x = extractDouble(rawX), let y = extractDouble(rawY) else {
+                throw MacToolContractError.invalidArguments
+            }
+            guard x.isFinite, y.isFinite, x >= 0, x <= maxCoordinate, y >= 0, y <= maxCoordinate else {
+                throw MacToolContractError.outOfBounds
+            }
+            var button = "left"
+            if let rawButton = arguments["button"] {
+                guard let btn = rawButton as? String, btn == "left" || btn == "right" else {
+                    throw MacToolContractError.invalidArguments
+                }
+                button = btn
+            }
+            var clicks = 1
+            if let rawClicks = arguments["clicks"] {
+                guard let c = extractExactInt(rawClicks) else {
+                    throw MacToolContractError.invalidArguments
+                }
+                guard c == 1 || c == 2 else {
+                    throw MacToolContractError.outOfBounds
+                }
+                clicks = c
+            }
+            return .click(x: x, y: y, button: button, clicks: clicks)
+
+        case .typeText:
+            let allowed = Set(["text", "submit"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let text = arguments["text"] as? String else {
+                throw MacToolContractError.missingRequiredField
+            }
+            try validateText(text)
+            var submit = false
+            if let rawSubmit = arguments["submit"] {
+                guard let flag = rawSubmit as? Bool else {
+                    throw MacToolContractError.invalidArguments
+                }
+                submit = flag
+            }
+            return .typeText(text: text, submit: submit)
+
+        case .pressKey:
+            let allowed = Set(["combo"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let combo = arguments["combo"] as? String else {
+                throw MacToolContractError.missingRequiredField
+            }
+            let normalized = try validateKeyCombo(combo)
+            return .pressKey(combo: normalized)
+
+        case .scroll:
+            let allowed = Set(["x", "y", "dx", "dy"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let rawX = arguments["x"], let rawY = arguments["y"],
+                  let rawDX = arguments["dx"], let rawDY = arguments["dy"] else {
+                throw MacToolContractError.missingRequiredField
+            }
+            guard let x = extractDouble(rawX), let y = extractDouble(rawY),
+                  let dx = extractExactInt(rawDX), let dy = extractExactInt(rawDY) else {
+                throw MacToolContractError.invalidArguments
+            }
+            guard x.isFinite, y.isFinite, x >= 0, x <= maxCoordinate, y >= 0, y <= maxCoordinate,
+                  (-maxScrollDelta...maxScrollDelta).contains(dx),
+                  (-maxScrollDelta...maxScrollDelta).contains(dy) else {
+                throw MacToolContractError.outOfBounds
+            }
+            return .scroll(x: x, y: y, dx: dx, dy: dy)
         }
+    }
+
+    public static func isSensitiveAction(call: ValidatedMacToolCall, elementLabel: String? = nil) -> Bool {
+        if case .pressKey(let combo) = call {
+            let normalized = normalizeComboForSafety(combo)
+            if destructiveCombos.contains(normalized) {
+                return true
+            }
+        }
+        if let label = elementLabel?.lowercased(), !label.isEmpty {
+            for keyword in sensitiveLabelKeywords {
+                if keyword.contains(" ") || keyword.contains("ó") || keyword.contains("á") || keyword.contains("ử") {
+                    if label.contains(keyword) { return true }
+                } else {
+                    let pattern = #"\b"# + NSRegularExpression.escapedPattern(for: keyword) + #"\b"#
+                    if label.range(of: pattern, options: .regularExpression) != nil {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
     }
 
     public static func validateRef(_ ref: String, prefix: String) throws {
@@ -200,6 +573,152 @@ public enum MacToolContractValidator {
         guard !containsForbiddenScalar(text) else {
             throw MacToolContractError.forbiddenCharacters
         }
+    }
+
+    public static func validateAppName(_ appName: String) throws -> String {
+        let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw MacToolContractError.emptyText
+        }
+        guard trimmed.utf8.count <= maxAppNameBytes else {
+            throw MacToolContractError.textTooLong
+        }
+        guard !containsForbiddenScalar(trimmed) else {
+            throw MacToolContractError.forbiddenCharacters
+        }
+        return trimmed
+    }
+
+    public static func validateURLString(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw MacToolContractError.emptyText
+        }
+        guard trimmed.utf8.count <= maxURLBytes else {
+            throw MacToolContractError.textTooLong
+        }
+        guard !containsForbiddenScalar(trimmed) else {
+            throw MacToolContractError.forbiddenCharacters
+        }
+        if trimmed.contains("\\") || trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+            throw MacToolContractError.invalidURL
+        }
+        guard let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" || scheme == "mailto" else {
+            throw MacToolContractError.invalidURL
+        }
+        if components.user != nil || components.password != nil {
+            throw MacToolContractError.invalidURL
+        }
+        if scheme == "mailto" {
+            guard components.host == nil,
+                  components.fragment == nil,
+                  components.percentEncodedPath.range(of: #"^[^@/:,;?&%]+@[\w.-]+$"#, options: .regularExpression) != nil else {
+                throw MacToolContractError.invalidURL
+            }
+        } else {
+            guard let host = components.host, !host.isEmpty else {
+                throw MacToolContractError.invalidURL
+            }
+            if let netloc = trimmed.components(separatedBy: "://").dropFirst().first?.components(separatedBy: "/").first,
+               netloc.contains("@") || netloc.contains("%") {
+                throw MacToolContractError.invalidURL
+            }
+            if let port = components.port, !(1...65535).contains(port) {
+                throw MacToolContractError.invalidURL
+            }
+        }
+        guard components.url != nil else {
+            throw MacToolContractError.invalidURL
+        }
+        return trimmed
+    }
+
+    public static func validateKeyCombo(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else {
+            throw MacToolContractError.invalidKeyCombo
+        }
+        guard trimmed.utf8.count <= maxKeyComboBytes, !containsForbiddenScalar(trimmed) else {
+            throw MacToolContractError.invalidKeyCombo
+        }
+        // Special-case literal "+" key only when passed alone.
+        if trimmed == "+" {
+            throw MacToolContractError.invalidKeyCombo
+        }
+        let parts = trimmed.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty }) else {
+            throw MacToolContractError.invalidKeyCombo
+        }
+        let key = parts.last!
+        guard allowedKeyNames.contains(key) else {
+            throw MacToolContractError.invalidKeyCombo
+        }
+        var seenMods: Set<String> = []
+        var normalizedMods: [String] = []
+        for mod in parts.dropLast() {
+            guard allowedModifiers.contains(mod) else {
+                throw MacToolContractError.invalidKeyCombo
+            }
+            let canonical = canonicalModifier(mod)
+            if !seenMods.contains(canonical) {
+                seenMods.insert(canonical)
+                normalizedMods.append(canonical)
+            }
+        }
+        let modOrder = ["ctrl", "opt", "shift", "cmd"]
+        normalizedMods.sort { (modOrder.firstIndex(of: $0) ?? 99) < (modOrder.firstIndex(of: $1) ?? 99) }
+        return (normalizedMods + [key]).joined(separator: "+")
+    }
+
+    private static func canonicalModifier(_ mod: String) -> String {
+        switch mod {
+        case "command", "cmd": return "cmd"
+        case "option", "alt", "opt": return "opt"
+        case "control", "ctrl": return "ctrl"
+        default: return mod
+        }
+    }
+
+    private static func normalizeComboForSafety(_ combo: String) -> String {
+        let parts = combo.lowercased().split(separator: "+").map(String.init)
+        guard let key = parts.last else { return combo.lowercased() }
+        let mods = parts.dropLast().map(canonicalModifier)
+        let modOrder = ["ctrl", "opt", "shift", "cmd"]
+        let sorted = Set(mods).sorted { (modOrder.firstIndex(of: $0) ?? 99) < (modOrder.firstIndex(of: $1) ?? 99) }
+        let canonicalKey: String
+        switch key {
+        case "esc": canonicalKey = "escape"
+        case "enter": canonicalKey = "return"
+        case "del": canonicalKey = "delete"
+        default: canonicalKey = key
+        }
+        // Check against canonicalized destructive set
+        let normalized = (sorted + [canonicalKey]).joined(separator: "+")
+        return normalized
+    }
+
+    private static func extractDouble(_ raw: Any) -> Double? {
+        if let n = raw as? Double { return n }
+        if let n = raw as? Int { return Double(n) }
+        if let n = raw as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+            return n.doubleValue
+        }
+        return nil
+    }
+
+    private static func extractExactInt(_ raw: Any) -> Int? {
+        if let n = raw as? Int { return n }
+        if let n = raw as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+            let d = n.doubleValue
+            if d.isFinite && d.rounded() == d && d >= Double(Int.min) && d <= Double(Int.max) {
+                return Int(d)
+            }
+        }
+        return nil
     }
 
     public static func containsForbiddenScalar(_ text: String) -> Bool {

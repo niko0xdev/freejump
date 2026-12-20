@@ -291,6 +291,24 @@ public final class WindowScopeManager: @unchecked Sendable {
         refToSnapshot = [:]
     }
 
+    /// Lazily refreshes and auto-scopes all non-blocked visible windows when no explicit scope exists.
+    public func ensureAutoScopeIfEmpty() -> [ScopedWindowInfo] {
+        let existing = scopedWindows()
+        if !existing.isEmpty { return existing }
+        let discovered = refreshAvailableWindows()
+        setScopedWindows(discovered.map(\.windowRef))
+        return discovered
+    }
+
+    public func pidForScopedWindow(_ windowRef: String) -> pid_t? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard driver.isTrusted, selectedRefs.contains(windowRef), let entry = listedByRef[windowRef] else {
+            return nil
+        }
+        return entry.identity.pid
+    }
+
     public func scopedWindows() -> [ScopedWindowInfo] {
         lock.lock()
         defer { lock.unlock() }
@@ -489,17 +507,39 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         var results: [(token: UUID, identity: NativeWindowIdentity)] = []
 
+        // Fast pre-filter (<2ms) using WindowServer metadata before making any AX Mach IPC calls.
+        var visibleStandardPIDs: Set<pid_t> = []
+        if let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            for row in rows {
+                let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+                let alpha = (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1.0
+                if layer == 0 && alpha > 0,
+                   let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value {
+                    visibleStandardPIDs.insert(pid)
+                }
+            }
+        }
+
+        let winAttrs = [kAXRoleAttribute, kAXTitleAttribute]
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated && app.processIdentifier != ownPID {
-            guard let launchDate = app.launchDate ?? Self.kernelStartDate(pid: app.processIdentifier) else { continue }
             let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
+            // Skip blocked password managers BEFORE touching AX IPC.
+            if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+                continue
+            }
+            if !visibleStandardPIDs.isEmpty && !visibleStandardPIDs.contains(app.processIdentifier) {
+                continue
+            }
+            guard let launchDate = app.launchDate ?? Self.kernelStartDate(pid: app.processIdentifier) else { continue }
             let root = AXUIElementCreateApplication(app.processIdentifier)
-            guard AXUIElementSetMessagingTimeout(root, 0.2) == .success,
+            guard AXUIElementSetMessagingTimeout(root, 0.10) == .success,
                   let windows = copyAttr(root, kAXWindowsAttribute) as? [AXUIElement] else {
                 continue
             }
             for (idx, win) in windows.prefix(30).enumerated() {
-                guard (copyAttr(win, kAXRoleAttribute) as? String) == kAXWindowRole else { continue }
-                let title = (copyAttr(win, kAXTitleAttribute) as? String) ?? ""
+                let attrs = copyMultipleAttrs(win, winAttrs)
+                guard (attrs[kAXRoleAttribute] as? String) == kAXWindowRole else { continue }
+                let title = (attrs[kAXTitleAttribute] as? String) ?? ""
                 let token = UUID()
                 windowElements[token] = win
                 results.append((
@@ -588,13 +628,17 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
                 isSettable = AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue
             }
 
-            var actionNamesRef: CFArray?
             let actions: [String]
-            if AXUIElementCopyActionNames(el, &actionNamesRef) == .success,
-               let arr = actionNamesRef as? [String] {
-                actions = arr
-            } else {
+            if Self.containerOnlyRoles.contains(role) {
                 actions = []
+            } else {
+                var actionNamesRef: CFArray?
+                if AXUIElementCopyActionNames(el, &actionNamesRef) == .success,
+                   let arr = actionNamesRef as? [String] {
+                    actions = arr
+                } else {
+                    actions = []
+                }
             }
 
             let handle = UUID()

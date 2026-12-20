@@ -505,3 +505,40 @@ struct SurfaceLifecycle: NSViewRepresentable {
         deinit { NotificationCenter.default.removeObserver(self) }
     }
 }
+
+/// Global emergency kill-switch: pressing Escape twice within 0.8s stops any running turn.
+final class GlobalEscapeKillSwitch {
+    private var globalMonitor: Any?
+    private var localMonitor: Any?
+    private var lastEscapeAt: Date?
+    private let onEmergencyStop: () -> Void
+
+    init(onEmergencyStop: @escaping () -> Void) {
+        self.onEmergencyStop = onEmergencyStop
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.handle(event)
+        }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.handle(event)
+            return event
+        }
+    }
+
+    private func handle(_ event: NSEvent) {
+        guard event.keyCode == 53 else { return } // Escape
+        let now = Date()
+        if let last = lastEscapeAt, now.timeIntervalSince(last) <= 0.8 {
+            lastEscapeAt = nil
+            DispatchQueue.main.async { [weak self] in
+                self?.onEmergencyStop()
+            }
+        } else {
+            lastEscapeAt = now
+        }
+    }
+
+    deinit {
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+    }
+}

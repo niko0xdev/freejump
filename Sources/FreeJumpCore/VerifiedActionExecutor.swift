@@ -29,21 +29,58 @@ public enum VerifiedActionOutcome: Equatable, Sendable {
     }
 }
 
-/// Orchestrates strict contract validation, scope resolution, native one-use approval,
-/// pre-dispatch revalidation, and verified AX execution with zero automatic retries.
+/// Orchestrates strict contract validation, scope resolution, native one-use approval
+/// (or Smart Auto-Approval for non-sensitive actions when PermissionMode == .auto),
+/// pre-dispatch revalidation, and verified AX / native GUI execution with zero automatic retries.
 public final class VerifiedActionExecutor: @unchecked Sendable {
     private let scope: WindowScopeManager
     private let approvalGate: ApprovalGate
+    private let guiDriver: any MacGUIDriver
     private let generationProvider: @Sendable () async -> UInt64
+    private let autoApproveSafeActionsProvider: @Sendable () async -> Bool
 
     public init(
         scope: WindowScopeManager,
         approvalGate: ApprovalGate,
-        generationProvider: @escaping @Sendable () async -> UInt64
+        guiDriver: any MacGUIDriver = LiveMacGUIDriver(),
+        generationProvider: @escaping @Sendable () async -> UInt64,
+        autoApproveSafeActionsProvider: @escaping @Sendable () async -> Bool = { false }
     ) {
         self.scope = scope
         self.approvalGate = approvalGate
+        self.guiDriver = guiDriver
         self.generationProvider = generationProvider
+        self.autoApproveSafeActionsProvider = autoApproveSafeActionsProvider
+    }
+
+    private func approveOrAutoApprove(
+        generation startGen: UInt64,
+        call: ValidatedMacToolCall,
+        appName: String,
+        windowTitle: String,
+        elementRole: String? = nil,
+        elementLabel: String? = nil,
+        operationLabel: String,
+        exactText: String? = nil
+    ) async -> MacApprovalDecision {
+        let autoAllowed = (await autoApproveSafeActionsProvider())
+            && !MacToolContractValidator.isSensitiveAction(call: call, elementLabel: elementLabel)
+        if autoAllowed {
+            guard await generationProvider() == startGen else {
+                return .invalidated
+            }
+            return .approved
+        }
+        return await approvalGate.requestApproval(
+            generation: startGen,
+            call: call,
+            appName: appName,
+            windowTitle: windowTitle,
+            elementRole: elementRole,
+            elementLabel: elementLabel,
+            operationLabel: operationLabel,
+            exactText: exactText
+        )
     }
 
     public func executeTool(name: String, arguments: [String: Any]) async -> (isError: Bool, payload: [String: Any]) {
@@ -61,7 +98,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard scope.isTrusted else {
                 return (true, ["status": "refused", "error": WindowScopeError.accessibilityDenied.rawValue, "message": "Accessibility permission is not granted for FreeJump.app."])
             }
-            let windows = scope.scopedWindows()
+            let windows = scope.ensureAutoScopeIfEmpty()
             let list = windows.map { w in
                 ["window_ref": w.windowRef, "app_name": w.appName, "title": w.title]
             }
@@ -111,7 +148,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "window_not_in_scope", "message": "Window is not in scope."])
             }
 
-            let decision = await approvalGate.requestApproval(
+            let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: initialTarget.info.appName,
@@ -124,7 +161,6 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard await generationProvider() == startGen else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
-            // Revalidate immediately before dispatch.
             guard let finalTarget = try? scope.resolveWindow(windowRef: windowRef) else {
                 return (true, ["status": "refused", "error": "window_closed_or_changed", "message": "Window changed before dispatch."])
             }
@@ -142,7 +178,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_element_ref", "message": "Element ref is invalid or expired."])
             }
 
-            let decision = await approvalGate.requestApproval(
+            let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: initialTarget.window.info.appName,
@@ -174,7 +210,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_element_ref", "message": "Element ref is invalid or expired."])
             }
 
-            let decision = await approvalGate.requestApproval(
+            let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: initialTarget.window.info.appName,
@@ -194,6 +230,161 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_element_ref", "message": "Target changed or expired before dispatch."])
             }
             let outcome = scope.executeSetValue(target: finalTarget, text: text)
+            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+
+        case .openApp(let appName):
+            if WindowScopeManager.isBlockedApp(bundleIdentifier: nil, appName: appName) {
+                return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to open blocked password manager app."])
+            }
+            let startGen = await generationProvider()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: appName,
+                windowTitle: "",
+                operationLabel: "Open app"
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let outcome = guiDriver.openApp(name: appName)
+            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+
+        case .openURL(let urlString, let appName):
+            guard let url = URL(string: urlString) else {
+                return (true, ["status": "refused", "error": "invalid_url", "message": "Invalid URL."])
+            }
+            if let appName, WindowScopeManager.isBlockedApp(bundleIdentifier: nil, appName: appName) {
+                return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to open URL in blocked app."])
+            }
+            let startGen = await generationProvider()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: appName ?? "Default Browser",
+                windowTitle: urlString,
+                operationLabel: "Open URL",
+                exactText: urlString
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let outcome = guiDriver.openURL(url, appName: appName)
+            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+
+        case .captureScreen(let windowRef, let maxWidth):
+            var targetPID: pid_t? = nil
+            if let windowRef {
+                guard let pid = scope.pidForScopedWindow(windowRef) else {
+                    return (true, ["status": "refused", "error": "window_not_in_scope", "message": "Window is not in scope."])
+                }
+                targetPID = pid
+            }
+            switch await guiDriver.captureScreen(windowPID: targetPID, maxWidth: maxWidth) {
+            case .success(let cap):
+                return (false, [
+                    "status": "ok",
+                    "frontmost_app": cap.frontmostApp,
+                    "frontmost_title": cap.frontmostTitle,
+                    "width": cap.width,
+                    "height": cap.height,
+                    "screen_width": cap.screenWidth,
+                    "screen_height": cap.screenHeight,
+                    "image_path": cap.imagePath,
+                    "_image_base64": cap.jpegBase64,
+                    "_image_mime_type": "image/jpeg"
+                ])
+            case .failure(let err):
+                return (true, ["status": "refused", "error": err.rawValue, "message": "Screen capture failed: \(err.rawValue)."])
+            }
+
+        case .click(let x, let y, let button, let clicks):
+            let startGen = await generationProvider()
+            let front = guiDriver.frontmostAppInfo()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: front.appName.isEmpty ? "Screen" : front.appName,
+                windowTitle: front.windowTitle,
+                operationLabel: "Click \(button) (\(Int(x)), \(Int(y)))"
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let outcome = guiDriver.click(x: x, y: y, button: button, clicks: clicks)
+            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+
+        case .typeText(let text, let submit):
+            let front = guiDriver.frontmostAppInfo()
+            if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
+                return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to type into blocked app."])
+            }
+            let startGen = await generationProvider()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: front.appName.isEmpty ? "Focused Field" : front.appName,
+                windowTitle: front.windowTitle,
+                operationLabel: submit ? "Type text and press Return" : "Type text",
+                exactText: text
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let outcome = guiDriver.typeText(text, submit: submit)
+            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+
+        case .pressKey(let combo):
+            let front = guiDriver.frontmostAppInfo()
+            if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
+                return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to send key combo to blocked app."])
+            }
+            let startGen = await generationProvider()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: front.appName.isEmpty ? "Focused App" : front.appName,
+                windowTitle: front.windowTitle,
+                operationLabel: "Press key \(combo)"
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let outcome = guiDriver.pressKey(combo: combo)
+            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+
+        case .scroll(let x, let y, let dx, let dy):
+            let startGen = await generationProvider()
+            let front = guiDriver.frontmostAppInfo()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: front.appName.isEmpty ? "Screen" : front.appName,
+                windowTitle: front.windowTitle,
+                operationLabel: "Scroll (\(dx), \(dy))"
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let outcome = guiDriver.scroll(x: x, y: y, dx: dx, dy: dy)
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
         }
     }

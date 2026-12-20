@@ -103,6 +103,10 @@ public actor TurnCoordinator {
     private var sessionStarted = false
     private var listeners: [UUID: SnapshotListener] = [:]
     private var cancelHooks: [UUID: CancelHook] = [:]
+    private var pendingDeltaNotifyTask: Task<Void, Never>?
+    private var lastDeltaNotifyAt: ContinuousClock.Instant?
+    private var turnHasEmittedDelta = false
+    private let deltaThrottleClock = ContinuousClock()
 
     public init() {}
 
@@ -149,6 +153,38 @@ public actor TurnCoordinator {
     }
 
     private func notify() {
+        pendingDeltaNotifyTask?.cancel()
+        pendingDeltaNotifyTask = nil
+        lastDeltaNotifyAt = deltaThrottleClock.now
+        let snap = snapshot()
+        for listener in listeners.values {
+            listener(snap)
+        }
+    }
+
+    private func notifyDeltaThrottled() {
+        if !turnHasEmittedDelta {
+            turnHasEmittedDelta = true
+            notify()
+            return
+        }
+        let now = deltaThrottleClock.now
+        if let last = lastDeltaNotifyAt, last.duration(to: now) >= .milliseconds(33) {
+            notify()
+            return
+        }
+        guard pendingDeltaNotifyTask == nil else { return }
+        pendingDeltaNotifyTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(33))
+            guard !Task.isCancelled else { return }
+            await self?.flushPendingDeltaNotify()
+        }
+    }
+
+    private func flushPendingDeltaNotify() {
+        guard pendingDeltaNotifyTask != nil else { return }
+        pendingDeltaNotifyTask = nil
+        lastDeltaNotifyAt = deltaThrottleClock.now
         let snap = snapshot()
         for listener in listeners.values {
             listener(snap)
@@ -216,6 +252,7 @@ public actor TurnCoordinator {
         let turnID = UUID()
         let turnGeneration = generation
         activeTurnID = turnID
+        turnHasEmittedDelta = false
         state = .running(turnID: turnID, generation: turnGeneration)
         pendingPermission = nil
         statusText = "Connecting to router..."
@@ -373,14 +410,14 @@ public actor TurnCoordinator {
                 (text + delta, thinking, incomplete, receipt)
             }
             statusText = "Streaming response..."
-            notify()
+            notifyDeltaThrottled()
 
         case .thinkingDelta(let delta):
             updateActiveAssistant { text, thinking, incomplete, receipt in
                 (text, thinking + delta, incomplete, receipt)
             }
             statusText = "Thinking..."
-            notify()
+            notifyDeltaThrottled()
 
         case .toolCall(let call):
             transcript.append(TranscriptItem(turnID: turnID, kind: .toolCall(call)))

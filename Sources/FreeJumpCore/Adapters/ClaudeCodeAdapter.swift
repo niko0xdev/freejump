@@ -31,7 +31,7 @@ public actor ClaudeCodeAdapter: AgentBackend {
         return AgentProbeResult(status: desc.status, executablePath: desc.executablePath, version: desc.version)
     }
 
-    public static let fastDesktopSystemPrompt = "You are FreeJump, a fast macOS desktop assistant. Reply concisely and act directly. When asked to inspect or control macOS apps or windows, prefer the attached FreeJump MCP tools (list_scoped_windows, read_window, focus_window, press, set_value) instead of slow shell scripts. Do not narrate long plans for simple requests."
+    public static let fastDesktopSystemPrompt = "You are FreeJump, a fast macOS desktop assistant. Reply concisely and act directly. Available FreeJump MCP GUI tools: open_app, open_url, capture_screen, click, type_text, press_key, scroll, list_scoped_windows, read_window, focus_window, press, set_value. When the user asks to open an app or browser (e.g. Chrome, Safari, Notes) or check something in Chrome/an app, ALWAYS perform it visibly on screen with FreeJump MCP tools (open_app / open_url / capture_screen / click / type_text / press_key). NEVER substitute headless curl, WebFetch, or Playwright unless the user explicitly asks for headless/CLI output. Do not narrate long plans for simple requests."
 
     public static func buildArguments(for session: AgentSessionConfig, mcpConfigJSON: String? = nil) -> [String] {
         if session.profile.isCLIDefault {
@@ -155,6 +155,32 @@ public actor ClaudeCodeAdapter: AgentBackend {
         self.session = session
         self.cancelled = false
         self.isolatedDir = try IsolatedTempDirectory(prefix: "freejump-claude")
+    }
+
+    /// Pre-warms the persistent Claude Code CLI process in the background so Turn 1 skips cold-start latency.
+    public func warmUp(session: AgentSessionConfig) async {
+        guard !busy else { return }
+        if let existing = processGroup, existing.isRunning(), self.session?.mcpServer == session.mcpServer, self.session?.profile == session.profile {
+            return
+        }
+        guard (try? session.profile.validate(secret: session.secret, for: .claudeCode)) != nil else { return }
+        await cancel()
+        self.session = session
+        self.cancelled = false
+        guard let dir = try? IsolatedTempDirectory(prefix: "freejump-claude") else { return }
+        self.isolatedDir = dir
+        let mcpJSON = session.mcpServer.flatMap { try? Self.buildMCPConfigJSON(server: $0) }
+        let args = Self.buildArguments(for: session, mcpConfigJSON: mcpJSON)
+        let env = Self.buildEnvironment(for: session, isolatedDir: dir.url)
+        if let proc = try? OwnedProcessGroup.spawn(
+            executablePath: session.executablePath,
+            arguments: args,
+            currentDirectory: session.workspaceURL,
+            environment: env,
+            captureStderr: true
+        ) {
+            self.processGroup = proc
+        }
     }
 
     public func send(turn: AgentTurnRequest) async throws {

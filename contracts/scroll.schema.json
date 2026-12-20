@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niko0xdev/freejump/contracts/scroll.schema.json",
+  "title": "scroll",
+  "description": "Scroll by pixel delta (dx, dy) at logical screen coordinates (x, y).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "x": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 16384
+    },
+    "y": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 16384
+    },
+    "dx": {
+      "type": "integer",
+      "minimum": -2000,
+      "maximum": 2000
+    },
+    "dy": {
+      "type": "integer",
+      "minimum": -2000,
+      "maximum": 2000
+    }
+  },
+  "required": ["x", "y", "dx", "dy"]
+}

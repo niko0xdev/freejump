@@ -4,16 +4,23 @@ import Testing
 
 @Suite("MacToolContract")
 struct MacToolContractTests {
-    @Test("Accepts valid calls for all 5 contract tools")
+    @Test("Accepts valid calls for all 12 contract tools")
     func acceptsValidCalls() throws {
         #expect(try MacToolContractValidator.validate(toolName: "list_scoped_windows", arguments: [:]) == .listScopedWindows)
         #expect(try MacToolContractValidator.validate(toolName: "read_window", arguments: ["window_ref": "win_abcd1234efgh"]) == .readWindow(windowRef: "win_abcd1234efgh"))
         #expect(try MacToolContractValidator.validate(toolName: "focus_window", arguments: ["window_ref": "win_abcd1234efgh"]) == .focusWindow(windowRef: "win_abcd1234efgh"))
         #expect(try MacToolContractValidator.validate(toolName: "press", arguments: ["element_ref": "el_abcd1234efgh"]) == .press(elementRef: "el_abcd1234efgh"))
         #expect(try MacToolContractValidator.validate(toolName: "set_value", arguments: ["element_ref": "el_abcd1234efgh", "text": "Hello"]) == .setValue(elementRef: "el_abcd1234efgh", text: "Hello"))
+        #expect(try MacToolContractValidator.validate(toolName: "open_app", arguments: ["app_name": "Google Chrome"]) == .openApp(appName: "Google Chrome"))
+        #expect(try MacToolContractValidator.validate(toolName: "open_url", arguments: ["url": "https://www.google.com/search?q=BTC", "app_name": "Google Chrome"]) == .openURL(url: "https://www.google.com/search?q=BTC", appName: "Google Chrome"))
+        #expect(try MacToolContractValidator.validate(toolName: "capture_screen", arguments: ["max_width": 1280]) == .captureScreen(windowRef: nil, maxWidth: 1280))
+        #expect(try MacToolContractValidator.validate(toolName: "click", arguments: ["x": 120.5, "y": 300, "button": "left", "clicks": 2]) == .click(x: 120.5, y: 300, button: "left", clicks: 2))
+        #expect(try MacToolContractValidator.validate(toolName: "type_text", arguments: ["text": "BTC price", "submit": true]) == .typeText(text: "BTC price", submit: true))
+        #expect(try MacToolContractValidator.validate(toolName: "press_key", arguments: ["combo": "Command+L"]) == .pressKey(combo: "cmd+l"))
+        #expect(try MacToolContractValidator.validate(toolName: "scroll", arguments: ["x": 500, "y": 400, "dx": 0, "dy": 360]) == .scroll(x: 500, y: 400, dx: 0, dy: 360))
     }
 
-    @Test("Rejects unknown tools, extra fields, bad refs, bidi overrides, and control chars")
+    @Test("Rejects unknown tools, extra fields, bad refs, bad URLs, bad keys, bidi overrides, and control chars")
     func rejectsInvalidCalls() {
         #expect(throws: MacToolContractError.unknownTool) {
             _ = try MacToolContractValidator.validate(toolName: "click_at_xy", arguments: [:])
@@ -36,6 +43,36 @@ struct MacToolContractTests {
         #expect(throws: MacToolContractError.textTooLong) {
             _ = try MacToolContractValidator.validate(toolName: "set_value", arguments: ["element_ref": "el_abcd1234efgh", "text": String(repeating: "x", count: 5000)])
         }
+        #expect(throws: MacToolContractError.invalidURL) {
+            _ = try MacToolContractValidator.validate(toolName: "open_url", arguments: ["url": "file:///etc/passwd"])
+        }
+        #expect(throws: MacToolContractError.invalidURL) {
+            _ = try MacToolContractValidator.validate(toolName: "open_url", arguments: ["url": "javascript:alert(1)"])
+        }
+        #expect(throws: MacToolContractError.invalidURL) {
+            _ = try MacToolContractValidator.validate(toolName: "open_url", arguments: ["url": "https://user:pass@example.com"])
+        }
+        #expect(throws: MacToolContractError.invalidKeyCombo) {
+            _ = try MacToolContractValidator.validate(toolName: "press_key", arguments: ["combo": "cmd+nonexistent"])
+        }
+        #expect(throws: MacToolContractError.outOfBounds) {
+            _ = try MacToolContractValidator.validate(toolName: "click", arguments: ["x": -10, "y": 50])
+        }
+        #expect(throws: MacToolContractError.outOfBounds) {
+            _ = try MacToolContractValidator.validate(toolName: "scroll", arguments: ["x": 100, "y": 100, "dx": 0, "dy": 5000])
+        }
+    }
+
+    @Test("Classifies sensitive vs safe GUI actions accurately")
+    func sensitivityClassifier() {
+        #expect(MacToolContractValidator.isSensitiveAction(call: .openApp(appName: "Google Chrome")) == false)
+        #expect(MacToolContractValidator.isSensitiveAction(call: .openURL(url: "https://google.com", appName: "Google Chrome")) == false)
+        #expect(MacToolContractValidator.isSensitiveAction(call: .pressKey(combo: "cmd+l")) == false)
+        #expect(MacToolContractValidator.isSensitiveAction(call: .pressKey(combo: "cmd+q")) == true)
+        #expect(MacToolContractValidator.isSensitiveAction(call: .pressKey(combo: "shift+delete")) == true)
+        #expect(MacToolContractValidator.isSensitiveAction(call: .press(elementRef: "el_abcd1234"), elementLabel: "Delete Account") == true)
+        #expect(MacToolContractValidator.isSensitiveAction(call: .press(elementRef: "el_abcd1234"), elementLabel: "Thanh toán ngay") == true)
+        #expect(MacToolContractValidator.isSensitiveAction(call: .press(elementRef: "el_abcd1234"), elementLabel: "Search") == false)
     }
 
     @Test("Checked-in JSON schemas exist for every tool")

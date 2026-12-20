@@ -182,7 +182,7 @@ public final class MCPBridgeServer: @unchecked Sendable {
             let n = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
             if n <= 0 { break }
             buffer.append(contentsOf: chunk.prefix(n))
-            if buffer.count > 262_144 { break }
+            if buffer.count > 1_048_576 { break }
 
             while let nl = buffer.firstIndex(of: 10) {
                 let line = Data(buffer.prefix(upTo: nl))
@@ -285,7 +285,7 @@ public final class MCPBridgeServer: @unchecked Sendable {
                 }
                 break
             }
-            if buf.count > 1_048_576 { break }
+            if buf.count > 8_388_608 { break }
         }
         return (true, ["status": "refused", "error": "bridge_timeout", "message": "Timed out waiting for FreeJump app response."])
     }

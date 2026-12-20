@@ -107,6 +107,7 @@ struct FreeJumpApp: App {
 final class LaunchCoordinator: ObservableObject {
     private var started = false
     private var hotKey: GlobalHotKeyManager?
+    private var escapeKillSwitch: GlobalEscapeKillSwitch?
 
     func startIfNeeded(
         model: ChatWindowModel,
@@ -127,6 +128,14 @@ final class LaunchCoordinator: ObservableObject {
                     doctor: doctor,
                     permissionSetup: permissionSetup
                 )
+            }
+        }
+        escapeKillSwitch = GlobalEscapeKillSwitch { [weak model] in
+            Task { @MainActor in
+                guard let model else { return }
+                if model.busy || model.pendingApproval != nil || model.pendingPermission != nil {
+                    model.stop()
+                }
             }
         }
         floating.show(
@@ -157,6 +166,8 @@ final class ChatWindowModel: ObservableObject {
 
     @Published var agents: [AgentDescriptor] = []
     @Published var selectedAgentKind: AgentKind = .claudeCode
+    @Published var useFastGUIEngine: Bool = false
+    @Published var fastGUIProvider: DiscoveredAPIProvider?
     @Published var defaultPermissionMode: PermissionMode = .ask
     @Published var workspaceURL: URL?
     @Published var recentWorkspaces: [URL] = []
@@ -170,14 +181,17 @@ final class ChatWindowModel: ObservableObject {
     @Published var dismissedLastResult = false
 
     static let defaultPermissionModeKey = "io.github.niko0xdev.freejump.default-permission-mode"
+    static let useFastGUIKey = "io.github.niko0xdev.freejump.use-fast-gui"
 
     let registry = AgentRegistry()
     let coordinator = TurnCoordinator()
     let windowScope = WindowScopeManager()
     let approvalGate = ApprovalGate(timeoutSeconds: 30)
+    let guiDriver = LiveMacGUIDriver()
     private var mcpBridge: MCPBridgeServer?
     private var actionExecutor: VerifiedActionExecutor?
     private var activeBackend: (any AgentBackend)?
+    private var fastGUIBackend: FastGUIBackend?
 
     init() {
         if let savedAgent = UserDefaults.standard.string(forKey: RouterProfileStore.selectedAgentKey),
@@ -187,6 +201,12 @@ final class ChatWindowModel: ObservableObject {
         if let savedPerm = UserDefaults.standard.string(forKey: Self.defaultPermissionModeKey),
            let mode = PermissionMode(rawValue: savedPerm) {
             defaultPermissionMode = mode
+        }
+        fastGUIProvider = LocalProviderDiscovery.discover()
+        if UserDefaults.standard.object(forKey: Self.useFastGUIKey) != nil {
+            useFastGUIEngine = UserDefaults.standard.bool(forKey: Self.useFastGUIKey) && (fastGUIProvider != nil)
+        } else {
+            useFastGUIEngine = (fastGUIProvider != nil)
         }
         if let savedWS = UserDefaults.standard.string(forKey: RouterProfileStore.selectedWorkspaceKey),
            FileManager.default.fileExists(atPath: savedWS) {
@@ -199,15 +219,23 @@ final class ChatWindowModel: ObservableObject {
         actionExecutor = VerifiedActionExecutor(
             scope: windowScope,
             approvalGate: approvalGate,
+            guiDriver: guiDriver,
             generationProvider: { [weak self] in
                 guard let self else { return 0 }
                 return await self.coordinator.generation
+            },
+            autoApproveSafeActionsProvider: { [weak self] in
+                guard let self else { return false }
+                return await MainActor.run {
+                    self.defaultPermissionMode == .auto
+                }
             }
         )
 
         Task {
             await attachObservers()
             await refreshAgents()
+            await prewarmActiveAgentIfNeeded()
         }
     }
 
@@ -323,7 +351,28 @@ final class ChatWindowModel: ObservableObject {
     }
 
     func refreshAgents() async {
+        fastGUIProvider = LocalProviderDiscovery.discover()
         agents = await registry.discoverAll()
+    }
+
+    private func prewarmActiveAgentIfNeeded() async {
+        guard !useFastGUIEngine,
+              selectedAgentKind == .claudeCode,
+              let exe = selectedAgentDescriptor?.executablePath,
+              let ws = workspaceURL else {
+            return
+        }
+        let mcpConfig = ensureMCPBridgeConfig()
+        let backend = makeBackendIfNeeded(for: .claudeCode)
+        guard let claude = backend as? ClaudeCodeAdapter else { return }
+        let session = AgentSessionConfig(
+            executablePath: exe,
+            profile: effectiveProfile,
+            secret: "",
+            workspaceURL: ws,
+            mcpServer: mcpConfig
+        )
+        await claude.warmUp(session: session)
     }
 
     func refreshPermissions() {
@@ -335,13 +384,29 @@ final class ChatWindowModel: ObservableObject {
         refreshPermissions()
     }
 
+    func selectFastGUIEngine() {
+        guard fastGUIProvider != nil else { return }
+        useFastGUIEngine = true
+        UserDefaults.standard.set(true, forKey: Self.useFastGUIKey)
+        activeBackend = nil
+        if busy || stopping || pendingApproval != nil {
+            Task { await coordinator.stop(clearTranscript: false) }
+        }
+    }
+
     func selectAgent(_ kind: AgentKind) {
-        guard selectedAgentKind != kind else { return }
+        let changed = useFastGUIEngine || selectedAgentKind != kind
+        guard changed else { return }
+        useFastGUIEngine = false
+        UserDefaults.standard.set(false, forKey: Self.useFastGUIKey)
         selectedAgentKind = kind
         UserDefaults.standard.set(kind.rawValue, forKey: RouterProfileStore.selectedAgentKey)
         activeBackend = nil
         if busy || stopping || pendingApproval != nil {
             Task { await coordinator.stop(clearTranscript: false) }
+        }
+        if kind == .claudeCode {
+            Task { await prewarmActiveAgentIfNeeded() }
         }
     }
 
@@ -384,6 +449,22 @@ final class ChatWindowModel: ObservableObject {
         windowScope.setScopedWindows(Array(selectedWindowRefs))
     }
 
+    private func ensureMCPBridgeConfig() -> MCPServerConfig? {
+        guard let helperPath = Self.locateMCPHelper(),
+              let executor = actionExecutor else {
+            return nil
+        }
+        if mcpBridge == nil {
+            let bridge = MCPBridgeServer { name, args in
+                await executor.executeTool(name: name, arguments: args)
+            }
+            if (try? bridge.start()) != nil {
+                mcpBridge = bridge
+            }
+        }
+        return mcpBridge?.mcpServerConfig(executablePath: helperPath)
+    }
+
     func submit(from surface: ChatSurface, onMissingAgent: (() -> Void)? = nil) {
         guard canSubmit else { return }
 
@@ -393,7 +474,51 @@ final class ChatWindowModel: ObservableObject {
         dismissedLastResult = false
         let ws = workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser
 
+        // 0ms local fast path for unambiguous single-step EN/VI commands.
+        if let instant = LocalInstantCommandRouter.match(prompt), let executor = actionExecutor {
+            Task {
+                let turnID = UUID()
+                let result = await executor.executeTool(name: instant.toolName, arguments: instant.toDictionary())
+                let msg = (result.payload["message"] as? String) ?? instant.displaySummary
+                let text = result.isError ? "⚠️ \(msg)" : "✅ \(instant.displaySummary)"
+                await MainActor.run {
+                    self.transcript.append(TranscriptItem(turnID: turnID, kind: .user(prompt)))
+                    self.transcript.append(TranscriptItem(turnID: turnID, kind: .assistant(text: text, thinking: "", isIncomplete: result.isError, receipt: nil)))
+                    self.status = result.isError ? msg : Localizer.string("status.completed")
+                }
+            }
+            return
+        }
+
         Task {
+            // Fast GUI Direct Engine (FreeFall-style direct SSE streaming, zero CLI cold-start).
+            if useFastGUIEngine, let provider = fastGUIProvider ?? LocalProviderDiscovery.discover(), let executor = actionExecutor {
+                fastGUIProvider = provider
+                let backend: FastGUIBackend
+                if let existing = fastGUIBackend {
+                    await existing.updateProvider(provider)
+                    backend = existing
+                } else {
+                    let created = FastGUIBackend(executor: executor, guiDriver: guiDriver, provider: provider)
+                    fastGUIBackend = created
+                    backend = created
+                }
+                await coordinator.configureSession(
+                    backend: backend,
+                    executablePath: FastGUIBackend.sentinelExecutablePath,
+                    profile: profile,
+                    secret: "",
+                    workspaceURL: ws,
+                    mcpServer: nil
+                )
+                do {
+                    _ = try await coordinator.send(prompt: prompt)
+                } catch {
+                    status = error.localizedDescription
+                }
+                return
+            }
+
             if agents.isEmpty {
                 await refreshAgents()
             }
@@ -408,25 +533,10 @@ final class ChatWindowModel: ObservableObject {
 
             let backend = makeBackendIfNeeded(for: selectedAgentKind)
             var mcpConfig: MCPServerConfig? = nil
-            if selectedAgentKind.defaultCapabilities.mcp && windowScope.isTrusted,
-               let helperPath = Self.locateMCPHelper(),
-               let executor = actionExecutor {
-                if selectedWindowRefs.isEmpty {
-                    // Auto-scope all non-blocked visible windows for Floating Pill usage;
-                    // secure apps (1Password, Keychain Access, Passwords, Bitwarden) remain strictly excluded,
-                    // and every mutating action still requires explicit native one-use approval.
-                    let discovered = windowScope.refreshAvailableWindows()
-                    windowScope.setScopedWindows(discovered.map(\.windowRef))
-                }
-                if mcpBridge == nil {
-                    let bridge = MCPBridgeServer { name, args in
-                        await executor.executeTool(name: name, arguments: args)
-                    }
-                    if (try? bridge.start()) != nil {
-                        mcpBridge = bridge
-                    }
-                }
-                mcpConfig = mcpBridge?.mcpServerConfig(executablePath: helperPath)
+            if selectedAgentKind.defaultCapabilities.mcp {
+                // Lazily attach MCP bridge without running slow synchronous AX refresh on @MainActor.
+                // WindowScopeManager auto-scopes visible non-blocked windows lazily on first list_scoped_windows call.
+                mcpConfig = ensureMCPBridgeConfig()
             }
 
             await coordinator.configureSession(
@@ -718,15 +828,12 @@ struct ChatWindow: View {
                 }
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .id(running.text)
-                .transition(.opacity)
                 Spacer(minLength: 2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .overlay(WindowDragArea(showHandCursor: true))
             .help(Localizer.string("action.drag_bar"))
-            .animation(.easeInOut(duration: 0.16), value: running.text)
 
             // Right slot: Stop (pulse) (Figma 25:546)
             runningStopButton

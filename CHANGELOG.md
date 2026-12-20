@@ -3,6 +3,26 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-21
+
+Major speed and native GUI control upgrade inspired by Freefall and Skydive — adds a direct Swift Fast GUI engine, 7 new native GUI MCP tools, zero-lag submit, Smart Auto-Approval, `Esc ×2` emergency stop, and warm OpenCode / Claude Code execution.
+
+### Added
+- **Fast GUI (Direct) engine (`FastGUIBackend`)**: Pure-Swift Freefall-style direct SSE streaming mode that bypasses coding-CLI cold start, reads existing local CLI credentials/endpoints read-only (`~/.claude/settings.json`, env vars, `~/.config/opencode/opencode.json`), attaches live `ScreenCaptureKit` screenshots, and executes streamed line commands (`open`, `open_url`, `click`, `type`, `press`, `scroll`, `wait`, `say`, `done`) the instant each newline arrives.
+- **Zero-latency local instant commands (`LocalInstantCommandRouter`)**: Single-step EN/VI commands (`open Chrome`, `mở chrome`, `mở google.com`, `scroll down`, `cuộn xuống`, `new tab`, `reload`, `go back`, `undo`) execute immediately without any LLM round-trip while multi-step requests (`mở chrome và check giá BTC`) always route to the AI loop.
+- **7 new native macOS GUI MCP tools** (12 total, with JSON Schemas in `contracts/`): `open_app`, `open_url` (with strict `http`/`https`/`mailto` validation and optional target browser), `capture_screen` (`ScreenCaptureKit` JPEG excluding FreeJump and blocked password managers, forwarded as MCP `image` content blocks), `click`, `type_text`, `press_key`, and `scroll`.
+- **Smart Auto-Approval in `Auto` mode**: Safe GUI actions (opening apps/URLs, navigation, safe clicks/typing) run directly without friction when `Permission Mode = Auto`. Password managers (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`), `AXSecureTextField` inputs, destructive shortcuts (`cmd+q`, `shift+delete`, `cmd+backspace`, `cmd+opt+esc`), and sensitive buttons (`Delete`, `Pay`, `Buy`, `Send`, `Submit`, `Xóa`, `Thanh toán`, `Mua`, `Gửi`) remain strictly protected.
+- **Global `Esc ×2` emergency kill-switch (`GlobalEscapeKillSwitch`)**: Pressing Escape twice within `0.8 s` immediately stops any running turn from anywhere on macOS.
+- **OpenCode warm server + MCP injection**: CLI-default `OpenCode` now injects `FreeJumpMCP` via `OPENCODE_CONFIG_CONTENT` and reuses a local password-protected `opencode serve` instance across turns instead of spawning `--standalone` per prompt.
+- **Claude Code background pre-warming**: `ClaudeCodeAdapter.warmUp` pre-spawns the persistent CLI session after discovery when Claude Code is active so Turn 1 hits warm latency.
+
+### Fixed
+- **Eliminated `1.11 s` MainActor lag on submit**: Removed synchronous `windowScope.refreshAvailableWindows()` from `submit()`, pre-filtered apps with `CGWindowListCopyWindowInfo`, and skipped blocked password managers *before* any AX Mach IPC call (`1,109.9 ms` → `243.1 ms` lazy discovery; `0 ms` submit block).
+- **Fixed headless fallback when asked to open Chrome/apps**: Added explicit anti-headless GUI instructions to `ClaudeCodeAdapter`, `CodexAdapter`, `OpenCodeAdapter`, and `FastGUIBackend` so requests like `"mở chrome và check giá BTC"` visibly open Google Chrome and inspect the real page instead of running headless `curl`.
+- **Explicit `User-Agent: FreeJump/0.5.0`** on `FastGUIBackend` HTTP requests so strict WAF/proxy gateways accept direct SSE streaming cleanly.
+- **Reduced SwiftUI streaming jank**: Added `33 ms` snapshot coalescing for rapid `.textDelta`/`.thinkingDelta` events in `TurnCoordinator` and removed per-token `.id(running.text)` view churn in `runningPillView`.
+- **Larger `MCPBridgeServer` buffers**: Raised socket payload caps to support base64 JPEG screenshots (`8 MB` response buffer).
+
 ## [0.4.0] - 2026-12-20
 
 First signed and Apple-notarized public release of FreeJump for macOS (**Apple Silicon `arm64`** and **Intel `x86_64`**).

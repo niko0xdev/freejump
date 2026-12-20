@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niko0xdev/freejump/contracts/capture_screen.schema.json",
+  "title": "capture_screen",
+  "description": "Capture a JPEG screenshot of the screen or a scoped window via ScreenCaptureKit, excluding FreeJump and blocked password managers.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "window_ref": {
+      "type": "string",
+      "pattern": "^win_[a-zA-Z0-9_-]{8,64}$",
+      "maxLength": 72
+    },
+    "max_width": {
+      "type": "integer",
+      "minimum": 320,
+      "maximum": 1920
+    }
+  },
+  "required": []
+}

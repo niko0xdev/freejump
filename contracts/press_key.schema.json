@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niko0xdev/freejump/contracts/press_key.schema.json",
+  "title": "press_key",
+  "description": "Press a validated keyboard shortcut or key combo (e.g. cmd+l, cmd+t, return, escape).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "combo": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    }
+  },
+  "required": ["combo"]
+}

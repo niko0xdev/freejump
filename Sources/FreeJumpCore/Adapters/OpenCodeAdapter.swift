@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import Security
 
 /// AgentBackend adapter for OpenCode CLI (`opencode run --format json --standalone`).
 /// Generates an isolated temporary `OPENCODE_CONFIG` with custom provider & MCP settings
@@ -13,9 +14,16 @@ public actor OpenCodeAdapter: AgentBackend {
     private var session: AgentSessionConfig?
     private var isolatedDir: IsolatedTempDirectory?
     private var processGroup: OwnedProcessGroup?
+    private var serveProcess: OwnedProcessGroup?
+    private var servePort: UInt16?
+    private var servePassword: String?
     private var remoteSessionID: String?
     private var busy = false
     private var cancelled = false
+
+    private static let desktopGUIInstruction = """
+    [FreeJump Desktop GUI] When asked to open an app or browser (e.g. Chrome, Safari, Notes) or check a website visually, ALWAYS use the attached `freejump` MCP GUI tools (open_app, open_url, capture_screen, click, type_text, press_key, scroll, list_scoped_windows, read_window, focus_window, press, set_value) visibly on screen. NEVER substitute headless curl, WebFetch, or Playwright unless explicitly asked.
+    """
 
     public init() {
         var captured: AsyncStream<AgentEvent>.Continuation!
@@ -88,17 +96,37 @@ public actor OpenCodeAdapter: AgentBackend {
         return String(decoding: data, as: UTF8.self)
     }
 
+    public static func buildMCPConfigContentJSON(server: MCPServerConfig) throws -> String {
+        let payload: [String: Any] = [
+            "mcp": [
+                server.name: [
+                    "type": "local",
+                    "command": [server.executablePath] + server.arguments,
+                    "enabled": true,
+                    "environment": server.environment
+                ]
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: data, as: UTF8.self)
+    }
+
     public static func buildArguments(
         for session: AgentSessionConfig,
         remoteSessionID: String? = nil,
+        serverURL: String? = nil,
         prompt: String
     ) -> [String] {
         var args = [
             "run",
-            "--format", "json",
-            "--standalone",
-            "--archived"
+            "--format", "json"
         ]
+        if let serverURL, !serverURL.isEmpty {
+            args += ["--server", serverURL]
+        } else {
+            args.append("--standalone")
+        }
+        args.append("--archived")
         if !session.profile.isCLIDefault {
             args += ["--model", "freejump/\(session.profile.model)"]
         }
@@ -115,12 +143,21 @@ public actor OpenCodeAdapter: AgentBackend {
     public static func buildEnvironment(
         for session: AgentSessionConfig,
         isolatedDir: URL,
-        configPath: URL
+        configPath: URL,
+        serverPassword: String? = nil
     ) -> [String: String] {
         if session.profile.isCLIDefault {
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = ChildEnvironmentBuilder.buildPATH(executablePath: session.executablePath)
             env["NO_COLOR"] = "1"
+            if let mcp = session.mcpServer,
+               let contentJSON = try? buildMCPConfigContentJSON(server: mcp) {
+                env["OPENCODE_CONFIG_CONTENT"] = contentJSON
+            }
+            if let serverPassword, !serverPassword.isEmpty {
+                env["OPENCODE_PASSWORD"] = serverPassword
+                env["OPENCODE_SERVER_PASSWORD"] = serverPassword
+            }
             return env
         }
         var env: [String: String] = [
@@ -150,7 +187,97 @@ public actor OpenCodeAdapter: AgentBackend {
             let configJSON = try Self.buildConfigJSON(for: session)
             let configPath = dir.url.appendingPathComponent("opencode.json")
             try configJSON.write(to: configPath, atomically: true, encoding: .utf8)
+        } else if URL(fileURLWithPath: session.executablePath).lastPathComponent == "opencode" {
+            startWarmServerIfPossible(for: session, isolatedDir: dir.url)
         }
+    }
+
+    private func startWarmServerIfPossible(for session: AgentSessionConfig, isolatedDir: URL) {
+        guard let port = Self.findFreeLocalPort() else { return }
+        var pwBytes = [UInt8](repeating: 0, count: 16)
+        _ = SecRandomCopyBytes(kSecRandomDefault, pwBytes.count, &pwBytes)
+        let password = pwBytes.map { String(format: "%02x", $0) }.joined()
+        let configPath = isolatedDir.appendingPathComponent("opencode.json")
+        let env = Self.buildEnvironment(
+            for: session,
+            isolatedDir: isolatedDir,
+            configPath: configPath,
+            serverPassword: password
+        )
+        guard let proc = try? OwnedProcessGroup.spawn(
+            executablePath: session.executablePath,
+            arguments: ["serve", "--hostname", "127.0.0.1", "--port", String(port)],
+            currentDirectory: session.workspaceURL,
+            environment: env,
+            captureStderr: true
+        ) else {
+            return
+        }
+        proc.closeStdin()
+
+        let deadline = Date().addingTimeInterval(2.0)
+        var ready = false
+        while Date() < deadline {
+            if !proc.isRunning() { break }
+            if Self.canConnectTCP(port: port) {
+                ready = true
+                break
+            }
+            usleep(40_000)
+        }
+        if ready {
+            self.serveProcess = proc
+            self.servePort = port
+            self.servePassword = password
+        } else {
+            proc.terminateGroup(graceMilliseconds: 200)
+            proc.closeStdout()
+            proc.closeStderr()
+        }
+    }
+
+    private static func findFreeLocalPort() -> UInt16? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bound = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0 else { return nil }
+        var actual = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let rc = withUnsafeMutablePointer(to: &actual) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                getsockname(fd, sockPtr, &len)
+            }
+        }
+        guard rc == 0 else { return nil }
+        let port = UInt16(bigEndian: actual.sin_port)
+        return port > 0 ? port : nil
+    }
+
+    private static func canConnectTCP(port: UInt16) -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let rc = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return rc == 0
     }
 
     public func send(turn: AgentTurnRequest) async throws {
@@ -165,8 +292,22 @@ public actor OpenCodeAdapter: AgentBackend {
         cancelled = false
 
         let configPath = isolatedDir.url.appendingPathComponent("opencode.json")
-        let args = Self.buildArguments(for: session, remoteSessionID: remoteSessionID, prompt: turn.prompt)
-        let env = Self.buildEnvironment(for: session, isolatedDir: isolatedDir.url, configPath: configPath)
+        let serverURL: String? = (serveProcess?.isRunning() == true && servePort != nil)
+            ? "http://127.0.0.1:\(servePort!)"
+            : nil
+        let effectivePrompt: String
+        if session.mcpServer != nil && remoteSessionID == nil {
+            effectivePrompt = "\(Self.desktopGUIInstruction)\n\nUser request: \(turn.prompt)"
+        } else {
+            effectivePrompt = turn.prompt
+        }
+        let args = Self.buildArguments(for: session, remoteSessionID: remoteSessionID, serverURL: serverURL, prompt: effectivePrompt)
+        let env = Self.buildEnvironment(
+            for: session,
+            isolatedDir: isolatedDir.url,
+            configPath: configPath,
+            serverPassword: serverURL != nil ? servePassword : nil
+        )
 
         let proc: OwnedProcessGroup
         do {
@@ -290,6 +431,16 @@ public actor OpenCodeAdapter: AgentBackend {
                 proc.closeStdin()
                 proc.closeStdout()
                 proc.closeStderr()
+            }.value
+        }
+        if let srv = serveProcess {
+            serveProcess = nil
+            servePort = nil
+            servePassword = nil
+            await Task.detached {
+                srv.terminateGroup(graceMilliseconds: 300)
+                srv.closeStdout()
+                srv.closeStderr()
             }.value
         }
         if let dir = isolatedDir {

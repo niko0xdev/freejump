@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.4.0"><img src="https://img.shields.io/badge/release-v0.4.0-E0B45A?style=flat-square" alt="Release v0.4.0" /></a>
+  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.5.0"><img src="https://img.shields.io/badge/release-v0.5.0-E0B45A?style=flat-square" alt="Release v0.5.0" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.4.0)</strong></a> ·
+  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.5.0)</strong></a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/PERMISSIONS.md">Safety &amp; Permissions</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -33,11 +33,11 @@
 
 ## Why FreeJump?
 
-- **Use the CLIs you already pay for** — FreeJump drives `claude`, `codex`, `opencode`, and `pi` directly using their existing local login and configuration. No bundled cloud, no double billing, no mandatory router setup.
-- **Skydive-grade floating pill (`320×40`)** — Summon or hide anywhere with **`⌥ Space`**, drag to any screen corner (position saved), auto-wrapping growing input, live inline Markdown/tool status while running, and a quiet result whisper that dims after 30 seconds and auto-dismisses after 2 minutes.
-- **Fast by default** — Lean CLI invocation (`--safe-mode`, `--disable-slash-commands`, `--effort low`, thinking disabled for quick desktop tasks), warm persistent `FreeJumpMCP` sessions, and batched Accessibility IPC reads (`AXUIElementCopyMultipleAttributeValues`).
-- **Strict local-first Mac safety** — An unprivileged `FreeJumpMCP` stdio helper talks to `FreeJump.app` over a per-session `0600` Unix socket. Secure apps (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`) are never offered, `AXSecureTextField` values are never read or written, and every mutating action requires a native **one-use confirmation** (default **Deny**; Return never approves).
-- **Native macOS, tiny footprint** — Built with Swift, SwiftUI, and AppKit. Separate signed & notarized DMGs for **Apple Silicon (`arm64`)** and **Intel (`x86_64`)** (~2.9 MB each).
+- **Fast GUI (Direct) & CLI modes** — Run FreeJump's pure-Swift **Fast GUI** direct SSE engine (zero CLI cold start, live `ScreenCaptureKit` vision, instant EN/VI single-step shortcuts) **or** drive `claude`, `codex`, `opencode`, and `pi` directly using their existing local login and configuration.
+- **Skydive-grade floating pill (`320×40`)** — Summon or hide anywhere with **`⌥ Space`**, drag to any screen corner (position saved), auto-wrapping growing input, throttled live Markdown/tool status while running, `Esc ×2` emergency stop, and a quiet result whisper that dims after 30 seconds and auto-dismisses after 2 minutes.
+- **Visible native macOS GUI control (`12` MCP tools)** — `open_app`, `open_url`, `capture_screen`, `click`, `type_text`, `press_key`, `scroll`, plus scoped AX tools (`list_scoped_windows`, `read_window`, `focus_window`, `press`, `set_value`). Requests like `"mở chrome và check giá BTC"` open Chrome visibly instead of running headless.
+- **Smart Auto-Approval & strict safety** — In **Auto** mode, safe GUI actions run directly with `Esc ×2` instant stop. Password managers (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`), `AXSecureTextField` inputs, destructive shortcuts (`cmd+q`, `shift+delete`, etc.), and sensitive buttons always remain protected or require native **one-use confirmation** (default **Deny**; Return never approves).
+- **Native macOS, tiny footprint** — Built with Swift, SwiftUI, and AppKit. Separate signed & notarized DMGs for **Apple Silicon (`arm64`)** and **Intel (`x86_64`)** (~3 MB each).
 
 ## Meet Glide
 
@@ -50,9 +50,9 @@
 
 ## Quick Start
 
-1. **Download** from [GitHub Releases (`v0.4.0`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
-   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.4.0-arm64.dmg`
-   - **Intel Mac (`x86_64`)**: `FreeJump-0.4.0-x86_64.dmg`
+1. **Download** from [GitHub Releases (`v0.5.0`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
+   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.5.0-arm64.dmg`
+   - **Intel Mac (`x86_64`)**: `FreeJump-0.5.0-x86_64.dmg`
    ```sh
    # Optional: verify download checksum
    shasum -a 256 -c SHA256SUMS.txt
@@ -66,9 +66,10 @@
 
 | Agent | CLI | MCP Mac Control | Default Auth |
 | --- | --- | :---: | --- |
-| **Claude Code** | `claude` (`>= 2.0.0`) | Yes | Existing CLI login/config (lean fast flags) |
+| **Fast GUI (Direct)** | Built-in (`ScreenCaptureKit` + SSE) | Yes (native) | Auto-discovers existing CLI/env API config |
+| **Claude Code** | `claude` (`>= 2.0.0`) | Yes (pre-warmed) | Existing CLI login/config (lean fast flags) |
 | **Codex** | `codex` (`>= 0.100.0`) | Yes | Existing CLI login/config (`low` reasoning effort) |
-| **OpenCode** | `opencode` (`>= 1.0.0`) | Yes | Existing CLI login/config |
+| **OpenCode** | `opencode` (`>= 1.0.0`) | Yes (warm `serve` + `OPENCODE_CONFIG_CONTENT`) | Existing CLI login/config |
 | **Pi** | `pi` (`>= 0.1.0`) | No *(disabled in UI)* | Existing CLI login/config |
 
 > `FreeJumpCore` also retains optional HTTPS/loopback router profile support (with macOS Keychain storage under `io.github.niko0xdev.freejump.router`) for headless integrations and automated tests.
@@ -104,7 +105,7 @@ See [SECURITY.md](SECURITY.md) and [docs/PERMISSIONS.md](docs/PERMISSIONS.md) fo
 # Build all targets (FreeJump, FreeJumpMCP, FreeJumpFixture)
 swift build
 
-# Run the full test suite (8 XCTests + 71 Swift Testing tests across 22 suites)
+# Run the full test suite (8 XCTests + 77 Swift Testing tests across 23 suites)
 swift test
 
 # Run optional local loopback compatibility probes
@@ -134,7 +135,7 @@ open -a dist/FreeJump.app --args -AppleLanguages "(vi)"
 
 ## Documentation & Community
 
-- [CHANGELOG.md](CHANGELOG.md) — Release history (`v0.4.0`)
+- [CHANGELOG.md](CHANGELOG.md) — Release history (`v0.5.0`)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Modules, turn lifecycle, MCP bridge, and cancellation
 - [docs/PERMISSIONS.md](docs/PERMISSIONS.md) — macOS permissions & drag-and-drop setup helper
 - [docs/acceptance.md](docs/acceptance.md) — v0.4 acceptance record

@@ -75,7 +75,7 @@ struct FreeJumpMCPServer {
                     ],
                     "serverInfo": [
                         "name": "freejump-mcp",
-                        "version": "0.4.0"
+                        "version": "0.5.0"
                     ]
                 ]
             ]
@@ -146,16 +146,27 @@ struct FreeJumpMCPServer {
     }
 
     private static func toolResult(id: Any, isError: Bool, payload: [String: Any]) -> [String: Any] {
-        let jsonData = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
+        var cleanPayload = payload
+        let imageBase64 = cleanPayload.removeValue(forKey: "_image_base64") as? String
+        let imageMime = (cleanPayload.removeValue(forKey: "_image_mime_type") as? String) ?? "image/jpeg"
+        let jsonData = (try? JSONSerialization.data(withJSONObject: cleanPayload, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
         let text = String(decoding: jsonData, as: UTF8.self)
+        var content: [[String: Any]] = [
+            ["type": "text", "text": text]
+        ]
+        if let imageBase64, !imageBase64.isEmpty {
+            content.append([
+                "type": "image",
+                "data": imageBase64,
+                "mimeType": imageMime
+            ])
+        }
         return [
             "jsonrpc": "2.0",
             "id": id,
             "result": [
                 "isError": isError,
-                "content": [
-                    ["type": "text", "text": text]
-                ]
+                "content": content
             ]
         ]
     }

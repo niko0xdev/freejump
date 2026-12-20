@@ -61,6 +61,7 @@ struct CodexAdapterTests {
         #expect(args.contains("read-only"))
         #expect(args.contains { $0.contains("model_providers.freejump.base_url=") })
         #expect(args.contains { $0.contains("mcp_servers.freejump.command=") })
+        #expect(args.contains { $0.contains("developer_instructions=") && $0.contains("open_url") })
         #expect(args.last == "-")
 
         let resumeArgs = CodexAdapter.buildArguments(for: session, resumeThreadID: "thr_123")

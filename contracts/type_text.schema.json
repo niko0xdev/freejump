@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niko0xdev/freejump/contracts/type_text.schema.json",
+  "title": "type_text",
+  "description": "Type Unicode text into the currently focused non-secure element, optionally pressing Return.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "submit": {
+      "type": "boolean"
+    }
+  },
+  "required": ["text"]
+}
