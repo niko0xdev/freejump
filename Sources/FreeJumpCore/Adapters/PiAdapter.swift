@@ -69,16 +69,22 @@ public actor PiAdapter: AgentBackend {
     ) -> [String] {
         var args = [
             "--mode", "json",
-            "--print",
-            "--provider", "freejump",
-            "--model", session.profile.model,
-            "--no-extensions",
-            "--no-skills",
-            "--no-prompt-templates",
-            "--no-themes",
-            "--no-context-files",
-            "--offline"
+            "--print"
         ]
+        if !session.profile.isCLIDefault {
+            args += [
+                "--provider", "freejump",
+                "--model", session.profile.model,
+                "--no-extensions",
+                "--no-skills",
+                "--no-prompt-templates",
+                "--no-themes",
+                "--no-context-files",
+                "--offline"
+            ]
+        } else if !session.profile.model.isEmpty {
+            args += ["--model", session.profile.model]
+        }
         if let sessionFilePath, !sessionFilePath.isEmpty {
             args += ["--session", sessionFilePath]
         }
@@ -96,6 +102,12 @@ public actor PiAdapter: AgentBackend {
         for session: AgentSessionConfig,
         isolatedDir: URL
     ) -> [String: String] {
+        if session.profile.isCLIDefault {
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = ChildEnvironmentBuilder.buildPATH(executablePath: session.executablePath)
+            env["NO_COLOR"] = "1"
+            return env
+        }
         var env: [String: String] = [
             "HOME": isolatedDir.path,
             "PI_CODING_AGENT_DIR": isolatedDir.path,
@@ -117,8 +129,10 @@ public actor PiAdapter: AgentBackend {
         let dir = try IsolatedTempDirectory(prefix: "freejump-pi")
         self.isolatedDir = dir
         self.sessionFilePath = dir.url.appendingPathComponent("session.jsonl").path
-        let modelsJSON = try Self.buildModelsJSON(for: session)
-        try modelsJSON.write(to: dir.url.appendingPathComponent("models.json"), atomically: true, encoding: .utf8)
+        if !session.profile.isCLIDefault {
+            let modelsJSON = try Self.buildModelsJSON(for: session)
+            try modelsJSON.write(to: dir.url.appendingPathComponent("models.json"), atomically: true, encoding: .utf8)
+        }
     }
 
     public func send(turn: AgentTurnRequest) async throws {

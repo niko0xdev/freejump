@@ -42,6 +42,7 @@ struct RouterSettingsView: View {
 
     let agents: [AgentDescriptor]
     let selectedAgentKind: AgentKind
+    @State private var defaultPermissionMode: PermissionMode
     let workspaces: [URL]
     let accessibilityTrusted: Bool
     let credentials: any RouterCredentialStore
@@ -52,6 +53,7 @@ struct RouterSettingsView: View {
     @AppStorage("io.github.niko0xdev.freejump.open-at-login") private var openAtLogin: Bool = false
 
     let onSelectDefaultAgent: (AgentKind) -> Void
+    let onSelectDefaultPermissionMode: (PermissionMode) -> Void
     let onAddWorkspace: () -> Void
     let onRecheckAgents: () -> Void
     let onSave: ([RouterProfileV2], UUID?) -> Void
@@ -63,10 +65,12 @@ struct RouterSettingsView: View {
         selectedID: UUID?,
         agents: [AgentDescriptor],
         selectedAgentKind: AgentKind,
+        defaultPermissionMode: PermissionMode = .ask,
         workspaces: [URL],
         accessibilityTrusted: Bool,
         credentials: any RouterCredentialStore = KeychainCredentialStore(),
         onSelectDefaultAgent: @escaping (AgentKind) -> Void,
+        onSelectDefaultPermissionMode: @escaping (PermissionMode) -> Void = { _ in },
         onAddWorkspace: @escaping () -> Void,
         onRecheckAgents: @escaping () -> Void,
         onSave: @escaping ([RouterProfileV2], UUID?) -> Void,
@@ -80,16 +84,18 @@ struct RouterSettingsView: View {
             baseURLString: "http://127.0.0.1:3456",
             model: "claude-sonnet-4-6",
             authMode: .bearer,
-            permissionMode: .ask
+            permissionMode: defaultPermissionMode
         )
         self._selectedID = State(initialValue: profiles.contains(where: { $0.id == active.id }) ? active.id : nil)
         self._draft = State(initialValue: active)
         self.agents = agents
         self.selectedAgentKind = selectedAgentKind
+        self._defaultPermissionMode = State(initialValue: defaultPermissionMode)
         self.workspaces = workspaces
         self.accessibilityTrusted = accessibilityTrusted
         self.credentials = credentials
         self.onSelectDefaultAgent = onSelectDefaultAgent
+        self.onSelectDefaultPermissionMode = onSelectDefaultPermissionMode
         self.onAddWorkspace = onAddWorkspace
         self.onRecheckAgents = onRecheckAgents
         self.onSave = onSave
@@ -254,6 +260,22 @@ struct RouterSettingsView: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(FJTheme.textPrimary)
 
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(FJTheme.statusInfo)
+                Text(Localizer.string("settings.routers.optional_note"))
+                    .font(.system(size: 12))
+                    .foregroundStyle(FJTheme.textSecondary)
+                Spacer()
+            }
+            .padding(10)
+            .background(FJTheme.bgBody.opacity(0.65), in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                    .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+            )
+
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(profiles) { item in
@@ -402,9 +424,11 @@ struct RouterSettingsView: View {
 
             VStack(spacing: 8) {
                 ForEach(PermissionMode.allCases) { mode in
-                    let selected = draft.permissionMode == mode
+                    let selected = (selectedID == nil ? defaultPermissionMode : draft.permissionMode) == mode
                     Button {
                         draft.permissionMode = mode
+                        defaultPermissionMode = mode
+                        onSelectDefaultPermissionMode(mode)
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: selected ? "largecircle.fill.circle" : "circle")
@@ -669,6 +693,11 @@ struct RouterSettingsView: View {
     }
 
     private func saveCurrent() {
+        // When not on Routers tab and no custom router profiles exist, just close (general/permissions already applied).
+        if tab != .routers && profiles.isEmpty {
+            onClose()
+            return
+        }
         do {
             try draft.validate(secret: secret.isEmpty ? nil : secret)
             if draft.authMode.requiresSecret {

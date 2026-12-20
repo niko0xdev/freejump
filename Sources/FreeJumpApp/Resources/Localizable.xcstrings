@@ -2368,6 +2368,38 @@
           }
         }
       }
+    },
+    "label.cli_default": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CLI default"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mặc định CLI"
+          }
+        }
+      }
+    },
+    "settings.routers.optional_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional. By default, FreeJump uses your installed agent CLI's existing login and configuration. Add a custom router only if you want to override it."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không bắt buộc. Mặc định FreeJump dùng luôn tài khoản và cấu hình sẵn có của agent CLI. Chỉ thêm router riêng khi bạn muốn ghi đè."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

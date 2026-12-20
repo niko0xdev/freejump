@@ -209,7 +209,7 @@ public actor TurnCoordinator {
         guard prompt.utf8.count <= config.profile.limits.maxPromptBytes else {
             throw TurnCoordinatorError.promptTooLong(limit: config.profile.limits.maxPromptBytes)
         }
-        guard backend.capabilities.supportedProtocols.contains(config.profile.protocolKind) else {
+        guard config.profile.isCLIDefault || backend.capabilities.supportedProtocols.contains(config.profile.protocolKind) else {
             throw TurnCoordinatorError.incompatibleProtocol
         }
 

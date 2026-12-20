@@ -78,4 +78,23 @@ struct OpenCodeAdapterTests {
         #expect(c2.contains("\"edit\":\"ask\""))
         #expect(!c2.contains("sk-o"))
     }
+
+    @Test("CLI default mode preserves user config and omits custom model override")
+    func cliDefaultMode() {
+        let session = AgentSessionConfig(
+            executablePath: "/Users/test/.bun/bin/opencode",
+            profile: .cliDefault(permissionMode: .ask),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp/ws")
+        )
+        let args = OpenCodeAdapter.buildArguments(for: session, prompt: "hi")
+        #expect(!args.contains("--model"))
+        let env = OpenCodeAdapter.buildEnvironment(
+            for: session,
+            isolatedDir: URL(fileURLWithPath: "/tmp/isolated"),
+            configPath: URL(fileURLWithPath: "/tmp/isolated/opencode.json")
+        )
+        #expect(env["HOME"] != "/tmp/isolated")
+        #expect(env["OPENCODE_CONFIG"] != "/tmp/isolated/opencode.json")
+    }
 }

@@ -159,4 +159,13 @@ struct RouterProfileTests {
         #expect(migrated[0].protocolKind == .anthropicMessages)
         #expect(defaults.bool(forKey: RouterProfileStore.migrationFlagKey))
     }
+
+    @Test("CLI default profile validates for all agents with no URL, model, or secret")
+    func cliDefaultValidatesEveryAgent() {
+        let profile = RouterProfileV2.cliDefault(permissionMode: .ask)
+        #expect(profile.isCLIDefault == true)
+        for kind in AgentKind.allCases {
+            #expect((try? profile.validate(secret: "", for: kind)) != nil, "Expected cliDefault valid for \(kind)")
+        }
+    }
 }

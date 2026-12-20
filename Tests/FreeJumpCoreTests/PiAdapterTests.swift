@@ -96,4 +96,21 @@ struct PiAdapterTests {
             return false
         })
     }
+
+    @Test("CLI default mode preserves user config/HOME and omits freejump provider flags")
+    func cliDefaultMode() {
+        let session = AgentSessionConfig(
+            executablePath: "/usr/local/bin/pi",
+            profile: .cliDefault(permissionMode: .ask),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp/ws")
+        )
+        let args = PiAdapter.buildArguments(for: session, prompt: "hi")
+        #expect(!args.contains("--provider"))
+        #expect(!args.contains("--offline"))
+        #expect(!args.contains("--no-extensions"))
+        let env = PiAdapter.buildEnvironment(for: session, isolatedDir: URL(fileURLWithPath: "/tmp/isolated"))
+        #expect(env["HOME"] != "/tmp/isolated")
+        #expect(env["PI_CODING_AGENT_DIR"] != "/tmp/isolated")
+    }
 }

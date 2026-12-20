@@ -32,6 +32,33 @@ public actor ClaudeCodeAdapter: AgentBackend {
     }
 
     public static func buildArguments(for session: AgentSessionConfig, mcpConfigJSON: String? = nil) -> [String] {
+        if session.profile.isCLIDefault {
+            var args = [
+                "--print",
+                "--input-format", "stream-json",
+                "--output-format", "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--no-chrome",
+                "--no-session-persistence"
+            ]
+            if !session.profile.model.isEmpty {
+                args += ["--model", session.profile.model]
+            }
+            switch session.profile.permissionMode {
+            case .readOnly:
+                args += ["--permission-mode", "plan", "--disallowedTools", "Edit,Write,MultiEdit,Bash"]
+            case .ask:
+                args += ["--permission-mode", "default"]
+            case .auto:
+                args += ["--permission-mode", "acceptEdits"]
+            }
+            if let mcpConfigJSON {
+                args += ["--mcp-config", mcpConfigJSON]
+            }
+            return args
+        }
+
         var args = [
             "--bare",
             "--print",
@@ -78,6 +105,12 @@ public actor ClaudeCodeAdapter: AgentBackend {
         for session: AgentSessionConfig,
         isolatedDir: URL
     ) -> [String: String] {
+        if session.profile.isCLIDefault {
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = ChildEnvironmentBuilder.buildPATH(executablePath: session.executablePath)
+            env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+            return env
+        }
         var env: [String: String] = [
             "HOME": isolatedDir.path,
             "PATH": ChildEnvironmentBuilder.buildPATH(executablePath: session.executablePath),

@@ -113,8 +113,11 @@ final class ChatWindowModel: ObservableObject {
     @Published var selectedAgentKind: AgentKind = .claudeCode
     @Published var profiles: [RouterProfileV2] = []
     @Published var selectedProfileID: UUID?
+    @Published var defaultPermissionMode: PermissionMode = .ask
     @Published var workspaceURL: URL?
     @Published var recentWorkspaces: [URL] = []
+
+    static let defaultPermissionModeKey = "io.github.niko0xdev.freejump.default-permission-mode"
 
     @Published var availableWindows: [ScopedWindowInfo] = []
     @Published var selectedWindowRefs: Set<String> = []
@@ -142,7 +145,12 @@ final class ChatWindowModel: ObservableObject {
            profiles.contains(where: { $0.id == uuid }) {
             selectedProfileID = uuid
         } else {
-            selectedProfileID = profiles.first?.id
+            selectedProfileID = nil // Default to existing CLI config/login out of the box.
+        }
+
+        if let savedPerm = UserDefaults.standard.string(forKey: Self.defaultPermissionModeKey),
+           let mode = PermissionMode(rawValue: savedPerm) {
+            defaultPermissionMode = mode
         }
 
         if let savedAgent = UserDefaults.standard.string(forKey: RouterProfileStore.selectedAgentKey),
@@ -220,6 +228,15 @@ final class ChatWindowModel: ObservableObject {
 
     var selectedProfile: RouterProfileV2? {
         profiles.first { $0.id == selectedProfileID }
+    }
+
+    var effectiveProfile: RouterProfileV2 {
+        selectedProfile ?? RouterProfileV2.cliDefault(permissionMode: defaultPermissionMode)
+    }
+
+    func setDefaultPermissionMode(_ mode: PermissionMode) {
+        defaultPermissionMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.defaultPermissionModeKey)
     }
 
     var selectedAgentDescriptor: AgentDescriptor? {
@@ -319,6 +336,8 @@ final class ChatWindowModel: ObservableObject {
         selectedProfileID = id
         if let id {
             UserDefaults.standard.set(id.uuidString, forKey: RouterProfileStore.selectedProfileKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: RouterProfileStore.selectedProfileKey)
         }
         Task { await coordinator.stop(clearTranscript: false) }
     }
@@ -375,11 +394,8 @@ final class ChatWindowModel: ObservableObject {
 
     func submit(from surface: ChatSurface) {
         guard canSubmit, settingsSurface == nil else { return }
-        guard let profile = selectedProfile else {
-            openSettings(surface: surface, tab: .routers)
-            return
-        }
-        guard selectedAgentKind.supportedProtocols.contains(profile.protocolKind) else {
+        let profile = effectiveProfile
+        if !profile.isCLIDefault && !selectedAgentKind.supportedProtocols.contains(profile.protocolKind) {
             status = Localizer.string("status.incompatible")
             return
         }
@@ -389,7 +405,7 @@ final class ChatWindowModel: ObservableObject {
             return
         }
         let secret: String
-        if profile.authMode.requiresSecret {
+        if !profile.isCLIDefault && profile.authMode.requiresSecret {
             do {
                 secret = try credentials.read(profileID: profile.id)
             } catch {
@@ -537,10 +553,12 @@ struct ChatWindow: View {
                 selectedID: model.selectedProfileID,
                 agents: model.agents,
                 selectedAgentKind: model.selectedAgentKind,
+                defaultPermissionMode: model.defaultPermissionMode,
                 workspaces: model.recentWorkspaces,
                 accessibilityTrusted: model.windowScope.isTrusted,
                 credentials: model.credentials,
                 onSelectDefaultAgent: model.selectAgent,
+                onSelectDefaultPermissionMode: model.setDefaultPermissionMode,
                 onAddWorkspace: model.chooseWorkspace,
                 onRecheckAgents: { Task { await model.refreshAgents() } },
                 onSave: model.saveProfiles,
@@ -832,7 +850,7 @@ struct ChatWindow: View {
             Text(Localizer.format(
                 "permission.context_line",
                 model.workspaceURL?.lastPathComponent ?? "~",
-                model.selectedProfile?.permissionMode.displayName ?? "Ask"
+                model.effectiveProfile.permissionMode.displayName
             ))
             .font(.system(size: 11))
             .foregroundStyle(FJTheme.textSecondary)
@@ -933,7 +951,7 @@ struct ChatWindow: View {
             VStack(alignment: .leading, spacing: 0) {
                 // Top context bar
                 HStack(spacing: 8) {
-                    FJContextChip(icon: "terminal", label: "\(model.selectedAgentKind.displayName) · \(model.selectedProfile?.name ?? Localizer.string("label.no_profile"))")
+                    FJContextChip(icon: "terminal", label: "\(model.selectedAgentKind.displayName) · \(model.selectedProfile?.name ?? Localizer.string("label.cli_default"))")
                     FJContextChip(icon: "folder", label: model.workspaceURL?.lastPathComponent ?? Localizer.string("label.no_workspace"))
                     if !model.selectedWindowRefs.isEmpty {
                         FJContextChip(icon: "macwindow", label: Localizer.format("label.scoped_windows_count", model.selectedWindowRefs.count))
@@ -964,7 +982,7 @@ struct ChatWindow: View {
                             items: model.transcript,
                             agentName: model.selectedAgentKind.displayName,
                             workspaceName: model.workspaceURL?.lastPathComponent ?? "~",
-                            permissionModeName: model.selectedProfile?.permissionMode.displayName ?? "Ask",
+                            permissionModeName: model.effectiveProfile.permissionMode.displayName,
                             onPermissionDecision: model.respondToPermission
                         )
                         .padding(.horizontal, 20)
@@ -1041,12 +1059,29 @@ struct ChatWindow: View {
 
                 // Profile picker chip
                 Menu {
+                    Button {
+                        model.selectProfile(nil)
+                    } label: {
+                        if model.selectedProfileID == nil {
+                            Label(Localizer.string("label.cli_default"), systemImage: "checkmark")
+                        } else {
+                            Text(Localizer.string("label.cli_default"))
+                        }
+                    }
+                    if !model.profiles.isEmpty {
+                        Divider()
+                    }
                     ForEach(model.profiles) { profile in
                         Button {
                             model.selectProfile(profile.id)
                         } label: {
                             let compat = model.selectedAgentKind.supportedProtocols.contains(profile.protocolKind)
-                            Text(compat ? profile.name : "\(profile.name) (\(Localizer.string("label.incompatible_protocol")))")
+                            let title = compat ? profile.name : "\(profile.name) (\(Localizer.string("label.incompatible_protocol")))"
+                            if model.selectedProfileID == profile.id {
+                                Label(title, systemImage: "checkmark")
+                            } else {
+                                Text(title)
+                            }
                         }
                     }
                     Divider()
@@ -1056,8 +1091,7 @@ struct ChatWindow: View {
                 } label: {
                     FJContextChip(
                         icon: "network",
-                        label: model.selectedProfile?.name ?? Localizer.string("label.no_profile"),
-                        muted: model.selectedProfile == nil
+                        label: model.selectedProfile?.name ?? Localizer.string("label.cli_default")
                     )
                 }
                 .menuStyle(.borderlessButton)

@@ -73,4 +73,23 @@ struct ClaudeCodeAdapterTests {
         let autoSession = AgentSessionConfig(executablePath: session.executablePath, profile: autoProfile, secret: "sk-test", workspaceURL: session.workspaceURL)
         #expect(ClaudeCodeAdapter.buildArguments(for: autoSession).contains("acceptEdits"))
     }
+
+    @Test("CLI default mode preserves user HOME and omits bare/router overrides")
+    func cliDefaultMode() {
+        let session = AgentSessionConfig(
+            executablePath: "/opt/homebrew/bin/claude",
+            profile: .cliDefault(permissionMode: .ask),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp/ws")
+        )
+        let args = ClaudeCodeAdapter.buildArguments(for: session)
+        #expect(!args.contains("--bare"))
+        #expect(!args.contains("--setting-sources"))
+        #expect(!args.contains("--strict-mcp-config"))
+        #expect(!args.contains("--model"))
+        let env = ClaudeCodeAdapter.buildEnvironment(for: session, isolatedDir: URL(fileURLWithPath: "/tmp/isolated"))
+        #expect(env["HOME"] != "/tmp/isolated")
+        #expect(env["ANTHROPIC_BASE_URL"] == nil)
+        #expect(env["ANTHROPIC_API_KEY"] == nil)
+    }
 }

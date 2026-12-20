@@ -42,11 +42,17 @@ public actor CodexAdapter: AgentBackend {
         }
         args += [
             "--json",
-            "--skip-git-repo-check",
-            "--ignore-user-config",
-            "--ignore-rules",
-            "-m", session.profile.model
+            "--skip-git-repo-check"
         ]
+        if !session.profile.isCLIDefault {
+            args += [
+                "--ignore-user-config",
+                "--ignore-rules"
+            ]
+        }
+        if !session.profile.model.isEmpty {
+            args += ["-m", session.profile.model]
+        }
         if !isResume {
             args += ["-C", session.workspaceURL.path]
         }
@@ -70,17 +76,19 @@ public actor CodexAdapter: AgentBackend {
             args += ["-s", sandbox]
         }
 
-        let wireAPI = session.profile.protocolKind == .openAIResponses ? "responses" : "chat"
-        args += [
-            "-c", "model_provider=\"freejump\"",
-            "-c", "model_providers.freejump.name=\"FreeJump\"",
-            "-c", "model_providers.freejump.base_url=\"\(tomlEscape(session.profile.baseURLString))\"",
-            "-c", "model_providers.freejump.wire_api=\"\(wireAPI)\"",
-            "-c", "approval_policy=\"\(approvalPolicy)\""
-        ]
-        if session.profile.authMode.requiresSecret {
-            args += ["-c", "model_providers.freejump.env_key=\"FREEJUMP_ROUTER_KEY\""]
+        if !session.profile.isCLIDefault {
+            let wireAPI = session.profile.protocolKind == .openAIResponses ? "responses" : "chat"
+            args += [
+                "-c", "model_provider=\"freejump\"",
+                "-c", "model_providers.freejump.name=\"FreeJump\"",
+                "-c", "model_providers.freejump.base_url=\"\(tomlEscape(session.profile.baseURLString))\"",
+                "-c", "model_providers.freejump.wire_api=\"\(wireAPI)\""
+            ]
+            if session.profile.authMode.requiresSecret {
+                args += ["-c", "model_providers.freejump.env_key=\"FREEJUMP_ROUTER_KEY\""]
+            }
         }
+        args += ["-c", "approval_policy=\"\(approvalPolicy)\""]
 
         if let mcp = session.mcpServer {
             args += ["-c", "mcp_servers.\(mcp.name).command=\"\(tomlEscape(mcp.executablePath))\""]
@@ -102,6 +110,12 @@ public actor CodexAdapter: AgentBackend {
         for session: AgentSessionConfig,
         isolatedDir: URL
     ) -> [String: String] {
+        if session.profile.isCLIDefault {
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = ChildEnvironmentBuilder.buildPATH(executablePath: session.executablePath)
+            env["NO_COLOR"] = "1"
+            return env
+        }
         var env: [String: String] = [
             "HOME": isolatedDir.path,
             "CODEX_HOME": isolatedDir.path,

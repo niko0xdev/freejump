@@ -71,4 +71,23 @@ struct CodexAdapterTests {
         #expect(env["CODEX_HOME"] == "/tmp/isolated")
         #expect(env["FREEJUMP_ROUTER_KEY"] == "sk-local")
     }
+
+    @Test("CLI default mode preserves user config/HOME and omits provider overrides")
+    func cliDefaultMode() {
+        let session = AgentSessionConfig(
+            executablePath: "/opt/homebrew/bin/codex",
+            profile: .cliDefault(permissionMode: .ask),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp/ws")
+        )
+        let args = CodexAdapter.buildArguments(for: session)
+        #expect(!args.contains("--ignore-user-config"))
+        #expect(!args.contains("--ignore-rules"))
+        #expect(!args.contains("-m"))
+        #expect(!args.contains { $0.contains("model_provider=") })
+        let env = CodexAdapter.buildEnvironment(for: session, isolatedDir: URL(fileURLWithPath: "/tmp/isolated"))
+        #expect(env["CODEX_HOME"] != "/tmp/isolated")
+        #expect(env["HOME"] != "/tmp/isolated")
+        #expect(env["FREEJUMP_ROUTER_KEY"] == nil)
+    }
 }

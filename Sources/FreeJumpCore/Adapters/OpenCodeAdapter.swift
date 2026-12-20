@@ -97,9 +97,11 @@ public actor OpenCodeAdapter: AgentBackend {
             "run",
             "--format", "json",
             "--standalone",
-            "--archived",
-            "--model", "freejump/\(session.profile.model)"
+            "--archived"
         ]
+        if !session.profile.isCLIDefault {
+            args += ["--model", "freejump/\(session.profile.model)"]
+        }
         if let remoteSessionID, !remoteSessionID.isEmpty {
             args += ["--session", remoteSessionID]
         }
@@ -115,6 +117,12 @@ public actor OpenCodeAdapter: AgentBackend {
         isolatedDir: URL,
         configPath: URL
     ) -> [String: String] {
+        if session.profile.isCLIDefault {
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = ChildEnvironmentBuilder.buildPATH(executablePath: session.executablePath)
+            env["NO_COLOR"] = "1"
+            return env
+        }
         var env: [String: String] = [
             "HOME": isolatedDir.path,
             "XDG_CONFIG_HOME": isolatedDir.appendingPathComponent("config").path,
@@ -138,9 +146,11 @@ public actor OpenCodeAdapter: AgentBackend {
         self.cancelled = false
         let dir = try IsolatedTempDirectory(prefix: "freejump-opencode")
         self.isolatedDir = dir
-        let configJSON = try Self.buildConfigJSON(for: session)
-        let configPath = dir.url.appendingPathComponent("opencode.json")
-        try configJSON.write(to: configPath, atomically: true, encoding: .utf8)
+        if !session.profile.isCLIDefault {
+            let configJSON = try Self.buildConfigJSON(for: session)
+            let configPath = dir.url.appendingPathComponent("opencode.json")
+            try configJSON.write(to: configPath, atomically: true, encoding: .utf8)
+        }
     }
 
     public func send(turn: AgentTurnRequest) async throws {

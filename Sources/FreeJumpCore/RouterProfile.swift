@@ -105,6 +105,7 @@ public struct RouterProfileV2: Identifiable, Codable, Equatable, Sendable {
     public var authMode: RouterAuthMode
     public var permissionMode: PermissionMode
     public var limits: ExecutionLimits
+    public var isCLIDefault: Bool
 
     public init(
         id: UUID = UUID(),
@@ -114,7 +115,8 @@ public struct RouterProfileV2: Identifiable, Codable, Equatable, Sendable {
         model: String,
         authMode: RouterAuthMode,
         permissionMode: PermissionMode = .ask,
-        limits: ExecutionLimits = .default
+        limits: ExecutionLimits = .default,
+        isCLIDefault: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -124,6 +126,41 @@ public struct RouterProfileV2: Identifiable, Codable, Equatable, Sendable {
         self.authMode = authMode
         self.permissionMode = permissionMode
         self.limits = limits
+        self.isCLIDefault = isCLIDefault
+    }
+
+    public static func cliDefault(
+        permissionMode: PermissionMode = .ask,
+        limits: ExecutionLimits = .default
+    ) -> RouterProfileV2 {
+        RouterProfileV2(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+            name: "CLI Default",
+            protocolKind: .anthropicMessages,
+            baseURLString: "",
+            model: "",
+            authMode: .none,
+            permissionMode: permissionMode,
+            limits: limits,
+            isCLIDefault: true
+        )
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, protocolKind, baseURLString, model, authMode, permissionMode, limits, isCLIDefault
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        protocolKind = try c.decode(RouterProtocol.self, forKey: .protocolKind)
+        baseURLString = try c.decode(String.self, forKey: .baseURLString)
+        model = try c.decode(String.self, forKey: .model)
+        authMode = try c.decode(RouterAuthMode.self, forKey: .authMode)
+        permissionMode = try c.decodeIfPresent(PermissionMode.self, forKey: .permissionMode) ?? .ask
+        limits = try c.decodeIfPresent(ExecutionLimits.self, forKey: .limits) ?? .default
+        isCLIDefault = try c.decodeIfPresent(Bool.self, forKey: .isCLIDefault) ?? false
     }
 
     public static func isLoopbackHost(_ host: String) -> Bool {
@@ -172,6 +209,9 @@ public struct RouterProfileV2: Identifiable, Codable, Equatable, Sendable {
     }
 
     public func validate(secret: String? = nil, for agent: AgentKind? = nil) throws {
+        if isCLIDefault {
+            return
+        }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw RouterProfileValidationError.emptyName
         }
