@@ -2,7 +2,7 @@ import AppKit
 import Carbon
 import SwiftUI
 
-/// Borderless floating panel for the Skydive-style sticky center Composer.
+/// Borderless floating panel for the Skydive-style sticky top-center Composer.
 final class FloatingComposerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -43,8 +43,45 @@ final class GlobalHotKeyManager {
     }
 }
 
-/// Manages the sticky floating center Composer panel.
-/// Appears automatically on launch and toggles globally via `⌥ Space` or the menu-bar icon.
+/// Dedicated centered macOS Settings window (`780 × 540`) so Settings never clips
+/// inside the compact floating pill.
+@MainActor
+final class SettingsWindowController: ObservableObject {
+    private var controller: NSWindowController?
+
+    func show(model: ChatWindowModel, initialTab: SettingsTab = .agents) {
+        let view = SettingsView(
+            initialTab: initialTab,
+            model: model,
+            onClose: { [weak self] in self?.close() }
+        )
+        if let window = controller?.window {
+            let host = NSHostingController(rootView: view)
+            window.contentViewController = host
+        } else {
+            let host = NSHostingController(rootView: view)
+            let window = NSWindow(contentViewController: host)
+            window.title = Localizer.string("action.settings")
+            window.setContentSize(NSSize(width: 780, height: 540))
+            window.minSize = NSSize(width: 680, height: 480)
+            window.styleMask = [.titled, .closable, .resizable, .miniaturizable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            controller = NSWindowController(window: window)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        controller?.showWindow(nil)
+        controller?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    func close() {
+        controller?.window?.orderOut(nil)
+    }
+}
+
+/// Manages the sticky floating top-center Composer pill & expandable drawer.
+/// Appears automatically on launch; can be closed via the close (`×`) button and
+/// reopened from the menu-bar icon or `⌥ Space`.
 @MainActor
 final class FloatingComposerController: ObservableObject {
     @Published var isPinned = true
@@ -55,30 +92,31 @@ final class FloatingComposerController: ObservableObject {
     private var hasPositionedOnce = false
     private weak var modelRef: ChatWindowModel?
 
-    func show(model: ChatWindowModel, expanded: ExpandedChatController) {
+    func show(model: ChatWindowModel, expanded: ExpandedChatController, settings: SettingsWindowController) {
         self.modelRef = model
         if panel == nil {
             let root = ChatWindow(
                 model: model,
                 surface: .panel,
                 floating: self,
+                settingsWindow: settings,
                 onExpand: { [weak self] in
                     self?.hide()
-                    expanded.show(model: model)
+                    expanded.show(model: model, settings: settings)
                 }
             )
             let host = NSHostingController(rootView: root)
 
             let win = FloatingComposerPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 300, height: 40),
+                contentRect: NSRect(x: 0, y: 0, width: 320, height: 40),
                 styleMask: [.borderless, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
-            win.minSize = NSSize(width: 300, height: 38)
+            win.minSize = NSSize(width: 320, height: 38)
             win.maxSize = NSSize(width: 460, height: 580)
             win.contentViewController = host
-            win.setContentSize(NSSize(width: 300, height: 40))
+            win.setContentSize(NSSize(width: 320, height: 40))
             win.isOpaque = false
             win.backgroundColor = .clear
             win.hasShadow = true
@@ -96,8 +134,7 @@ final class FloatingComposerController: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self, let model = self.modelRef else { return }
-                    let hasModal = model.settingsSurface == .panel
-                        || model.doctorSurface == .panel
+                    let hasModal = model.doctorSurface == .panel
                         || model.scopePickerSurface == .panel
                         || model.pendingApproval != nil
                     if !self.isPinned && !hasModal && self.panel?.attachedSheet == nil {
@@ -120,7 +157,7 @@ final class FloatingComposerController: ObservableObject {
 
     func updateSize(width: CGFloat, height: CGFloat) {
         guard let panel, width.isFinite, height.isFinite, width > 0, height > 0 else { return }
-        let targetW = max(300, min(ceil(width), 460))
+        let targetW = max(320, min(ceil(width), 460))
         let targetH = max(38, min(ceil(height), 560))
         let currentFrame = panel.frame
         if abs(currentFrame.width - targetW) < 1 && abs(currentFrame.height - targetH) < 2 {
@@ -144,11 +181,11 @@ final class FloatingComposerController: ObservableObject {
         modelRef?.surfaceHidden(.panel)
     }
 
-    func toggle(model: ChatWindowModel, expanded: ExpandedChatController) {
-        if isVisible, panel?.isVisible == true, panel?.isKeyWindow == true {
+    func toggle(model: ChatWindowModel, expanded: ExpandedChatController, settings: SettingsWindowController) {
+        if isVisible, panel?.isVisible == true {
             hide()
         } else {
-            show(model: model, expanded: expanded)
+            show(model: model, expanded: expanded, settings: settings)
         }
     }
 
@@ -160,7 +197,7 @@ final class FloatingComposerController: ObservableObject {
     private func positionAtTopCenter(_ panel: NSPanel) {
         let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let width: CGFloat = 300
+        let width: CGFloat = 320
         let height: CGFloat = 40
         let x = round(screenFrame.midX - width / 2)
         let y = round(screenFrame.maxY - height - 14)
@@ -180,9 +217,11 @@ final class FloatingComposerController: ObservableObject {
 final class ExpandedChatController: ObservableObject {
     private var controller: NSWindowController?
 
-    func show(model: ChatWindowModel) {
+    func show(model: ChatWindowModel, settings: SettingsWindowController) {
         if controller == nil {
-            let host = NSHostingController(rootView: ChatWindow(model: model, surface: .expanded))
+            let host = NSHostingController(
+                rootView: ChatWindow(model: model, surface: .expanded, settingsWindow: settings)
+            )
             let window = NSWindow(contentViewController: host)
             window.title = "FreeJump"
             window.setContentSize(NSSize(width: 1100, height: 720))

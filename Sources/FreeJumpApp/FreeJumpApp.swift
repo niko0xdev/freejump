@@ -28,33 +28,31 @@ struct FreeJumpApp: App {
     @StateObject private var model = ChatWindowModel()
     @StateObject private var windows = ExpandedChatController()
     @StateObject private var floating = FloatingComposerController()
+    @StateObject private var settingsWindow = SettingsWindowController()
     @StateObject private var launcher = LaunchCoordinator()
-    @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
 
     var body: some Scene {
         MenuBarExtra {
             Button(Localizer.string("action.toggle_composer")) {
-                floating.toggle(model: model, expanded: windows)
+                floating.toggle(model: model, expanded: windows, settings: settingsWindow)
             }
             .keyboardShortcut(.space, modifiers: .option)
 
             Button(Localizer.string("action.expand")) {
                 floating.hide()
-                windows.show(model: model)
+                windows.show(model: model, settings: settingsWindow)
             }
 
             Divider()
 
             Button(Localizer.string("action.doctor")) {
                 model.isDrawerExpanded = true
-                floating.show(model: model, expanded: windows)
+                floating.show(model: model, expanded: windows, settings: settingsWindow)
                 model.doctorSurface = .panel
             }
 
             Button(Localizer.string("action.settings")) {
-                model.isDrawerExpanded = true
-                floating.show(model: model, expanded: windows)
-                model.openSettings(surface: .panel, tab: .routers)
+                settingsWindow.show(model: model, initialTab: .agents)
             }
 
             Divider()
@@ -66,9 +64,19 @@ struct FreeJumpApp: App {
             Label("FreeJump", systemImage: "arrow.up.right.square")
                 .onAppear {
                     appDelegate.onLaunch = {
-                        launcher.startIfNeeded(model: model, windows: windows, floating: floating)
+                        launcher.startIfNeeded(
+                            model: model,
+                            windows: windows,
+                            floating: floating,
+                            settings: settingsWindow
+                        )
                     }
-                    launcher.startIfNeeded(model: model, windows: windows, floating: floating)
+                    launcher.startIfNeeded(
+                        model: model,
+                        windows: windows,
+                        floating: floating,
+                        settings: settingsWindow
+                    )
                 }
         }
         .menuBarExtraStyle(.menu)
@@ -80,16 +88,20 @@ final class LaunchCoordinator: ObservableObject {
     private var started = false
     private var hotKey: GlobalHotKeyManager?
 
-    func startIfNeeded(model: ChatWindowModel, windows: ExpandedChatController, floating: FloatingComposerController) {
+    func startIfNeeded(
+        model: ChatWindowModel,
+        windows: ExpandedChatController,
+        floating: FloatingComposerController,
+        settings: SettingsWindowController
+    ) {
         guard !started else { return }
         started = true
         hotKey = GlobalHotKeyManager {
             Task { @MainActor in
-                floating.toggle(model: model, expanded: windows)
+                floating.toggle(model: model, expanded: windows, settings: settings)
             }
         }
-        // Automatically show the sticky center Composer when FreeJump opens.
-        floating.show(model: model, expanded: windows)
+        floating.show(model: model, expanded: windows, settings: settings)
     }
 }
 
@@ -98,7 +110,7 @@ enum ChatSurface: Equatable {
 }
 
 /// Thin MainActor observer of TurnCoordinator, AgentRegistry, WindowScopeManager,
-/// ApprovalGate, and MCPBridgeServer.
+/// ApprovalGate, MacPermissionService, and MCPBridgeServer.
 @MainActor
 final class ChatWindowModel: ObservableObject {
     @Published var draft = ""
@@ -111,26 +123,22 @@ final class ChatWindowModel: ObservableObject {
 
     @Published var agents: [AgentDescriptor] = []
     @Published var selectedAgentKind: AgentKind = .claudeCode
-    @Published var profiles: [RouterProfileV2] = []
-    @Published var selectedProfileID: UUID?
     @Published var defaultPermissionMode: PermissionMode = .ask
     @Published var workspaceURL: URL?
     @Published var recentWorkspaces: [URL] = []
 
-    static let defaultPermissionModeKey = "io.github.niko0xdev.freejump.default-permission-mode"
-
+    @Published var permissionStatuses: [MacPermissionStatus] = MacPermissionService.allStatuses()
     @Published var availableWindows: [ScopedWindowInfo] = []
     @Published var selectedWindowRefs: Set<String> = []
     @Published var pendingApproval: MacApprovalRequest?
 
-    @Published var settingsSurface: ChatSurface?
-    @Published var settingsInitialTab: SettingsTab = .routers
     @Published var doctorSurface: ChatSurface?
     @Published var scopePickerSurface: ChatSurface?
     @Published var isDrawerExpanded = false
 
+    static let defaultPermissionModeKey = "io.github.niko0xdev.freejump.default-permission-mode"
+
     let registry = AgentRegistry()
-    let credentials: any RouterCredentialStore = KeychainCredentialStore()
     let coordinator = TurnCoordinator()
     let windowScope = WindowScopeManager()
     let approvalGate = ApprovalGate(timeoutSeconds: 30)
@@ -139,25 +147,14 @@ final class ChatWindowModel: ObservableObject {
     private var activeBackend: (any AgentBackend)?
 
     init() {
-        profiles = RouterProfileStore.loadProfiles(credentials: credentials, migrateLegacy: true)
-        if let savedProfile = UserDefaults.standard.string(forKey: RouterProfileStore.selectedProfileKey),
-           let uuid = UUID(uuidString: savedProfile),
-           profiles.contains(where: { $0.id == uuid }) {
-            selectedProfileID = uuid
-        } else {
-            selectedProfileID = nil // Default to existing CLI config/login out of the box.
-        }
-
-        if let savedPerm = UserDefaults.standard.string(forKey: Self.defaultPermissionModeKey),
-           let mode = PermissionMode(rawValue: savedPerm) {
-            defaultPermissionMode = mode
-        }
-
         if let savedAgent = UserDefaults.standard.string(forKey: RouterProfileStore.selectedAgentKey),
            let kind = AgentKind(rawValue: savedAgent) {
             selectedAgentKind = kind
         }
-
+        if let savedPerm = UserDefaults.standard.string(forKey: Self.defaultPermissionModeKey),
+           let mode = PermissionMode(rawValue: savedPerm) {
+            defaultPermissionMode = mode
+        }
         if let savedWS = UserDefaults.standard.string(forKey: RouterProfileStore.selectedWorkspaceKey),
            FileManager.default.fileExists(atPath: savedWS) {
             workspaceURL = URL(fileURLWithPath: savedWS)
@@ -226,17 +223,8 @@ final class ChatWindowModel: ObservableObject {
         }
     }
 
-    var selectedProfile: RouterProfileV2? {
-        profiles.first { $0.id == selectedProfileID }
-    }
-
     var effectiveProfile: RouterProfileV2 {
-        selectedProfile ?? RouterProfileV2.cliDefault(permissionMode: defaultPermissionMode)
-    }
-
-    func setDefaultPermissionMode(_ mode: PermissionMode) {
-        defaultPermissionMode = mode
-        UserDefaults.standard.set(mode.rawValue, forKey: Self.defaultPermissionModeKey)
+        RouterProfileV2.cliDefault(permissionMode: defaultPermissionMode)
     }
 
     var selectedAgentDescriptor: AgentDescriptor? {
@@ -247,14 +235,6 @@ final class ChatWindowModel: ObservableObject {
         selectedAgentKind.defaultCapabilities.mcp
     }
 
-    var missingOptionalAgentNotice: String? {
-        let missing = agents.filter { $0.status == .missing }
-        if missing.contains(where: { $0.kind == .pi }) {
-            return Localizer.string("panel.pi_not_found")
-        }
-        return nil
-    }
-
     var userPromptsInSession: [String] {
         transcript.compactMap { item in
             if case .user(let text) = item.kind { return text }
@@ -262,17 +242,14 @@ final class ChatWindowModel: ObservableObject {
         }
     }
 
-    var activeTurnPrompt: String? {
-        userPromptsInSession.last
-    }
+    var activeTurnPrompt: String? { userPromptsInSession.last }
 
     var activeTurnSteps: [(state: FJStepTimelineRow.StepState, title: String, meta: String?)] {
         var result: [(FJStepTimelineRow.StepState, String, String?)] = []
         guard let lastUserIdx = transcript.lastIndex(where: { if case .user = $0.kind { return true }; return false }) else {
             return []
         }
-        let tail = transcript[(lastUserIdx + 1)...]
-        for item in tail {
+        for item in transcript[(lastUserIdx + 1)...] {
             switch item.kind {
             case .toolCall(let call):
                 result.append((.running, call.name, call.inputSummary.isEmpty ? nil : String(call.inputSummary.prefix(24))))
@@ -323,6 +300,15 @@ final class ChatWindowModel: ObservableObject {
         agents = await registry.discoverAll()
     }
 
+    func refreshPermissions() {
+        permissionStatuses = MacPermissionService.allStatuses()
+    }
+
+    func requestPermission(_ kind: MacPermissionKind) async {
+        _ = await MacPermissionService.request(kind)
+        refreshPermissions()
+    }
+
     func selectAgent(_ kind: AgentKind) {
         guard !pickersDisabled, selectedAgentKind != kind else { return }
         selectedAgentKind = kind
@@ -331,15 +317,9 @@ final class ChatWindowModel: ObservableObject {
         Task { await coordinator.stop(clearTranscript: false) }
     }
 
-    func selectProfile(_ id: UUID?) {
-        guard !pickersDisabled, selectedProfileID != id else { return }
-        selectedProfileID = id
-        if let id {
-            UserDefaults.standard.set(id.uuidString, forKey: RouterProfileStore.selectedProfileKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: RouterProfileStore.selectedProfileKey)
-        }
-        Task { await coordinator.stop(clearTranscript: false) }
+    func setDefaultPermissionMode(_ mode: PermissionMode) {
+        defaultPermissionMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.defaultPermissionModeKey)
     }
 
     func chooseWorkspace() {
@@ -359,6 +339,7 @@ final class ChatWindowModel: ObservableObject {
     }
 
     func refreshWindows() {
+        refreshPermissions()
         availableWindows = windowScope.refreshAvailableWindows()
         selectedWindowRefs = []
         if !windowScope.isTrusted {
@@ -375,47 +356,15 @@ final class ChatWindowModel: ObservableObject {
         windowScope.setScopedWindows(Array(selectedWindowRefs))
     }
 
-    func openSettings(surface: ChatSurface, tab: SettingsTab = .routers) {
-        settingsInitialTab = tab
-        settingsSurface = surface
-    }
-
-    func saveProfiles(_ updated: [RouterProfileV2], selectedID: UUID?) {
-        profiles = updated
-        selectedProfileID = selectedID
-        RouterProfileStore.saveProfiles(updated)
-        if let selectedID {
-            UserDefaults.standard.set(selectedID.uuidString, forKey: RouterProfileStore.selectedProfileKey)
-        }
-        settingsSurface = nil
-        status = Localizer.string("status.saved_profile")
-        Task { await coordinator.stop(clearTranscript: false) }
-    }
-
     func submit(from surface: ChatSurface) {
-        guard canSubmit, settingsSurface == nil else { return }
-        let profile = effectiveProfile
-        if !profile.isCLIDefault && !selectedAgentKind.supportedProtocols.contains(profile.protocolKind) {
-            status = Localizer.string("status.incompatible")
-            return
-        }
+        guard canSubmit else { return }
         guard let exe = selectedAgentDescriptor?.executablePath else {
             status = Localizer.string("status.missing_agent")
             doctorSurface = surface
             return
         }
-        let secret: String
-        if !profile.isCLIDefault && profile.authMode.requiresSecret {
-            do {
-                secret = try credentials.read(profileID: profile.id)
-            } catch {
-                openSettings(surface: surface, tab: .routers)
-                return
-            }
-        } else {
-            secret = ""
-        }
 
+        let profile = effectiveProfile
         let prompt = draft
         draft = ""
         let ws = workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser
@@ -441,7 +390,7 @@ final class ChatWindowModel: ObservableObject {
                 backend: backend,
                 executablePath: exe,
                 profile: profile,
-                secret: secret,
+                secret: "",
                 workspaceURL: ws,
                 mcpServer: mcpConfig
             )
@@ -527,6 +476,7 @@ struct ChatWindow: View {
     @ObservedObject var model: ChatWindowModel
     let surface: ChatSurface
     var floating: FloatingComposerController? = nil
+    var settingsWindow: SettingsWindowController? = nil
     var onExpand: (() -> Void)? = nil
     @State private var confirmClear = false
     @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
@@ -544,36 +494,12 @@ struct ChatWindow: View {
         .preferredColorScheme(FJAppearance(rawValue: appearanceRaw)?.colorScheme)
         .background(SurfaceLifecycle(onClose: { model.surfaceHidden(surface) }))
         .sheet(isPresented: Binding(
-            get: { model.settingsSurface == surface },
-            set: { if !$0 && model.settingsSurface == surface { model.settingsSurface = nil } }
-        )) {
-            RouterSettingsView(
-                initialTab: model.settingsInitialTab,
-                profiles: model.profiles,
-                selectedID: model.selectedProfileID,
-                agents: model.agents,
-                selectedAgentKind: model.selectedAgentKind,
-                defaultPermissionMode: model.defaultPermissionMode,
-                workspaces: model.recentWorkspaces,
-                accessibilityTrusted: model.windowScope.isTrusted,
-                credentials: model.credentials,
-                onSelectDefaultAgent: model.selectAgent,
-                onSelectDefaultPermissionMode: model.setDefaultPermissionMode,
-                onAddWorkspace: model.chooseWorkspace,
-                onRecheckAgents: { Task { await model.refreshAgents() } },
-                onSave: model.saveProfiles,
-                onClose: { model.settingsSurface = nil }
-            )
-        }
-        .sheet(isPresented: Binding(
             get: { model.doctorSurface == surface },
             set: { if !$0 && model.doctorSurface == surface { model.doctorSurface = nil } }
         )) {
             DoctorView(
                 registry: model.registry,
-                profiles: model.profiles,
-                credentials: model.credentials,
-                accessibilityTrusted: model.windowScope.isTrusted,
+                model: model,
                 onClose: { model.doctorSurface = nil }
             )
         }
@@ -587,6 +513,7 @@ struct ChatWindow: View {
                 trusted: model.windowScope.isTrusted,
                 onRefresh: model.refreshWindows,
                 onToggle: model.toggleWindowScope,
+                onRequestAX: { Task { await model.requestPermission(.accessibility); model.refreshWindows() } },
                 onClose: { model.scopePickerSurface = nil }
             )
         }
@@ -596,9 +523,12 @@ struct ChatWindow: View {
         .onExitCommand {
             if model.busy || model.pendingApproval != nil { model.stop() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshPermissions()
+        }
     }
 
-    // MARK: - Minimal Top-Center Pill (300×40) -> Expandable Drawer (440pt)
+    // MARK: - Minimal Top-Center Pill (320×40) -> Expandable Drawer (440pt)
     private var showDrawer: Bool {
         model.isDrawerExpanded
             || model.busy
@@ -606,7 +536,6 @@ struct ChatWindow: View {
             || model.pendingApproval != nil
             || model.pendingPermission != nil
             || !model.transcript.isEmpty
-            || model.settingsSurface == .panel
             || model.doctorSurface == .panel
             || model.scopePickerSurface == .panel
     }
@@ -616,7 +545,21 @@ struct ChatWindow: View {
     }
 
     private var compactPillView: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
+            // Close floating composer (reopen from menu-bar icon or Option+Space)
+            Button {
+                floating?.hide()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(FJTheme.textSecondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(Localizer.string("action.hide_panel"))
+            .accessibilityLabel(Localizer.string("action.hide_panel"))
+
             ZStack(alignment: .leading) {
                 ChatComposer(draft: $model.draft, compactSingleLine: true, onSend: { model.submit(from: surface) })
                     .frame(height: 28)
@@ -624,24 +567,14 @@ struct ChatWindow: View {
                     Text(Localizer.string("panel.pill_placeholder"))
                         .font(.system(size: 13))
                         .foregroundStyle(FJTheme.textPrimary.opacity(0.68))
-                        .padding(.leading, 11)
+                        .padding(.leading, 8)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
 
             if hasDraftText {
-                Button {
-                    model.submit(from: surface)
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(FJTheme.accentOn)
-                        .frame(width: 24, height: 24)
-                        .background(FJTheme.accentDefault, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Localizer.string("action.send"))
+                sendIconButton
             } else {
                 Button {
                     model.isDrawerExpanded = true
@@ -657,9 +590,9 @@ struct ChatWindow: View {
                 .accessibilityLabel(Localizer.string("action.toggle_drawer"))
             }
         }
-        .padding(.leading, 10)
+        .padding(.leading, 8)
         .padding(.trailing, 7)
-        .frame(width: 300, height: 40)
+        .frame(width: 320, height: 40)
         .background(
             ZStack {
                 Capsule().fill(.ultraThinMaterial)
@@ -694,7 +627,7 @@ struct ChatWindow: View {
         let badge = model.badgeState()
         return VStack(alignment: .leading, spacing: 12) {
             // Header
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 FreeJumpBrandMark(size: 20)
                 Text("FreeJump")
                     .font(.system(size: 14, weight: .semibold))
@@ -719,57 +652,31 @@ struct ChatWindow: View {
                     model.doctorSurface = surface
                 }
                 iconToolbarButton("gearshape", help: "action.settings") {
-                    model.openSettings(surface: surface, tab: .routers)
+                    settingsWindow?.show(model: model, initialTab: .agents)
                 }
-                .disabled(model.pickersDisabled)
                 if let onExpand {
                     iconToolbarButton("arrow.up.left.and.arrow.down.right", help: "action.expand", action: onExpand)
                 }
-                iconToolbarButton("chevron.up", help: "action.hide_panel") {
+                iconToolbarButton("chevron.up", help: "action.collapse_panel") {
                     model.isDrawerExpanded = false
+                }
+                if let floating {
+                    iconToolbarButton("xmark", help: "action.hide_panel") {
+                        floating.hide()
+                    }
                 }
             }
 
-            // Composer card
+            // Minimalist Composer card (no agent/router pickers, no helper text)
             composerCard(compact: true)
 
-            // State body
+            // Active state body only (no idle helper copy)
             if let approval = model.pendingApproval {
                 macApprovalCard(approval, compact: true)
             } else if let perm = model.pendingPermission {
                 panelPermissionCard(perm)
             } else if model.busy || !model.activeTurnSteps.isEmpty {
                 panelWorkingCard
-            } else {
-                Text(Localizer.string("panel.idle_helper"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(FJTheme.textSecondary)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            // Footer notice when optional CLI missing or Accessibility off, plus hotkey hint
-            HStack(spacing: 8) {
-                if let notice = model.missingOptionalAgentNotice {
-                    Button {
-                        model.doctorSurface = surface
-                    } label: {
-                        FJStatusBadge(text: notice, tone: .warning, showDot: true)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if !model.windowScope.isTrusted {
-                    Button {
-                        model.doctorSurface = surface
-                    } label: {
-                        FJStatusBadge(text: "Accessibility", tone: .neutral, showDot: true)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer()
-                Text("⌥ Space")
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(FJTheme.textTertiary)
             }
         }
         .padding(14)
@@ -876,11 +783,10 @@ struct ChatWindow: View {
         )
     }
 
-    // MARK: - 05 Expanded Chat Window (1100×720)
+    // MARK: - Expanded Chat Window (1100×720)
     private var expandedLayout: some View {
         let badge = model.badgeState()
         return HStack(spacing: 0) {
-            // Left sidebar (230pt, bgBody)
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
                     FreeJumpBrandMark(size: 20)
@@ -893,7 +799,7 @@ struct ChatWindow: View {
                     }
                     .disabled(model.stopping)
                 }
-                .padding(.top, 26) // space for transparent titlebar traffic lights
+                .padding(.top, 26)
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(Localizer.string("window.session_label"))
@@ -908,11 +814,6 @@ struct ChatWindow: View {
                             .padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(FJTheme.bgHover, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
-                    }
-                    if model.userPromptsInSession.isEmpty {
-                        Text(Localizer.string("label.empty_subtitle"))
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(FJTheme.textTertiary)
                     }
                 }
 
@@ -930,14 +831,13 @@ struct ChatWindow: View {
                     .foregroundStyle(FJTheme.textSecondary)
                     Spacer()
                     Button {
-                        model.openSettings(surface: surface, tab: .routers)
+                        settingsWindow?.show(model: model, initialTab: .agents)
                     } label: {
                         Label(Localizer.string("action.settings"), systemImage: "gearshape")
                             .font(.system(size: 12))
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(FJTheme.textSecondary)
-                    .disabled(model.pickersDisabled)
                 }
             }
             .padding(14)
@@ -947,11 +847,8 @@ struct ChatWindow: View {
 
             Divider()
 
-            // Right main pane (bgSurface)
             VStack(alignment: .leading, spacing: 0) {
-                // Top context bar
                 HStack(spacing: 8) {
-                    FJContextChip(icon: "terminal", label: "\(model.selectedAgentKind.displayName) · \(model.selectedProfile?.name ?? Localizer.string("label.cli_default"))")
                     FJContextChip(icon: "folder", label: model.workspaceURL?.lastPathComponent ?? Localizer.string("label.no_workspace"))
                     if !model.selectedWindowRefs.isEmpty {
                         FJContextChip(icon: "macwindow", label: Localizer.format("label.scoped_windows_count", model.selectedWindowRefs.count))
@@ -964,7 +861,6 @@ struct ChatWindow: View {
 
                 Divider()
 
-                // Transcript
                 Group {
                     if model.transcript.isEmpty {
                         VStack(spacing: 8) {
@@ -972,9 +868,6 @@ struct ChatWindow: View {
                             Text(Localizer.string("label.empty_title"))
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(FJTheme.textPrimary)
-                            Text(Localizer.string("label.empty_subtitle"))
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(FJTheme.textSecondary)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -995,21 +888,9 @@ struct ChatWindow: View {
                         .padding(.bottom, 10)
                 }
 
-                // Bottom docked composer
-                VStack(alignment: .leading, spacing: 6) {
-                    composerCard(compact: false)
-                    HStack {
-                        Text(Localizer.string("window.mac_always_ask"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(FJTheme.textTertiary)
-                        Spacer()
-                        Text(Localizer.string("label.composer_hint"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(FJTheme.textTertiary)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
+                composerCard(compact: false)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(FJTheme.bgSurface)
@@ -1017,16 +898,16 @@ struct ChatWindow: View {
         .frame(minWidth: 760, minHeight: 520)
     }
 
-    // MARK: - Composer Card
+    // MARK: - Minimalist Composer Card (Workspace + Mac Scope + Icon Send/Stop)
     private func composerCard(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topLeading) {
                 ChatComposer(draft: $model.draft, onSend: { model.submit(from: surface) })
-                    .frame(minHeight: compact ? 52 : 64, maxHeight: compact ? 84 : 112)
+                    .frame(minHeight: compact ? 48 : 60, maxHeight: compact ? 84 : 112)
                 if model.draft.isEmpty {
                     Text(
                         model.transcript.isEmpty
-                            ? Localizer.string("panel.placeholder_idle")
+                            ? Localizer.string("panel.pill_placeholder")
                             : Localizer.string("panel.placeholder_followup")
                     )
                     .font(.system(size: 13))
@@ -1039,67 +920,6 @@ struct ChatWindow: View {
             }
 
             HStack(spacing: 6) {
-                // Agent picker chip
-                Menu {
-                    ForEach(AgentKind.allCases) { kind in
-                        Button {
-                            model.selectAgent(kind)
-                        } label: {
-                            let avail = model.agents.first { $0.kind == kind }?.status == .available
-                            Text(avail ? kind.displayName : "\(kind.displayName) (missing)")
-                        }
-                    }
-                } label: {
-                    FJContextChip(icon: "terminal", label: model.selectedAgentKind.displayName)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .disabled(model.pickersDisabled)
-                .accessibilityLabel(Localizer.string("label.agent"))
-
-                // Profile picker chip
-                Menu {
-                    Button {
-                        model.selectProfile(nil)
-                    } label: {
-                        if model.selectedProfileID == nil {
-                            Label(Localizer.string("label.cli_default"), systemImage: "checkmark")
-                        } else {
-                            Text(Localizer.string("label.cli_default"))
-                        }
-                    }
-                    if !model.profiles.isEmpty {
-                        Divider()
-                    }
-                    ForEach(model.profiles) { profile in
-                        Button {
-                            model.selectProfile(profile.id)
-                        } label: {
-                            let compat = model.selectedAgentKind.supportedProtocols.contains(profile.protocolKind)
-                            let title = compat ? profile.name : "\(profile.name) (\(Localizer.string("label.incompatible_protocol")))"
-                            if model.selectedProfileID == profile.id {
-                                Label(title, systemImage: "checkmark")
-                            } else {
-                                Text(title)
-                            }
-                        }
-                    }
-                    Divider()
-                    Button(Localizer.string("action.settings")) {
-                        model.openSettings(surface: surface, tab: .routers)
-                    }
-                } label: {
-                    FJContextChip(
-                        icon: "network",
-                        label: model.selectedProfile?.name ?? Localizer.string("label.cli_default")
-                    )
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .disabled(model.pickersDisabled)
-                .accessibilityLabel(Localizer.string("label.profile"))
-
-                // Workspace folder chip
                 Button {
                     model.chooseWorkspace()
                 } label: {
@@ -1112,7 +932,6 @@ struct ChatWindow: View {
                 .disabled(model.pickersDisabled)
                 .accessibilityLabel(Localizer.string("label.workspace"))
 
-                // Mac scope chip
                 Button {
                     model.refreshWindows()
                     model.scopePickerSurface = surface
@@ -1133,17 +952,9 @@ struct ChatWindow: View {
                 Spacer(minLength: 4)
 
                 if model.busy || model.stopping {
-                    Button(model.stopping ? Localizer.string("action.stopping") : Localizer.string("action.stop")) {
-                        model.stop()
-                    }
-                    .buttonStyle(FJSecondaryButtonStyle())
-                    .disabled(model.stopping)
+                    stopIconButton
                 } else {
-                    Button(Localizer.string("action.send")) {
-                        model.submit(from: surface)
-                    }
-                    .buttonStyle(FJPrimaryButtonStyle())
-                    .disabled(!model.canSubmit)
+                    sendIconButton
                 }
             }
             .padding(.horizontal, 8)
@@ -1156,7 +967,42 @@ struct ChatWindow: View {
         )
     }
 
-    // MARK: - 04 Mac Action Confirmation Card
+    private var sendIconButton: some View {
+        Button {
+            model.submit(from: surface)
+        } label: {
+            Image(systemName: "arrow.up")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(FJTheme.accentOn)
+                .frame(width: 26, height: 26)
+                .background(
+                    FJTheme.accentDefault.opacity(model.canSubmit ? 1.0 : 0.3),
+                    in: Circle()
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.canSubmit)
+        .help(Localizer.string("action.send"))
+        .accessibilityLabel(Localizer.string("action.send"))
+    }
+
+    private var stopIconButton: some View {
+        Button {
+            model.stop()
+        } label: {
+            Image(systemName: "stop.fill")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(FJTheme.accentOn)
+                .frame(width: 26, height: 26)
+                .background(FJTheme.statusError.opacity(model.stopping ? 0.5 : 1.0), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.stopping)
+        .help(Localizer.string("action.stop"))
+        .accessibilityLabel(Localizer.string("action.stop"))
+    }
+
+    // MARK: - Mac Action Confirmation Card
     private func macApprovalCard(_ req: MacApprovalRequest, compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -1254,13 +1100,14 @@ struct ChatWindow: View {
     }
 }
 
-// MARK: - 08 Mac Scope Picker Sheet (400pt)
+// MARK: - Mac Scope Picker Sheet
 private struct MacScopePickerSheet: View {
     let windows: [ScopedWindowInfo]
     let selectedRefs: Set<String>
     let trusted: Bool
     let onRefresh: () -> Void
     let onToggle: (String) -> Void
+    let onRequestAX: () -> Void
     let onClose: () -> Void
 
     @State private var query = ""
@@ -1295,12 +1142,16 @@ private struct MacScopePickerSheet: View {
             }
 
             if !trusted {
-                Text(Localizer.string("label.ax_not_granted"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(FJTheme.statusWarning)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(Localizer.string("label.ax_not_granted"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(FJTheme.statusWarning)
+                    Button(Localizer.string("action.request"), action: onRequestAX)
+                        .buttonStyle(FJPrimaryButtonStyle())
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
             } else {
                 TextField(Localizer.string("scope.filter_placeholder"), text: $query)
                     .textFieldStyle(.roundedBorder)
@@ -1342,7 +1193,6 @@ private struct MacScopePickerSheet: View {
                             }
                         }
 
-                        // Built-in blocked secure apps (never selectable)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("1PASSWORD · KEYCHAIN ACCESS")
                                 .font(.system(size: 10, weight: .semibold))

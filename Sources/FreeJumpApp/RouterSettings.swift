@@ -1,17 +1,17 @@
 import AppKit
 import Foundation
+import ServiceManagement
 import SwiftUI
 import FreeJumpCore
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case agents, routers, permissions, macControl, general
+    case agents, permissions, macControl, general
 
     var id: Self { self }
 
     var labelKey: String {
         switch self {
         case .agents: return "settings.tab.agents"
-        case .routers: return "settings.tab.routers"
         case .permissions: return "settings.tab.permissions"
         case .macControl: return "settings.tab.mac_control"
         case .general: return "settings.tab.general"
@@ -21,7 +21,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .agents: return "terminal"
-        case .routers: return "network"
         case .permissions: return "lock.shield"
         case .macControl: return "macwindow"
         case .general: return "slider.horizontal.3"
@@ -29,82 +28,29 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// 5-tab Settings window matching Figma `06`, `06a`, `06b`, `06c`, `06d` (860×560).
-struct RouterSettingsView: View {
-    @State private var tab: SettingsTab = .routers
-    @State var profiles: [RouterProfileV2]
-    @State private var selectedID: UUID?
-    @State private var draft: RouterProfileV2
-    @State private var secret = ""
-    @State private var errorMessage: String?
-    @State private var testResult: (ok: Bool, text: String)?
-    @State private var testing = false
-
-    let agents: [AgentDescriptor]
-    let selectedAgentKind: AgentKind
-    @State private var defaultPermissionMode: PermissionMode
-    let workspaces: [URL]
-    let accessibilityTrusted: Bool
-    let credentials: any RouterCredentialStore
+/// Clean 4-tab Settings window (`780 × 540`) without router configuration clutter.
+/// FreeJump drives the user's already-configured agent CLI directly.
+struct SettingsView: View {
+    @State private var tab: SettingsTab
+    @ObservedObject var model: ChatWindowModel
+    let onClose: () -> Void
 
     @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
     @AppStorage("io.github.niko0xdev.freejump.approval-expiry") private var approvalExpiry: Int = 30
     @AppStorage("io.github.niko0xdev.freejump.show-target-outline") private var showTargetOutline: Bool = true
-    @AppStorage("io.github.niko0xdev.freejump.open-at-login") private var openAtLogin: Bool = false
 
-    let onSelectDefaultAgent: (AgentKind) -> Void
-    let onSelectDefaultPermissionMode: (PermissionMode) -> Void
-    let onAddWorkspace: () -> Void
-    let onRecheckAgents: () -> Void
-    let onSave: ([RouterProfileV2], UUID?) -> Void
-    let onClose: () -> Void
+    @State private var openAtLogin: Bool = false
+    @State private var loginItemError: String?
 
-    init(
-        initialTab: SettingsTab = .routers,
-        profiles: [RouterProfileV2],
-        selectedID: UUID?,
-        agents: [AgentDescriptor],
-        selectedAgentKind: AgentKind,
-        defaultPermissionMode: PermissionMode = .ask,
-        workspaces: [URL],
-        accessibilityTrusted: Bool,
-        credentials: any RouterCredentialStore = KeychainCredentialStore(),
-        onSelectDefaultAgent: @escaping (AgentKind) -> Void,
-        onSelectDefaultPermissionMode: @escaping (PermissionMode) -> Void = { _ in },
-        onAddWorkspace: @escaping () -> Void,
-        onRecheckAgents: @escaping () -> Void,
-        onSave: @escaping ([RouterProfileV2], UUID?) -> Void,
-        onClose: @escaping () -> Void
-    ) {
+    init(initialTab: SettingsTab = .agents, model: ChatWindowModel, onClose: @escaping () -> Void) {
         self._tab = State(initialValue: initialTab)
-        self._profiles = State(initialValue: profiles)
-        let active = profiles.first(where: { $0.id == selectedID }) ?? profiles.first ?? RouterProfileV2(
-            name: "local-router",
-            protocolKind: .anthropicMessages,
-            baseURLString: "http://127.0.0.1:3456",
-            model: "claude-sonnet-4-6",
-            authMode: .bearer,
-            permissionMode: defaultPermissionMode
-        )
-        self._selectedID = State(initialValue: profiles.contains(where: { $0.id == active.id }) ? active.id : nil)
-        self._draft = State(initialValue: active)
-        self.agents = agents
-        self.selectedAgentKind = selectedAgentKind
-        self._defaultPermissionMode = State(initialValue: defaultPermissionMode)
-        self.workspaces = workspaces
-        self.accessibilityTrusted = accessibilityTrusted
-        self.credentials = credentials
-        self.onSelectDefaultAgent = onSelectDefaultAgent
-        self.onSelectDefaultPermissionMode = onSelectDefaultPermissionMode
-        self.onAddWorkspace = onAddWorkspace
-        self.onRecheckAgents = onRecheckAgents
-        self.onSave = onSave
+        self.model = model
         self.onClose = onClose
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            // Left sidebar (180pt, bgBody)
+            // Left sidebar
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     FreeJumpBrandMark(size: 18)
@@ -145,19 +91,18 @@ struct RouterSettingsView: View {
                     .padding(.horizontal, 10)
             }
             .padding(14)
-            .frame(width: 190)
+            .frame(width: 186)
             .frame(maxHeight: .infinity)
             .background(FJTheme.bgBody)
 
             Divider()
 
-            // Right detail pane (bgSurface)
+            // Right detail pane
             VStack(alignment: .leading, spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         switch tab {
                         case .agents: agentsPane
-                        case .routers: routersPane
                         case .permissions: permissionsPane
                         case .macControl: macControlPane
                         case .general: generalPane
@@ -169,19 +114,10 @@ struct RouterSettingsView: View {
 
                 Divider()
                 HStack {
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(.system(size: 12))
-                            .foregroundStyle(FJTheme.statusError)
-                    }
                     Spacer()
-                    Button(Localizer.string("action.cancel"), action: onClose)
-                        .buttonStyle(FJSecondaryButtonStyle())
-                    Button(Localizer.string("action.save")) {
-                        saveCurrent()
-                    }
-                    .buttonStyle(FJPrimaryButtonStyle())
-                    .keyboardShortcut(.defaultAction)
+                    Button(Localizer.string("action.done"), action: onClose)
+                        .buttonStyle(FJPrimaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
@@ -190,10 +126,18 @@ struct RouterSettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(FJTheme.bgSurface)
         }
-        .frame(width: 860, height: 560)
+        .preferredColorScheme(FJAppearance(rawValue: appearanceRaw)?.colorScheme)
+        .frame(minWidth: 680, minHeight: 480)
+        .onAppear {
+            model.refreshPermissions()
+            openAtLogin = (SMAppService.mainApp.status == .enabled)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshPermissions()
+        }
     }
 
-    // MARK: - 06a Agents
+    // MARK: - Agents
     private var agentsPane: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(Localizer.string("settings.tab.agents"))
@@ -205,8 +149,8 @@ struct RouterSettingsView: View {
 
             VStack(spacing: 8) {
                 ForEach(AgentKind.allCases) { kind in
-                    let desc = agents.first { $0.kind == kind }
-                    let isDefault = kind == selectedAgentKind
+                    let desc = model.agents.first { $0.kind == kind }
+                    let isDefault = kind == model.selectedAgentKind
                     let available = desc?.status == .available
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -215,7 +159,7 @@ struct RouterSettingsView: View {
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(FJTheme.textPrimary)
                                 if isDefault {
-                                    FJStatusBadge(text: Localizer.string("label.default"), tone: .neutral)
+                                    FJStatusBadge(text: Localizer.string("label.default"), tone: .success)
                                 }
                                 if !kind.defaultCapabilities.mcp {
                                     FJStatusBadge(text: "No MCP", tone: .warning)
@@ -228,7 +172,7 @@ struct RouterSettingsView: View {
                         Spacer()
                         if available && !isDefault {
                             Button(Localizer.string("action.set_default")) {
-                                onSelectDefaultAgent(kind)
+                                model.selectAgent(kind)
                             }
                             .buttonStyle(FJSecondaryButtonStyle())
                         }
@@ -237,7 +181,7 @@ struct RouterSettingsView: View {
                     .background(FJTheme.bgBody.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                            .strokeBorder(isDefault ? FJTheme.borderEmphasized : FJTheme.borderDefault, lineWidth: 1)
+                            .strokeBorder(isDefault ? FJTheme.borderEmphasized : FJTheme.borderDefault, lineWidth: isDefault ? 1.5 : 1)
                     )
                 }
             }
@@ -247,172 +191,15 @@ struct RouterSettingsView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(FJTheme.textTertiary)
                 Spacer()
-                Button(Localizer.string("action.recheck"), action: onRecheckAgents)
-                    .buttonStyle(FJSecondaryButtonStyle())
+                Button(Localizer.string("action.recheck")) {
+                    Task { await model.refreshAgents() }
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
             }
         }
     }
 
-    // MARK: - 06 Routers
-    private var routersPane: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(Localizer.string("settings.tab.routers"))
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(FJTheme.textPrimary)
-
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(FJTheme.statusInfo)
-                Text(Localizer.string("settings.routers.optional_note"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(FJTheme.textSecondary)
-                Spacer()
-            }
-            .padding(10)
-            .background(FJTheme.bgBody.opacity(0.65), in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                    .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
-            )
-
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(profiles) { item in
-                        Button {
-                            selectedID = item.id
-                            draft = item
-                            secret = ""
-                            testResult = nil
-                            errorMessage = nil
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.name)
-                                        .font(.system(size: 12.5, weight: .medium))
-                                        .foregroundStyle(FJTheme.textPrimary)
-                                    Text(item.protocolKind.displayName)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(FJTheme.textTertiary)
-                                }
-                                Spacer()
-                            }
-                            .padding(8)
-                            .background(
-                                draft.id == item.id ? FJTheme.bgHover : Color.clear,
-                                in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    HStack(spacing: 6) {
-                        Button(Localizer.string("action.add_profile")) {
-                            let newProfile = RouterProfileV2(
-                                name: "new-router",
-                                protocolKind: .anthropicMessages,
-                                baseURLString: "https://router.example.com",
-                                model: "claude-sonnet-4-6",
-                                authMode: .apiKey,
-                                permissionMode: .ask
-                            )
-                            profiles.append(newProfile)
-                            selectedID = newProfile.id
-                            draft = newProfile
-                            secret = ""
-                            testResult = nil
-                            errorMessage = nil
-                        }
-                        .buttonStyle(FJSecondaryButtonStyle())
-
-                        if profiles.count > 0 {
-                            Button(Localizer.string("action.delete")) {
-                                let id = draft.id
-                                credentials.remove(profileID: id)
-                                profiles.removeAll { $0.id == id }
-                                selectedID = profiles.first?.id
-                                if let first = profiles.first { draft = first }
-                            }
-                            .buttonStyle(FJSecondaryButtonStyle())
-                        }
-                    }
-                    .padding(.top, 4)
-                }
-                .frame(width: 190)
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: 12) {
-                    labeledField(Localizer.string("label.field_name")) {
-                        TextField("", text: $draft.name)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                    labeledField(Localizer.string("label.field_protocol")) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Picker("", selection: $draft.protocolKind) {
-                                ForEach(RouterProtocol.allCases) { proto in
-                                    Text(proto.displayName).tag(proto)
-                                }
-                            }
-                            .labelsHidden()
-                            Text(protocolHint(draft.protocolKind))
-                                .font(.system(size: 11))
-                                .foregroundStyle(FJTheme.textTertiary)
-                        }
-                    }
-                    labeledField(Localizer.string("label.field_url")) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            TextField("http://127.0.0.1:3456", text: $draft.baseURLString)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 12, design: .monospaced))
-                            Text(Localizer.string("settings.routers.url_hint"))
-                                .font(.system(size: 11))
-                                .foregroundStyle(FJTheme.textTertiary)
-                        }
-                    }
-                    labeledField(Localizer.string("label.field_model")) {
-                        TextField("claude-sonnet-4-6", text: $draft.model)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                    }
-                    labeledField(Localizer.string("label.field_auth")) {
-                        Picker("", selection: $draft.authMode) {
-                            ForEach(RouterAuthMode.allCases) { mode in
-                                Text(mode.displayName).tag(mode)
-                            }
-                        }
-                        .labelsHidden()
-                    }
-                    if draft.authMode.requiresSecret {
-                        labeledField(Localizer.string("label.field_token")) {
-                            SecureField("••••••••••••", text: $secret)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                    }
-
-                    HStack(spacing: 10) {
-                        Button(Localizer.string("action.check_reachability")) {
-                            runConnectionTest()
-                        }
-                        .buttonStyle(FJSecondaryButtonStyle())
-                        .disabled(testing)
-
-                        if let testResult {
-                            FJStatusBadge(
-                                text: testResult.text,
-                                tone: testResult.ok ? .success : .error,
-                                showDot: true
-                            )
-                        }
-                    }
-                    .padding(.top, 4)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    // MARK: - 06b Permissions
+    // MARK: - Permissions (Agent tool mode & workspaces)
     private var permissionsPane: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(Localizer.string("settings.tab.permissions"))
@@ -424,11 +211,9 @@ struct RouterSettingsView: View {
 
             VStack(spacing: 8) {
                 ForEach(PermissionMode.allCases) { mode in
-                    let selected = (selectedID == nil ? defaultPermissionMode : draft.permissionMode) == mode
+                    let selected = model.defaultPermissionMode == mode
                     Button {
-                        draft.permissionMode = mode
-                        defaultPermissionMode = mode
-                        onSelectDefaultPermissionMode(mode)
+                        model.setDefaultPermissionMode(mode)
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: selected ? "largecircle.fill.circle" : "circle")
@@ -461,10 +246,12 @@ struct RouterSettingsView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(FJTheme.textPrimary)
                 Spacer()
-                Button(Localizer.string("action.add_folder"), action: onAddWorkspace)
-                    .buttonStyle(FJSecondaryButtonStyle())
+                Button(Localizer.string("action.add_folder")) {
+                    model.chooseWorkspace()
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
             }
-            ForEach(workspaces, id: \.path) { url in
+            ForEach(model.recentWorkspaces, id: \.path) { url in
                 HStack(spacing: 8) {
                     Image(systemName: "folder")
                         .foregroundStyle(FJTheme.textSecondary)
@@ -483,40 +270,38 @@ struct RouterSettingsView: View {
         }
     }
 
-    // MARK: - 06c Mac control
+    // MARK: - Mac control (Skydive-grade macOS Permissions Center)
     private var macControlPane: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(Localizer.string("settings.tab.mac_control"))
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(FJTheme.textPrimary)
-
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(Localizer.string("settings.mac.accessibility"))
-                        .font(.system(size: 13, weight: .semibold))
+                    Text(Localizer.string("settings.tab.mac_control"))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(FJTheme.textPrimary)
-                    Text(
-                        accessibilityTrusted
-                            ? Localizer.string("settings.mac.ax_granted")
-                            : Localizer.string("settings.mac.ax_missing")
-                    )
-                    .font(.system(size: 12))
-                    .foregroundStyle(accessibilityTrusted ? FJTheme.statusSuccess : FJTheme.textSecondary)
+                    Text(Localizer.string("settings.mac.permissions_subtitle"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(FJTheme.textSecondary)
                 }
                 Spacer()
-                if !accessibilityTrusted {
-                    Button(Localizer.string("action.open_settings")) {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-                    .buttonStyle(FJSecondaryButtonStyle())
+                Button {
+                    model.refreshPermissions()
+                } label: {
+                    Label(Localizer.string("action.recheck"), systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
+            }
+
+            VStack(spacing: 8) {
+                ForEach(model.permissionStatuses) { item in
+                    macPermissionRow(item)
                 }
             }
-            .padding(12)
-            .background(FJTheme.bgBody.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
 
             Divider()
+
+            Text(Localizer.string("settings.mac.approvals_heading"))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(FJTheme.textPrimary)
 
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -566,20 +351,109 @@ struct RouterSettingsView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(FJTheme.textTertiary)
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 3)
             }
         }
     }
 
-    // MARK: - 06d General
+    private func macPermissionRow(_ item: MacPermissionStatus) -> some View {
+        let badgeTone: StatusBadgeTone = {
+            switch item.state {
+            case .granted: return .success
+            case .denied: return .error
+            case .notDetermined: return item.kind.isRequiredForCore ? .warning : .neutral
+            }
+        }()
+        let badgeText: String = {
+            switch item.state {
+            case .granted: return Localizer.string("perm_state.granted")
+            case .denied: return Localizer.string("perm_state.denied")
+            case .notDetermined: return Localizer.string("perm_state.not_granted")
+            }
+        }()
+        let tagText: String = {
+            if item.kind.isRequiredForCore { return Localizer.string("perm_tier.required") }
+            if item.kind.isRecommended { return Localizer.string("perm_tier.recommended") }
+            return Localizer.string("perm_tier.optional")
+        }()
+
+        return HStack(alignment: .center, spacing: 12) {
+            Image(systemName: item.kind.systemImage)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(item.isGranted ? FJTheme.statusSuccess : FJTheme.textSecondary)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(Localizer.string("mac_perm.\(item.kind.rawValue).title"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                    Text(tagText)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(FJTheme.textTertiary)
+                    FJStatusBadge(text: badgeText, tone: badgeTone, showDot: true)
+                }
+                Text(Localizer.string("mac_perm.\(item.kind.rawValue).desc"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(FJTheme.textSecondary)
+                if item.kind.requiresRelaunchAfterGrant && !item.isGranted {
+                    Text(Localizer.string("settings.mac.relaunch_note"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(FJTheme.textTertiary)
+                }
+            }
+            Spacer(minLength: 8)
+            if !item.isGranted {
+                Button(Localizer.string("action.request")) {
+                    Task { await model.requestPermission(item.kind) }
+                }
+                .buttonStyle(FJPrimaryButtonStyle())
+            }
+            Button(Localizer.string("action.open_settings")) {
+                MacPermissionService.openSystemSettings(for: item.kind)
+            }
+            .buttonStyle(FJSecondaryButtonStyle())
+        }
+        .padding(12)
+        .background(FJTheme.bgBody.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                .strokeBorder(
+                    item.kind.isRequiredForCore && !item.isGranted ? FJTheme.statusLive.opacity(0.6) : FJTheme.borderDefault,
+                    lineWidth: 1
+                )
+        )
+    }
+
+    // MARK: - General
     private var generalPane: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(Localizer.string("settings.tab.general"))
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(FJTheme.textPrimary)
 
-            Toggle(Localizer.string("settings.general.open_at_login"), isOn: $openAtLogin)
-                .font(.system(size: 13))
+            Toggle(Localizer.string("settings.general.open_at_login"), isOn: Binding(
+                get: { openAtLogin },
+                set: { newValue in
+                    do {
+                        if newValue {
+                            try SMAppService.mainApp.register()
+                        } else {
+                            try SMAppService.mainApp.unregister()
+                        }
+                        openAtLogin = (SMAppService.mainApp.status == .enabled)
+                        loginItemError = nil
+                    } catch {
+                        loginItemError = error.localizedDescription
+                        openAtLogin = (SMAppService.mainApp.status == .enabled)
+                    }
+                }
+            ))
+            .font(.system(size: 13))
+            if let loginItemError {
+                Text(loginItemError)
+                    .font(.system(size: 11))
+                    .foregroundStyle(FJTheme.statusError)
+            }
 
             HStack {
                 Text(Localizer.string("settings.general.shortcut"))
@@ -638,24 +512,6 @@ struct RouterSettingsView: View {
         }
     }
 
-    private func labeledField<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(FJTheme.textSecondary)
-            content()
-        }
-    }
-
-    private func protocolHint(_ proto: RouterProtocol) -> String {
-        switch proto {
-        case .anthropicMessages:
-            return Localizer.string("settings.routers.hint_anthropic")
-        case .openAIChatCompletions, .openAIResponses:
-            return Localizer.string("settings.routers.hint_openai")
-        }
-    }
-
     private func permissionTitle(_ mode: PermissionMode) -> String {
         switch mode {
         case .readOnly: return Localizer.string("perm.read_only.title")
@@ -669,59 +525,6 @@ struct RouterSettingsView: View {
         case .readOnly: return Localizer.string("perm.read_only.desc")
         case .ask: return Localizer.string("perm.ask.desc")
         case .auto: return Localizer.string("perm.auto.desc")
-        }
-    }
-
-    private func runConnectionTest() {
-        testing = true
-        testResult = nil
-        let key = draft.authMode.requiresSecret
-            ? (secret.isEmpty ? ((try? credentials.read(profileID: draft.id)) ?? "") : secret)
-            : ""
-        Task {
-            let res = await DoctorChecker.checkRouterReachability(profile: draft, secret: key)
-            switch res {
-            case .reachable(_, let ms):
-                testResult = (true, Localizer.format("doctor.connected_ms", ms))
-            case .refused(let code, _):
-                testResult = (false, "HTTP \(code)")
-            case .unreachable:
-                testResult = (false, Localizer.string("doctor.unreachable"))
-            }
-            testing = false
-        }
-    }
-
-    private func saveCurrent() {
-        // When not on Routers tab and no custom router profiles exist, just close (general/permissions already applied).
-        if tab != .routers && profiles.isEmpty {
-            onClose()
-            return
-        }
-        do {
-            try draft.validate(secret: secret.isEmpty ? nil : secret)
-            if draft.authMode.requiresSecret {
-                if !secret.isEmpty {
-                    try credentials.write(secret, profileID: draft.id)
-                } else if (try? credentials.read(profileID: draft.id)) == nil {
-                    throw RouterProfileValidationError.missingSecret
-                }
-            } else {
-                credentials.remove(profileID: draft.id)
-            }
-            if let idx = profiles.firstIndex(where: { $0.id == draft.id }) {
-                profiles[idx] = draft
-            } else {
-                profiles.append(draft)
-            }
-            selectedID = draft.id
-            secret = ""
-            errorMessage = nil
-            onSave(profiles, selectedID)
-        } catch let error as RouterProfileValidationError {
-            errorMessage = DoctorChecker.validationRemediation(error)
-        } catch {
-            errorMessage = "Could not store credential in macOS Keychain."
         }
     }
 }

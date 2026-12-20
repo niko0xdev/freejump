@@ -24,5 +24,13 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>FreeJump uses Accessibility to read explicitly scoped app windows and perform actions only after your confirmation.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>FreeJump uses Screen Recording when you choose to share visual screen context with your local agent.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>FreeJump uses the Microphone for optional push-to-talk voice commands.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>FreeJump uses Automation when an approved action interacts with another macOS application.</string>
 </dict>
 </plist>

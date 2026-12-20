@@ -294,13 +294,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Router profiles"
+            "value": "Settings"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cấu hình router"
+            "value": "Cài đặt"
           }
         }
       }
@@ -2397,6 +2397,310 @@
           "stringUnit": {
             "state": "translated",
             "value": "Không bắt buộc. Mặc định FreeJump dùng luôn tài khoản và cấu hình sẵn có của agent CLI. Chỉ thêm router riêng khi bạn muốn ghi đè."
+          }
+        }
+      }
+    },
+    "action.collapse_panel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thu gọn"
+          }
+        }
+      }
+    },
+    "action.request": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yêu cầu quyền"
+          }
+        }
+      }
+    },
+    "settings.mac.permissions_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grant macOS permissions so FreeJump can observe and act on apps you approve."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cấp quyền macOS để FreeJump có thể đọc và thao tác ứng dụng bạn duyệt."
+          }
+        }
+      }
+    },
+    "settings.mac.approvals_heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approvals"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xác nhận thao tác"
+          }
+        }
+      }
+    },
+    "settings.mac.relaunch_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit & reopen FreeJump after toggling this permission in System Settings."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thoát và mở lại FreeJump sau khi bật quyền này trong Cài đặt hệ thống."
+          }
+        }
+      }
+    },
+    "perm_state.granted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Granted"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã cấp"
+          }
+        }
+      }
+    },
+    "perm_state.denied": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denied"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã từ chối"
+          }
+        }
+      }
+    },
+    "perm_state.not_granted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not granted"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa cấp"
+          }
+        }
+      }
+    },
+    "perm_tier.required": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Required"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bắt buộc"
+          }
+        }
+      }
+    },
+    "perm_tier.recommended": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recommended"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khuyên dùng"
+          }
+        }
+      }
+    },
+    "perm_tier.optional": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tuỳ chọn"
+          }
+        }
+      }
+    },
+    "mac_perm.accessibility.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accessibility"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trợ năng (Accessibility)"
+          }
+        }
+      }
+    },
+    "mac_perm.accessibility.desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read scoped app windows and perform actions after your confirmation."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đọc cửa sổ ứng dụng đã chọn và thao tác sau khi bạn xác nhận."
+          }
+        }
+      }
+    },
+    "mac_perm.screenRecording.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen Recording"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ghi màn hình (Screen Recording)"
+          }
+        }
+      }
+    },
+    "mac_perm.screenRecording.desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional visual context when sharing your screen with an agent."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ngữ cảnh hình ảnh tuỳ chọn khi chia sẻ màn hình cho agent."
+          }
+        }
+      }
+    },
+    "mac_perm.inputMonitoring.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input Monitoring"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giám sát nhập liệu (Input Monitoring)"
+          }
+        }
+      }
+    },
+    "mac_perm.inputMonitoring.desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detect global interrupt shortcuts such as Escape during active tasks."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phát hiện phím dừng khẩn cấp toàn cục như Escape khi đang chạy."
+          }
+        }
+      }
+    },
+    "mac_perm.microphone.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Micrô (Microphone)"
+          }
+        }
+      }
+    },
+    "mac_perm.microphone.desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional voice commands (push-to-talk, planned for v2)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lệnh giọng nói tuỳ chọn (nhấn để nói, dự kiến cho v2)."
           }
         }
       }
