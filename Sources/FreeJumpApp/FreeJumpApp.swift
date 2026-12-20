@@ -20,6 +20,7 @@ struct Bubble: Identifiable {
     let id = UUID()
     let user: Bool
     var text: String
+    var receipt: String? = nil
 }
 
 private struct ActionEnvelope: Decodable {
@@ -60,11 +61,14 @@ final class ChatWindowModel: ObservableObject {
     @Published var selectedTarget: UUID?
     @Published var proposal: MacProposal?
 
-    private let runtime = ClaudeRuntime()
+    private let chatRuntime = ClaudeRuntime()
+    private let actRuntime = ClaudeRuntime()
     private let control = MacControl()
     private var active: UUID?
     private var generation = UUID()
     private var afterStopClear = false
+    private var stopAcknowledged = false
+    private var activeReply: UUID?
 
     var trusted: Bool { control.trusted }
 
@@ -77,11 +81,8 @@ final class ChatWindowModel: ObservableObject {
     func changeMode(_ value: ChatMode) {
         guard !busy, !stopping, proposal == nil else { return }
         guard mode != value else { return }
-        control.stop()
-        selectedTarget = nil
-        targets = []
         mode = value
-        status = value == .chat ? "Sẵn sàng" : "Chọn một cửa sổ TextEdit trống."
+        stop()
     }
 
     func refreshTargets() {
@@ -109,6 +110,7 @@ final class ChatWindowModel: ObservableObject {
         guard canSubmit else { return }
         let text = draft
         let submittedMode = mode
+        let runtime = submittedMode == .chat ? chatRuntime : actRuntime
         let limit = mode == .act ? 256 : 8192
         guard text.utf8.count <= limit else {
             status = "Nội dung vượt giới hạn \(limit) byte."
@@ -137,7 +139,7 @@ final class ChatWindowModel: ObservableObject {
         status = "Đang kết nối router…"
         suggestions.append(Bubble(user: true, text: text))
         let reply = Bubble(user: false, text: "")
-        if submittedMode == .chat { suggestions.append(reply) }
+        if submittedMode == .chat { suggestions.append(reply); activeReply = reply.id }
         draft = ""
 
         Task { [self] in
@@ -153,6 +155,7 @@ final class ChatWindowModel: ObservableObject {
                         self.status = "Đang trả lời…"
                     }
                 }
+                if submittedMode == .act { await disposeActSession() }
                 guard generation == snapshot, active == runID else { finishStopped(runID); return }
                 if submittedMode == .act {
                     guard answer.utf8.count <= 8192,
@@ -169,28 +172,45 @@ final class ChatWindowModel: ObservableObject {
                     }
                     status = "Hoàn tất lượt."
                 }
+                activeReply = nil
                 active = nil
                 busy = false
             } catch {
+                if submittedMode == .act { await disposeActSession() }
+                else { await chatRuntime.reset() }
                 guard generation == snapshot, active == runID else { finishStopped(runID); return }
                 if submittedMode == .chat,
                    let i = suggestions.firstIndex(where: { $0.id == reply.id }),
                    suggestions[i].text.isEmpty {
-                    suggestions.remove(at: i)
+                    suggestions[i].text = "Không nhận được câu trả lời."
                 }
+                markInterrupted("Lượt lỗi; phản hồi chưa được xác nhận hoàn chỉnh.")
                 failActive("Lượt không hoàn tất hoặc cửa sổ đã đổi. Không tự thử lại.")
             }
         }
     }
 
+    private func disposeActSession() async {
+        await actRuntime.reset()
+    }
+
+    private func markInterrupted(_ receipt: String) {
+        if let activeReply, let index = suggestions.firstIndex(where: { $0.id == activeReply }) {
+            if suggestions[index].text.isEmpty { suggestions[index].text = "Không có phản hồi." }
+            suggestions[index].receipt = receipt
+        }
+        activeReply = nil
+    }
+
     private func failActive(_ reason: String) {
+        activeReply = nil
         active = nil
         busy = false
         status = reason
     }
 
     func apply() {
-        guard mode == .act, !busy, let pending = proposal else { return }
+        guard mode == .act, !busy, !stopping, !settingsOpen, let pending = proposal else { return }
         proposal = nil
         switch control.approve(pending.id) {
         case .verified: status = "Đã điền đúng nội dung và xác minh trong cửa sổ đã chọn."
@@ -208,27 +228,28 @@ final class ChatWindowModel: ObservableObject {
         selectedTarget = nil
         targets = []
         afterStopClear = afterStopClear || clear
-        if let run = active {
-            stopping = true
-            status = "Đang dừng…"
-            Task {
-                await runtime.stop()
-                if active == run, !busy { finishStopped(run) }
-            }
-        } else {
-            if afterStopClear {
-                suggestions = []
-                draft = ""
-                afterStopClear = false
-            }
-            status = clear ? "Chat mới." : "Đã hủy."
+        guard !stopping else { return }
+        stopping = true
+        stopAcknowledged = false
+        status = "Đang ngắt phiên…"
+        Task {
+            await chatRuntime.reset()
+            await disposeActSession()
+            stopAcknowledged = true
+            reconcileStop()
         }
     }
 
     private func finishStopped(_ runID: UUID) {
         guard active == runID else { return }
+        markInterrupted("Đã yêu cầu dừng; nội dung này có thể chưa hoàn chỉnh.")
         active = nil
         busy = false
+        reconcileStop()
+    }
+
+    private func reconcileStop() {
+        guard stopping, stopAcknowledged, active == nil else { return }
         stopping = false
         if afterStopClear {
             suggestions = []
@@ -236,7 +257,7 @@ final class ChatWindowModel: ObservableObject {
             afterStopClear = false
             status = "Chat mới."
         } else {
-            status = "Đã ngắt lượt. Có thể còn phản hồi chưa hoàn chỉnh."
+            status = "Phiên đã ngắt trong FreeJump."
         }
     }
 
@@ -263,11 +284,11 @@ struct ChatWindow: View {
                     else { confirmClear = true }
                 }.disabled(model.stopping)
                 Button("Router…") { model.settingsOpen = true }
-                    .disabled(model.busy || model.proposal != nil)
+                    .disabled(model.busy || model.stopping || model.proposal != nil)
             }
             Picker("Chế độ", selection: Binding(get: { model.mode }, set: { model.changeMode($0) })) {
                 ForEach(ChatMode.allCases) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).disabled(model.busy || model.proposal != nil)
+            }.pickerStyle(.segmented).disabled(model.busy || model.stopping || model.proposal != nil)
             if model.mode == .chat {
                 Text("Mỗi tin nhắn chạy độc lập; chưa giữ ngữ cảnh giữa các lượt.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -281,7 +302,7 @@ struct ChatWindow: View {
                             Text(target.label).tag(Optional(target.id))
                         }
                     }
-                }.disabled(model.busy || model.proposal != nil)
+                }.disabled(model.busy || model.stopping || model.proposal != nil)
                 Text("Chỉ điền đúng nội dung bạn nhập vào cửa sổ TextEdit trống đã chọn. Cấp Accessibility thủ công trong Cài đặt hệ thống nếu chưa có quyền. Nội dung gõ sẽ đi qua router.").font(.caption).foregroundStyle(.secondary)
             }
             Divider()
@@ -297,6 +318,9 @@ struct ChatWindow: View {
                                 Text(bubble.text.isEmpty ? "Đang chờ…" : bubble.text)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                if let receipt = bubble.receipt {
+                                    Text(receipt).font(.caption).foregroundStyle(.secondary)
+                                }
                             }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                         }
                     }
