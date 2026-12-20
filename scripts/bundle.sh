@@ -23,6 +23,7 @@ mkdir -p "$temp/Contents/MacOS" "$temp/Contents/Resources"
 /bin/cp "$root/Resources/Info.plist" "$temp/Contents/Info.plist"
 /usr/bin/install -m 755 "$bin/FreeJump" "$temp/Contents/MacOS/FreeJump"
 /usr/bin/install -m 644 "$root/ThirdParty/Freefall-MIT.txt" "$temp/Contents/Resources/Freefall-MIT.txt"
+/usr/bin/install -m 644 "$root/Resources/FreeJump.icns" "$temp/Contents/Resources/FreeJump.icns"
 /usr/bin/plutil -lint "$temp/Contents/Info.plist"
 identity=${FREEJUMP_SIGN_IDENTITY:--}
 if [ "$identity" = "-" ]; then
