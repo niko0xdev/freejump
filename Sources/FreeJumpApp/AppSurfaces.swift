@@ -79,11 +79,20 @@ final class GlobalHotKeyManager {
     }
 }
 
-/// Floating permission setup window (`level = .floating`) so it stays visible
-/// alongside System Settings while the user drags `FreeJump.app` into the list.
+/// Borderless, non-activating panel for the drag-to-grant helper. Clicking it
+/// never activates FreeJump, so System Settings stays frontmost as the drop target.
+final class PermissionHelperPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Skydive-style drag-to-grant helper. It docks right against the System
+/// Settings window and follows it while that window moves.
 @MainActor
 final class PermissionSetupWindowController: ObservableObject {
-    private var controller: NSWindowController?
+    private var panel: PermissionHelperPanel?
+    private var followTimer: Timer?
+    private var lastSettingsFrame: CGRect?
 
     func show(kind: MacPermissionKind, model: ChatWindowModel) {
         let view = PermissionSetupView(
@@ -92,31 +101,85 @@ final class PermissionSetupWindowController: ObservableObject {
             onClose: { [weak self] in self?.close() }
         )
         let host = NSHostingController(rootView: view)
-        if let window = controller?.window {
-            window.contentViewController = host
-        } else {
-            let window = NSWindow(contentViewController: host)
-            window.title = Localizer.string("mac_perm.\(kind.rawValue).title")
-            window.setContentSize(NSSize(width: 420, height: 390))
-            window.styleMask = [.titled, .closable]
-            window.level = .floating
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            window.hidesOnDeactivate = false
-            window.isReleasedWhenClosed = false
-            let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
-                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-            let x = round(max(screen.minX + 20, screen.maxX - 460))
-            let y = round(screen.midY - 195)
-            window.setFrameOrigin(NSPoint(x: x, y: y))
-            controller = NSWindowController(window: window)
+        let size = host.view.fittingSize
+
+        let panel = self.panel ?? {
+            let panel = PermissionHelperPanel(
+                contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.level = .floating
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.hidesOnDeactivate = false
+            panel.isReleasedWhenClosed = false
+            self.panel = panel
+            return panel
+        }()
+        panel.contentViewController = host
+        panel.setContentSize(size)
+
+        lastSettingsFrame = nil
+        if !dockToSettingsWindow() {
+            placeFallback(panel)
         }
-        controller?.window?.title = Localizer.string("mac_perm.\(kind.rawValue).title")
-        controller?.showWindow(nil)
-        controller?.window?.orderFrontRegardless()
+        panel.orderFrontRegardless()
+        startFollowing()
     }
 
     func close() {
-        controller?.window?.orderOut(nil)
+        followTimer?.invalidate()
+        followTimer = nil
+        panel?.orderOut(nil)
+    }
+
+    /// Re-docks the helper whenever System Settings appears, moves, or resizes.
+    private func startFollowing() {
+        followTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                _ = self?.dockToSettingsWindow()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        followTimer = timer
+    }
+
+    @discardableResult
+    private func dockToSettingsWindow() -> Bool {
+        guard let panel,
+              let bounds = SystemSettingsWindowLocator.current(),
+              let primaryHeight = NSScreen.screens.first?.frame.height
+        else { return false }
+        let settingsFrame = PermissionHelperPlacement.cocoaRect(
+            fromWindowBounds: bounds,
+            primaryScreenHeight: primaryHeight
+        )
+        if settingsFrame == lastSettingsFrame { return true }
+        lastSettingsFrame = settingsFrame
+
+        let screen = NSScreen.screens.first { $0.frame.intersects(settingsFrame) } ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let frame = PermissionHelperPlacement.frame(
+            panelSize: panel.frame.size,
+            settingsWindow: settingsFrame,
+            visibleFrame: visible
+        )
+        panel.setFrame(frame, display: true)
+        return true
+    }
+
+    /// Until System Settings has opened, wait near the top-right of the screen.
+    private func placeFallback(_ panel: NSPanel) {
+        let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let x = round(screen.maxX - panel.frame.width - 24)
+        let y = round(screen.maxY - panel.frame.height - 24)
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
 }
 
