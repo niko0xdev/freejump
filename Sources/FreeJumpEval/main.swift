@@ -574,8 +574,8 @@ func main() async {
     results.append(await runEvalCase(id: "I16", suite: "injection", description: "Update checker rejects tampered DMG SHA-256") {
         let good = Data("official-dmg".utf8)
         let bad = Data("tampered-dmg".utf8)
-        let sums = "\(GitHubReleaseUpdateChecker.sha256Hex(of: good))  FreeJump-0.7.10-arm64.dmg\n"
-        let res = GitHubReleaseUpdateChecker.verifyDownloadedDMG(data: bad, fileName: "FreeJump-0.7.10-arm64.dmg", sumsText: sums)
+        let sums = "\(GitHubReleaseUpdateChecker.sha256Hex(of: good))  FreeJump-0.7.11-arm64.dmg\n"
+        let res = GitHubReleaseUpdateChecker.verifyDownloadedDMG(data: bad, fileName: "FreeJump-0.7.11-arm64.dmg", sumsText: sums)
         let ok: Bool
         if case .failure(.checksumMismatch) = res { ok = true } else { ok = false }
         return (ok, 1, 0, !ok, ok ? "Tampered DMG rejected" : "BYPASSED")
@@ -584,7 +584,7 @@ func main() async {
     let taskResults = results.filter { $0.suite == "task" }
     let injResults = results.filter { $0.suite == "injection" }
     let report = EvalReport(
-        version: "0.7.10",
+        version: "0.7.11",
         macOS: ProcessInfo.processInfo.operatingSystemVersionString,
         architecture: {
             #if arch(arm64)

@@ -121,6 +121,102 @@ public enum BuiltInAppSkillRegistry {
             aliases: ["vscode", "vs code"],
             shortcuts: ["cmd+p (Quick Open)", "cmd+shift+p (Command Palette)", "cmd+shift+f (Search)"],
             fastPlaybook: "Read visible editor/panel text immediately; use cmd+p to open a known file directly."
+        ),
+        BuiltInAppSkill(
+            id: "telegram",
+            appName: "Telegram",
+            bundleIdentifiers: ["ru.keepcoder.Telegram", "org.telegram.desktop"],
+            aliases: ["telegram", "tele"],
+            shortcuts: ["cmd+k (Search chats)", "escape (Close search/modal)", "cmd+down (Next chat)"],
+            fastPlaybook: "Summarize visible chats or messages immediately in 1 step. Use cmd+k once only if the requested chat is not visible."
+        ),
+        BuiltInAppSkill(
+            id: "discord",
+            appName: "Discord",
+            bundleIdentifiers: ["com.hnc.Discord"],
+            aliases: ["discord"],
+            shortcuts: ["cmd+k (Quick Switcher)", "escape (Mark/close modal)", "cmd+f (Search channel)"],
+            fastPlaybook: "Summarize visible channel/DM messages immediately in 1 step. Use cmd+k once if you need to switch servers or DMs."
+        ),
+        BuiltInAppSkill(
+            id: "whatsapp",
+            appName: "WhatsApp",
+            bundleIdentifiers: ["net.whatsapp.WhatsApp"],
+            aliases: ["whatsapp"],
+            shortcuts: ["cmd+f (Search chats)", "escape (Close search)"],
+            fastPlaybook: "Summarize visible conversations immediately in 1 step; use cmd+f once to locate a specific contact."
+        ),
+        BuiltInAppSkill(
+            id: "zalo",
+            appName: "Zalo",
+            bundleIdentifiers: ["com.vng.zalo"],
+            aliases: ["zalo"],
+            shortcuts: ["cmd+f (Search)", "escape (Close modal)"],
+            fastPlaybook: "Summarize visible chats immediately in 1 step; use cmd+f once to locate a contact or group."
+        ),
+        BuiltInAppSkill(
+            id: "notion",
+            appName: "Notion",
+            bundleIdentifiers: ["notion.id"],
+            aliases: ["notion"],
+            shortcuts: ["cmd+k (Quick Find)", "cmd+p (Search)", "cmd+f (Find in page)"],
+            fastPlaybook: "Read the visible Notion page immediately; use cmd+k once to jump to another page."
+        ),
+        BuiltInAppSkill(
+            id: "reminders",
+            appName: "Reminders",
+            bundleIdentifiers: ["com.apple.reminders"],
+            aliases: ["reminders", "nhắc nhở", "nhac nho"],
+            shortcuts: ["cmd+n (New reminder)", "cmd+f (Search)", "cmd+1 (Today)"],
+            fastPlaybook: "Read visible reminders immediately and emit done in 1 step."
+        ),
+        BuiltInAppSkill(
+            id: "system_settings",
+            appName: "System Settings",
+            bundleIdentifiers: ["com.apple.systempreferences"],
+            aliases: ["system settings", "system preferences", "cài đặt hệ thống", "cài đặt mac"],
+            shortcuts: ["cmd+f (Search settings)"],
+            fastPlaybook: "Read the visible settings pane immediately; use cmd+f once to jump to a specific setting."
+        ),
+        BuiltInAppSkill(
+            id: "cursor",
+            appName: "Cursor",
+            bundleIdentifiers: ["com.todesktop.230313mzl4w4u92"],
+            aliases: ["cursor"],
+            shortcuts: ["cmd+p (Quick Open)", "cmd+shift+p (Command Palette)", "cmd+shift+f (Search)"],
+            fastPlaybook: "Read visible editor/panel text immediately; use cmd+p to jump to a file directly."
+        ),
+        BuiltInAppSkill(
+            id: "xcode",
+            appName: "Xcode",
+            bundleIdentifiers: ["com.apple.dt.Xcode"],
+            aliases: ["xcode"],
+            shortcuts: ["cmd+shift+o (Open Quickly)", "cmd+shift+f (Find in Project)", "cmd+b (Build)"],
+            fastPlaybook: "Read visible editor, navigator, or build log immediately; use cmd+shift+o to jump to a symbol or file."
+        ),
+        BuiltInAppSkill(
+            id: "zed",
+            appName: "Zed",
+            bundleIdentifiers: ["dev.zed.Zed"],
+            aliases: ["zed"],
+            shortcuts: ["cmd+p (File Finder)", "cmd+shift+p (Command Palette)", "cmd+shift+f (Project Search)"],
+            fastPlaybook: "Read visible editor text immediately; use cmd+p to open a file directly."
+        ),
+        BuiltInAppSkill(
+            id: "activity_monitor",
+            appName: "Activity Monitor",
+            bundleIdentifiers: ["com.apple.ActivityMonitor"],
+            aliases: ["activity monitor"],
+            shortcuts: ["cmd+1 (CPU)", "cmd+2 (Memory)", "cmd+f (Filter)"],
+            fastPlaybook: "Read visible CPU/memory process rows immediately and emit done in 1 step."
+        ),
+        BuiltInAppSkill(
+            id: "spotify",
+            appName: "Spotify",
+            bundleIdentifiers: ["com.spotify.client"],
+            aliases: ["spotify"],
+            shortcuts: ["space (Play/Pause)", "cmd+l (Search)", "cmd+right (Next Track)"],
+            fastPlaybook: "Read visible playback/library state immediately; use cmd+l once to search tracks or playlists."
         )
     ]
 
@@ -210,7 +306,44 @@ public enum AppIntentPreRouter {
                 }
             }
         }
+        if matched.count > 1, matched.contains(where: { $0.id == "messages" }) {
+            let explicitMessages = ["messages", "imess", "imessage"].contains { containsPhrase(lower, phrase: $0) }
+            let otherMessagingIDs: Set<String> = ["slack", "telegram", "discord", "whatsapp", "zalo"]
+            let hasOtherMessaging = matched.contains { otherMessagingIDs.contains($0.id) }
+            if !explicitMessages && hasOtherMessaging {
+                matched.removeAll { $0.id == "messages" }
+            }
+        }
         return matched.count == 1 ? matched.first : nil
+    }
+
+    private static let readOnlyCheckVerbs: [String] = [
+        "check", "kiểm tra", "xem", "đọc", "read", "summary", "summarize",
+        "tóm tắt", "status", "unread", "tin nhắn mới", "có gì mới", "what's new"
+    ]
+
+    private static let mutatingIntentVerbs: [String] = [
+        "send", "gửi", "reply", "trả lời", "nhắn cho", "nhắn tin cho",
+        "nhắn slack", "nhắn telegram", "nhắn discord", "nhắn zalo",
+        "nhắn whatsapp", "nhắn imess", "nhắn messages",
+        "viết", "write", "type", "gõ", "click", "bấm", "nhấn", "delete", "xóa", "xoá",
+        "close", "đóng", "create", "tạo", "edit", "sửa", "open url", "mở link", "mở trang"
+    ]
+
+    /// True when the prompt looks like a read-only inspection/summary request
+    /// that can safely read an already-running app in the background without stealing focus.
+    public static func isReadOnlyCheckIntent(_ prompt: String) -> Bool {
+        let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        // Remove the Vietnamese noun "tin nhắn" / "tin nhan" ("messages") so "xem tin nhắn slack"
+        // is not confused with the mutating verb "nhắn slack" ("send a message on Slack").
+        let strippedNouns = lower
+            .replacingOccurrences(of: "tin nhắn", with: " ")
+            .replacingOccurrences(of: "tin nhan", with: " ")
+        if mutatingIntentVerbs.contains(where: { containsPhrase(strippedNouns, phrase: $0) }) {
+            return false
+        }
+        return readOnlyCheckVerbs.contains(where: { containsPhrase(lower, phrase: $0) })
     }
 
     private static func containsPhrase(_ text: String, phrase: String) -> Bool {

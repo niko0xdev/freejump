@@ -98,6 +98,7 @@ public protocol MacGUIDriver: AnyObject, Sendable {
     func openWindowSummaries(limit: Int) -> [String]
     func backgroundTypeText(pid: pid_t, text: String, submit: Bool) -> VerifiedActionOutcome?
     func backgroundPressKey(pid: pid_t, combo: String) -> VerifiedActionOutcome?
+    func runningAppPID(bundleIdentifiers: [String], appName: String) -> pid_t?
 }
 
 public extension MacGUIDriver {
@@ -143,6 +144,7 @@ public extension MacGUIDriver {
     func openWindowSummaries(limit: Int = 6) -> [String] { [] }
     func backgroundTypeText(pid: pid_t, text: String, submit: Bool) -> VerifiedActionOutcome? { nil }
     func backgroundPressKey(pid: pid_t, combo: String) -> VerifiedActionOutcome? { nil }
+    func runningAppPID(bundleIdentifiers: [String], appName: String) -> pid_t? { nil }
 }
 
 /// Native macOS GUI driver using NSWorkspace, ScreenCaptureKit, and CGEvent.
@@ -170,8 +172,70 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         "tin nhan": "Messages",
         "slack": "Slack",
         "arc": "Arc",
-        "firefox": "Firefox"
+        "firefox": "Firefox",
+        "calendar": "Calendar",
+        "lịch": "Calendar",
+        "ghi chú": "Notes",
+        "ghi chu": "Notes",
+        "telegram": "Telegram",
+        "tele": "Telegram",
+        "discord": "Discord",
+        "whatsapp": "WhatsApp",
+        "zalo": "Zalo",
+        "notion": "Notion",
+        "reminders": "Reminders",
+        "nhắc nhở": "Reminders",
+        "nhac nho": "Reminders",
+        "system settings": "System Settings",
+        "system preferences": "System Settings",
+        "cài đặt": "System Settings",
+        "cai dat": "System Settings",
+        "cài đặt hệ thống": "System Settings",
+        "cursor": "Cursor",
+        "xcode": "Xcode",
+        "zed": "Zed",
+        "activity monitor": "Activity Monitor",
+        "spotify": "Spotify",
+        "claude": "Claude",
+        "chatgpt": "ChatGPT"
     ]
+
+    private static let nonWebNativeBundleIDs: Set<String> = [
+        "com.apple.finder",
+        "com.apple.mobilesms",
+        "com.apple.mail",
+        "com.apple.notes",
+        "com.apple.ical",
+        "com.apple.terminal",
+        "com.apple.systempreferences",
+        "com.apple.activitymonitor",
+        "com.apple.reminders",
+        "com.apple.textedit",
+        "com.apple.dt.xcode",
+        "ru.keepcoder.telegram",
+        "com.google.geminimacos",
+        "com.openai.codex",
+        "dev.zed.zed",
+        "com.apple.diskutility",
+        "com.apple.preview",
+        "com.apple.music",
+        "com.apple.photos",
+        "com.apple.maps",
+        "com.apple.stocks",
+        "com.apple.weather",
+        "com.apple.calculator",
+        "com.apple.iwork.pages",
+        "com.apple.iwork.numbers",
+        "com.apple.iwork.keynote"
+    ]
+
+    public static func shouldSearchForWebArea(bundleIdentifier: String?) -> Bool {
+        guard let bid = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !bid.isEmpty else {
+            return true
+        }
+        return !nonWebNativeBundleIDs.contains(bid)
+    }
 
     private static let appSearchDirectories: [String] = [
         "/Applications",
@@ -215,6 +279,10 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     private var heldKeys: [String: (code: CGKeyCode, flag: CGEventFlags)] = [:]
     private var heldMouseButton: (button: CGMouseButton, downAt: CGPoint)?
 
+    private let webAXLock = NSLock()
+    private var enabledWebAXByPID: [pid_t: Date] = [:]
+    private static let webAXCacheTTL: TimeInterval = 30.0
+
     public init() {}
 
     private func makeEventSource() -> CGEventSource? {
@@ -233,9 +301,43 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         return flags
     }
 
-    private func enableWebAccessibility(for root: AXUIElement) {
+    private func enableWebAccessibility(for root: AXUIElement, pid: pid_t) {
+        let now = Date()
+        webAXLock.lock()
+        if let last = enabledWebAXByPID[pid], now.timeIntervalSince(last) < Self.webAXCacheTTL {
+            webAXLock.unlock()
+            return
+        }
+        enabledWebAXByPID[pid] = now
+        webAXLock.unlock()
         _ = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
+
+    public func runningAppPID(bundleIdentifiers: [String], appName: String) -> pid_t? {
+        let lowerBundles = Set(bundleIdentifiers.map { $0.lowercased() })
+        let lowerName = appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        var matches: [NSRunningApplication] = []
+        for app in NSWorkspace.shared.runningApplications where !app.isTerminated && app.processIdentifier != ownPID {
+            if let bid = app.bundleIdentifier?.lowercased(), lowerBundles.contains(bid) {
+                matches.append(app)
+            } else if let name = app.localizedName?.lowercased(), name == lowerName {
+                matches.append(app)
+            }
+        }
+        guard !matches.isEmpty else { return nil }
+        let ordered = matches.filter { $0.activationPolicy == .regular } + matches.filter { $0.activationPolicy != .regular }
+        if isAccessibilityTrusted {
+            for app in ordered {
+                let root = AXUIElementCreateApplication(app.processIdentifier)
+                _ = AXUIElementSetMessagingTimeout(root, 0.1)
+                if primaryWindow(for: root) != nil {
+                    return app.processIdentifier
+                }
+            }
+        }
+        return ordered.first?.processIdentifier
     }
 
     public var isAccessibilityTrusted: Bool {
@@ -253,7 +355,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
         let bundleID = app.bundleIdentifier
         var title = ""
-        if isAccessibilityTrusted && !WindowScopeManager.isBlockedApp(bundleIdentifier: bundleID, appName: appName) {
+        if isAccessibilityTrusted && !WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleID, appName: appName) {
             let root = AXUIElementCreateApplication(app.processIdentifier)
             _ = AXUIElementSetMessagingTimeout(root, 0.1)
             var focusedRef: CFTypeRef?
@@ -276,7 +378,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return nil
         }
         let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: appName) {
             return nil
         }
         if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
@@ -338,8 +440,8 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
 
     public func openApp(name: String) -> VerifiedActionOutcome {
         let canonical = Self.appAliases[name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: nil, appName: canonical) {
-            return .refused(reason: "Refused to open blocked password manager app: \(canonical).")
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: nil, appName: canonical) {
+            return .refused(reason: "Refused to open blocked app: \(canonical).")
         }
 
         guard let appURL = Self.resolveAppURL(named: canonical) else {
@@ -348,18 +450,38 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         let bundle = Bundle(url: appURL)
         let bundleID = bundle?.bundleIdentifier
         let resolvedName = appURL.deletingPathExtension().lastPathComponent
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleID, appName: resolvedName) {
-            return .refused(reason: "Refused to open blocked password manager app: \(resolvedName).")
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleID, appName: resolvedName) {
+            return .refused(reason: "Refused to open blocked app: \(resolvedName).")
         }
 
         // Never short-circuit on NSRunningApplication.activate alone: on macOS 14–27
         // cooperative activation from an LSUIElement/nonactivating panel may return true
         // while leaving background apps (like Electron/Slack) behind or minimized.
         let existingApp: NSRunningApplication? = bundleID.flatMap { bid in
-            NSRunningApplication.runningApplications(withBundleIdentifier: bid).first(where: { !$0.isTerminated })
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: bid).filter { !$0.isTerminated }
+            return running.first(where: { $0.activationPolicy == .regular }) ?? running.first
         }
-        if let existingApp, existingApp.isHidden {
-            existingApp.unhide()
+        if let existingApp {
+            let hasOpenWindow: Bool
+            if isAccessibilityTrusted {
+                let root = AXUIElementCreateApplication(existingApp.processIdentifier)
+                _ = AXUIElementSetMessagingTimeout(root, 0.1)
+                hasOpenWindow = primaryWindow(for: root) != nil
+            } else {
+                hasOpenWindow = true
+            }
+            if hasOpenWindow {
+                if existingApp.isHidden {
+                    existingApp.unhide()
+                }
+                // Fast path for already-running apps: cooperative activate + AX raise before invoking openApplication.
+                existingApp.activate(options: [.activateAllWindows])
+                raiseAndUnminimizeWindows(pid: existingApp.processIdentifier)
+                if let bundleID, waitForFrontmost(bundleID: bundleID, timeoutMs: 250) {
+                    let name = existingApp.localizedName ?? resolvedName
+                    return .verified(detail: "Opened \(name) visibly on screen.")
+                }
+            }
         }
 
         let config = NSWorkspace.OpenConfiguration()
@@ -521,7 +643,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
 
         if let appName, !appName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let canonical = Self.appAliases[appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? appName.trimmingCharacters(in: .whitespacesAndNewlines)
-            if WindowScopeManager.isBlockedApp(bundleIdentifier: nil, appName: canonical) {
+            if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: nil, appName: canonical) {
                 return .refused(reason: "Refused to open URL in blocked app: \(canonical).")
             }
             guard let appURL = Self.resolveAppURL(named: canonical) else {
@@ -529,7 +651,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             }
             let bundleID = Bundle(url: appURL)?.bundleIdentifier
             let resolvedName = appURL.deletingPathExtension().lastPathComponent
-            if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleID, appName: resolvedName) {
+            if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleID, appName: resolvedName) {
                 return .refused(reason: "Refused to open URL in blocked app: \(resolvedName).")
             }
 
@@ -567,7 +689,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return .failure(.screenRecordingDenied)
         }
         let front = frontmostAppInfo()
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
             return .failure(.blockedApp)
         }
 
@@ -575,11 +697,11 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let ownPID = ProcessInfo.processInfo.processIdentifier
             let excludedApps = content.applications.filter { app in
-                app.processID == ownPID || WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: app.applicationName)
+                app.processID == ownPID || WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: app.applicationName)
             }
             let excludedWindows = content.windows.filter { win in
                 guard let app = win.owningApplication else { return false }
-                return app.processID == ownPID || WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: app.applicationName)
+                return app.processID == ownPID || WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: app.applicationName)
             }
 
             let filter: SCContentFilter
@@ -726,7 +848,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
         }
         let front = frontmostAppInfo()
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
             return .refused(reason: "Refused to type into blocked password manager app: \(front.appName).")
         }
         if isFocusedElementSecure() {
@@ -791,7 +913,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         guard isAccessibilityTrusted, pid > 0 else { return nil }
         guard let app = NSRunningApplication(processIdentifier: pid) else { return nil }
         let appName = app.localizedName ?? ""
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: appName) {
             return .refused(reason: "Refused to type into blocked app: \(appName).")
         }
         guard let source = makeEventSource() else { return nil }
@@ -839,7 +961,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         guard isAccessibilityTrusted, pid > 0 else { return nil }
         guard let app = NSRunningApplication(processIdentifier: pid) else { return nil }
         let appName = app.localizedName ?? ""
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: appName) {
             return .refused(reason: "Refused to send key combo to blocked app: \(appName).")
         }
         guard let normalized = try? MacToolContractValidator.validateKeyCombo(combo) else {
@@ -885,7 +1007,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
         }
         let front = frontmostAppInfo()
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
             return .refused(reason: "Refused to send key combo to blocked app: \(front.appName).")
         }
         guard let normalized = try? MacToolContractValidator.validateKeyCombo(combo) else {
@@ -946,7 +1068,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         }
         let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
         let bundleID = app.bundleIdentifier
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleID, appName: appName) || pid == ProcessInfo.processInfo.processIdentifier {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleID, appName: appName) || pid == ProcessInfo.processInfo.processIdentifier {
             return (appName, bundleID, "")
         }
         var title = windowTitleHint ?? ""
@@ -971,7 +1093,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return nil
         }
         let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) || pid == ProcessInfo.processInfo.processIdentifier {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: appName) || pid == ProcessInfo.processInfo.processIdentifier {
             return nil
         }
         let root = AXUIElementCreateApplication(pid)
@@ -1017,7 +1139,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     private func extractWindowText(app: NSRunningApplication, windowTitleHint: String?, maxChars: Int) -> String {
         guard isAccessibilityTrusted, maxChars > 0 else { return "" }
         let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: appName) {
             return ""
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
@@ -1025,31 +1147,58 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
 
         let root = AXUIElementCreateApplication(app.processIdentifier)
         _ = AXUIElementSetMessagingTimeout(root, 0.2)
-        enableWebAccessibility(for: root)
+        let searchWeb = Self.shouldSearchForWebArea(bundleIdentifier: app.bundleIdentifier)
+        if searchWeb {
+            enableWebAccessibility(for: root, pid: app.processIdentifier)
+        }
 
         guard let window = resolveWindowElement(for: root, titleHint: windowTitleHint) else { return "" }
 
-        // BFS up to 200 nodes to locate AXWebArea in browsers.
-        var bfsQueue: [AXUIElement] = [window]
         var webArea: AXUIElement?
-        var bfsSeen = 0
-        while !bfsQueue.isEmpty && bfsSeen < 200 {
-            let el = bfsQueue.removeFirst()
-            bfsSeen += 1
-            var roleRef: CFTypeRef?
-            _ = AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
-            if (roleRef as? String) == "AXWebArea" {
-                webArea = el
-                break
-            }
-            var chRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &chRef) == .success,
-               let children = chRef as? [AXUIElement] {
-                bfsQueue.append(contentsOf: children)
+        if searchWeb {
+            // Batched BFS up to 150 nodes or 60ms to locate AXWebArea in browsers/Electron apps.
+            let bfsAttrs = [kAXRoleAttribute, kAXChildrenAttribute] as CFArray
+            let bfsDeadline = CFAbsoluteTimeGetCurrent() + 0.06
+            var bfsQueue: [AXUIElement] = [window]
+            var bfsIndex = 0
+            while bfsIndex < bfsQueue.count && bfsIndex < 150 && CFAbsoluteTimeGetCurrent() < bfsDeadline {
+                let el = bfsQueue[bfsIndex]
+                bfsIndex += 1
+                var valuesRef: CFArray?
+                guard AXUIElementCopyMultipleAttributeValues(el, bfsAttrs, [], &valuesRef) == .success,
+                      let arr = valuesRef as? [AnyObject], arr.count == 2 else {
+                    continue
+                }
+                if (arr[0] as? String) == "AXWebArea" {
+                    webArea = el
+                    break
+                }
+                if let children = arr[1] as? [AXUIElement] {
+                    bfsQueue.append(contentsOf: children)
+                }
             }
         }
 
-        let startNode = webArea ?? window
+        let start = CFAbsoluteTimeGetCurrent()
+        if let webArea {
+            let webText = walkWindowText(from: webArea, maxChars: maxChars, softDeadline: start + 0.22, hardDeadline: start + 0.32, emptyDeadline: start + 0.60)
+            if webText.count >= 40 {
+                return webText
+            }
+            let fallbackStart = CFAbsoluteTimeGetCurrent()
+            let fallbackText = walkWindowText(from: window, maxChars: maxChars, softDeadline: fallbackStart + 0.22, hardDeadline: fallbackStart + 0.32, emptyDeadline: fallbackStart + 0.60)
+            return fallbackText.count > webText.count ? fallbackText : webText
+        }
+        return walkWindowText(from: window, maxChars: maxChars, softDeadline: start + 0.22, hardDeadline: start + 0.32, emptyDeadline: start + 0.60)
+    }
+
+    private func walkWindowText(
+        from startNode: AXUIElement,
+        maxChars: Int,
+        softDeadline: CFAbsoluteTime,
+        hardDeadline: CFAbsoluteTime,
+        emptyDeadline: CFAbsoluteTime
+    ) -> String {
         let ignoredNoise: Set<String> = [
             "skip to main content",
             "accessibility help",
@@ -1064,6 +1213,14 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         let attrs = [kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXChildrenAttribute] as CFArray
 
         while !stack.isEmpty && seenNodes < 900 && totalChars < maxChars {
+            let now = CFAbsoluteTimeGetCurrent()
+            if totalChars == 0 {
+                if now >= emptyDeadline { break }
+            } else if totalChars >= 120 {
+                if now >= softDeadline { break }
+            } else if now >= hardDeadline {
+                break
+            }
             let el = stack.removeLast()
             seenNodes += 1
             var valuesRef: CFArray?
@@ -1231,7 +1388,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
         }
         let front = frontmostAppInfo()
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
             return .refused(reason: "Refused to paste into blocked password manager app: \(front.appName).")
         }
         if isFocusedElementSecure() {
@@ -1410,7 +1567,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         AXUIElementGetPid(el, &pid)
         if pid == ProcessInfo.processInfo.processIdentifier { return nil }
         if pid > 0, let app = NSRunningApplication(processIdentifier: pid) {
-            if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: app.localizedName ?? "") {
+            if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: app.localizedName ?? "") {
                 return nil
             }
         }
@@ -1445,7 +1602,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             if pid == ownPID { continue }
             let owner = (row[kCGWindowOwnerName as String] as? String) ?? ""
             let bundleID = pid > 0 ? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier : nil
-            if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleID, appName: owner) { continue }
+            if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleID, appName: owner) { continue }
             guard let bounds = row[kCGWindowBounds as String] as? [String: CGFloat],
                   let bw = bounds["Width"], let bh = bounds["Height"], bw >= 80, bh >= 60 else { continue }
             let title = ElementTextHygiene.clean(row[kCGWindowName as String] as? String, maxLength: 48)
@@ -1479,14 +1636,16 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         }
         let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
         let bundleID = app.bundleIdentifier
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleID, appName: appName) || app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleID, appName: appName) || app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
             clearElementCache()
             return ActionableElementSnapshot(appName: appName, windowTitle: "", elements: [], truncated: false)
         }
 
         let root = AXUIElementCreateApplication(app.processIdentifier)
         _ = AXUIElementSetMessagingTimeout(root, 0.25)
-        enableWebAccessibility(for: root)
+        if Self.shouldSearchForWebArea(bundleIdentifier: bundleID) {
+            enableWebAccessibility(for: root, pid: app.processIdentifier)
+        }
 
         guard let window = resolveWindowElement(for: root, titleHint: windowTitleHint) else {
             clearElementCache()
@@ -1556,8 +1715,16 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         var truncated = false
         var focusedSummary: String? = nil
         let maxVisited = 1200
+        let start = CFAbsoluteTimeGetCurrent()
+        let softDeadline = start + 0.20
+        let hardDeadline = start + 0.30
 
         while !queue.isEmpty && seen < maxVisited {
+            let now = CFAbsoluteTimeGetCurrent()
+            if now >= hardDeadline || ((overlayItems.count + items.count) >= 25 && now >= softDeadline) {
+                truncated = true
+                break
+            }
             let entry = queue.removeFirst()
             let el = entry.el
             let hash = CFHash(el)
@@ -1713,7 +1880,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         guard let entry else {
             return .refused(reason: "stale_target: Element #\(id) is missing or expired from the latest table.")
         }
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: entry.bundleID, appName: entry.appName) {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: entry.bundleID, appName: entry.appName) {
             return .refused(reason: "Refused to interact with blocked password manager app: \(entry.appName).")
         }
 
@@ -1876,7 +2043,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     private static func visibleSecureFieldRects(isTrusted: Bool) -> [CGRect] {
         guard isTrusted, let app = NSWorkspace.shared.frontmostApplication else { return [] }
         let appName = app.localizedName ?? app.bundleIdentifier ?? ""
-        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: appName) {
             return []
         }
         if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
@@ -1973,7 +2140,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 return "Refused to click FreeJump's own floating window."
             }
             let bundleID = ownerPID > 0 ? NSRunningApplication(processIdentifier: ownerPID)?.bundleIdentifier : nil
-            if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleID, appName: ownerName) {
+            if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleID, appName: ownerName) {
                 return "Refused to interact with blocked password manager window: \(ownerName)."
             }
             return nil

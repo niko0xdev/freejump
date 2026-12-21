@@ -286,7 +286,19 @@ final class ChatWindowModel: ObservableObject {
         }
     }
 
+    private final class ActivePermissionModeBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current: PermissionMode = .ask
+        func set(_ value: PermissionMode) {
+            lock.withLock { current = value }
+        }
+        func get() -> PermissionMode {
+            lock.withLock { current }
+        }
+    }
+
     private let activePresenceBackend = ActivePresenceBackendBox()
+    private let activePermissionMode = ActivePermissionModeBox()
     let presencePreferences = AgentPresencePreferences.shared
     let parallelPreferences = ParallelPreferences.shared
     let presenceSink: CompositeAgentPresenceSink = CompositeAgentPresenceSink([
@@ -353,6 +365,7 @@ final class ChatWindowModel: ObservableObject {
         }
         if let ws = workspaceURL { recentWorkspaces = [ws] }
         syncActivePresenceBackend()
+        activePermissionMode.set(defaultPermissionMode)
 
         actionExecutor = VerifiedActionExecutor(
             scope: windowScope,
@@ -396,9 +409,8 @@ final class ChatWindowModel: ObservableObject {
             memoryBuilder: memoryContextBuilder,
             memoryPreferences: memoryPreferences,
             discoveryHook: discoveryHook,
-            permissionModeProvider: { [weak self] in
-                guard let self else { return .ask }
-                return MainActor.assumeIsolated { self.defaultPermissionMode }
+            permissionModeProvider: { [box = activePermissionMode] in
+                box.get()
             },
             auditLog: ActionAuditLog.shared
         )
@@ -600,6 +612,7 @@ final class ChatWindowModel: ObservableObject {
             useFastGUIEngine = true
         }
         syncActivePresenceBackend()
+        activePermissionMode.set(defaultPermissionMode)
         agents = await registry.discoverAll()
     }
 
@@ -653,7 +666,7 @@ final class ChatWindowModel: ObservableObject {
             }
         }
         let snapshot = ReadinessSnapshot(
-            version: "0.7.10",
+            version: "0.7.11",
             activeBackend: useFastGUIEngine ? "fast-gui" : selectedAgentKind.rawValue,
             permissionMode: defaultPermissionMode.rawValue,
             summonShortcut: SummonShortcutPreferences.shared.shortcut.displayString,
@@ -807,6 +820,7 @@ final class ChatWindowModel: ObservableObject {
         useFastGUIEngine = true
         UserDefaults.standard.set(true, forKey: Self.useFastGUIKey)
         syncActivePresenceBackend()
+        activePermissionMode.set(defaultPermissionMode)
         activeBackend = nil
         if busy || stopping || pendingApproval != nil {
             Task { await coordinator.stop(clearTranscript: false) }
@@ -829,6 +843,7 @@ final class ChatWindowModel: ObservableObject {
         selectedAgentKind = kind
         UserDefaults.standard.set(kind.rawValue, forKey: RouterProfileStore.selectedAgentKey)
         syncActivePresenceBackend()
+        activePermissionMode.set(defaultPermissionMode)
         activeBackend = nil
         if busy || stopping || pendingApproval != nil {
             Task { await coordinator.stop(clearTranscript: false) }
@@ -840,6 +855,7 @@ final class ChatWindowModel: ObservableObject {
 
     func setDefaultPermissionMode(_ mode: PermissionMode) {
         defaultPermissionMode = mode
+        activePermissionMode.set(mode)
         UserDefaults.standard.set(mode.rawValue, forKey: Self.defaultPermissionModeKey)
     }
 

@@ -298,4 +298,199 @@ struct RoadmapV0710Tests {
             Issue.record("Expected checksum mismatch failure")
         }
     }
+
+    @Test("AppIntentPreRouter identifies read-only check intents vs mutating intents")
+    func readOnlyCheckIntentClassification() {
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("check slack") == true)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("kiểm tra slack") == true)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("xem tin nhắn slack") == true)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("summarize unread mail") == true)
+
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("nhắn slack cho anh A") == false)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("send message on slack") == false)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("reply to Bob on slack") == false)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("delete all messages in slack") == false)
+    }
+
+    @Test("VerifiedActionExecutor runs safely on detached background task with permissionModeProvider")
+    func detachedBackgroundPermissionModeProvider() async {
+        let scope = WindowScopeManager(driver: FakeScopeDriver())
+        let gate = ApprovalGate(timeoutSeconds: 1)
+        let executor = VerifiedActionExecutor(
+            scope: scope,
+            approvalGate: gate,
+            guiDriver: NoOpOpenAppDriver(),
+            generationProvider: { 1 },
+            autoApproveSafeActionsProvider: { true },
+            permissionModeProvider: { .auto },
+            auditLog: nil
+        )
+        let res = await Task.detached {
+            await executor.executeTool(name: "open_app", arguments: ["app_name": "Notes"])
+        }.value
+        #expect(!res.isError)
+    }
+
+    @Test("AppIntentPreRouter resolves tin nhắn collision across messaging apps")
+    func messagingAppCollisionResolution() {
+        #expect(AppIntentPreRouter.detectSingleTargetApp(from: "xem tin nhắn slack")?.id == "slack")
+        #expect(AppIntentPreRouter.detectSingleTargetApp(from: "check tin nhắn telegram")?.id == "telegram")
+        #expect(AppIntentPreRouter.detectSingleTargetApp(from: "đọc tin nhắn discord")?.id == "discord")
+        #expect(AppIntentPreRouter.detectSingleTargetApp(from: "check tin nhắn với Vợ")?.id == "messages")
+        #expect(AppIntentPreRouter.detectSingleTargetApp(from: "copy từ slack sang notes") == nil)
+    }
+
+    @Test("AppIntentPreRouter read-only classification covers new messaging apps and unaccented Vietnamese")
+    func readOnlyCheckIntentExtended() {
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("xem tin nhắn telegram") == true)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("nhắn telegram cho Bob") == false)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("xem tin nhan slack") == true)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("đọc tin nhắn discord") == true)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("nhắn discord cho team") == false)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("kiểm tra zalo") == true)
+        #expect(AppIntentPreRouter.isReadOnlyCheckIntent("nhắn zalo cho Nam") == false)
+    }
+
+    @Test("LiveMacGUIDriver.shouldSearchForWebArea skips known native apps")
+    func shouldSearchForWebAreaFiltering() {
+        #expect(LiveMacGUIDriver.shouldSearchForWebArea(bundleIdentifier: "com.apple.finder") == false)
+        #expect(LiveMacGUIDriver.shouldSearchForWebArea(bundleIdentifier: "com.apple.systempreferences") == false)
+        #expect(LiveMacGUIDriver.shouldSearchForWebArea(bundleIdentifier: "com.apple.MobileSMS") == false)
+        #expect(LiveMacGUIDriver.shouldSearchForWebArea(bundleIdentifier: "ru.keepcoder.Telegram") == false)
+        #expect(LiveMacGUIDriver.shouldSearchForWebArea(bundleIdentifier: "com.google.GeminiMacOS") == false)
+
+        #expect(LiveMacGUIDriver.shouldSearchForWebArea(bundleIdentifier: "com.google.Chrome") == true)
+        #expect(LiveMacGUIDriver.shouldSearchForWebArea(bundleIdentifier: "com.tinyspeck.slackmacgap") == true)
+        #expect(LiveMacGUIDriver.shouldSearchForWebArea(bundleIdentifier: "com.google.antigravity") == true)
+        #expect(LiveMacGUIDriver.shouldSearchForWebArea(bundleIdentifier: nil) == true)
+    }
+
+    @Test("LiveMacGUIDriver resolves expanded Vietnamese macOS app aliases")
+    func expandedMacAppAliases() {
+        #expect(LiveMacGUIDriver.resolveAppURL(named: "cài đặt") != nil)
+        #expect(LiveMacGUIDriver.resolveAppURL(named: "lịch") != nil)
+        #expect(LiveMacGUIDriver.resolveAppURL(named: "ghi chú") != nil)
+        #expect(LiveMacGUIDriver.resolveAppURL(named: "nhắc nhở") != nil)
+    }
+
+    @Test("FastGUIBackend background read-only fast-path fetches windowText once and uses Target window header")
+    func backgroundFastPathDeduplicatesWindowText() async throws {
+        let driver = CountingBackgroundDriver()
+        let scope = WindowScopeManager(driver: FakeScopeDriver())
+        let gate = ApprovalGate(timeoutSeconds: 1)
+        let executor = VerifiedActionExecutor(
+            scope: scope,
+            approvalGate: gate,
+            guiDriver: driver,
+            generationProvider: { 1 },
+            autoApproveSafeActionsProvider: { true },
+            permissionModeProvider: { .auto },
+            auditLog: nil
+        )
+        let provider = DiscoveredAPIProvider(
+            sourceLabel: "test",
+            protocolKind: .anthropicMessages,
+            baseURLString: "https://example.invalid/v1",
+            model: "test-model",
+            authMode: .bearer,
+            secret: "sk-test"
+        )
+        let capturedPrompt = PromptCaptureBox()
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: driver,
+            provider: provider,
+            maxSteps: 1,
+            enableAppPreRouter: true,
+            perceptionMode: .axOnly,
+            streamTransport: { req, onDelta in
+                await capturedPrompt.record(req.messages.first?.text ?? "")
+                await onDelta("done \"OK\"\n")
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: NSTemporaryDirectory())
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "xem tin nhắn slack"))
+        // Drain until terminal event.
+        for await event in backend.events {
+            if case .terminal = event { break }
+        }
+
+        #expect(driver.windowTextCallCount == 1)
+        let promptText = await capturedPrompt.firstText
+        #expect(promptText.contains("Target window: Slack"))
+    }
+}
+
+private actor PromptCaptureBox {
+    var firstText: String = ""
+    func record(_ text: String) {
+        if firstText.isEmpty {
+            firstText = text
+        }
+    }
+}
+
+private final class CountingBackgroundDriver: MacGUIDriver, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _windowTextCalls = 0
+    var windowTextCallCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _windowTextCalls
+    }
+    var isAccessibilityTrusted: Bool { true }
+    var isScreenCaptureGranted: Bool { false }
+    func frontmostAppInfo() -> (appName: String, bundleIdentifier: String?, windowTitle: String) {
+        ("Finder", "com.apple.finder", "Desktop")
+    }
+    func runningAppPID(bundleIdentifiers: [String], appName: String) -> pid_t? {
+        bundleIdentifiers.contains("com.tinyspeck.slackmacgap") ? 4242 : nil
+    }
+    func windowAppInfo(pid: pid_t, windowTitleHint: String?) -> (appName: String, bundleIdentifier: String?, windowTitle: String) {
+        ("Slack", "com.tinyspeck.slackmacgap", "#general")
+    }
+    func windowText(pid: pid_t, windowTitleHint: String?, maxChars: Int) -> String {
+        lock.lock()
+        _windowTextCalls += 1
+        lock.unlock()
+        return String(repeating: "Hello from Slack channel #general. ", count: 4)
+    }
+    func windowElementTable(pid: pid_t, windowTitleHint: String?, limit: Int) -> ActionableElementSnapshot {
+        ActionableElementSnapshot(appName: "Slack", windowTitle: "#general", elements: [], truncated: false)
+    }
+    func openApp(name: String) -> VerifiedActionOutcome { .verified(detail: "Opened \(name)") }
+    func openURL(_ url: URL, appName: String?) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func captureScreen(windowPID: pid_t?, maxWidth: Int) async -> Result<ScreenCaptureResult, MacGUIError> { .failure(.screenRecordingDenied) }
+    func click(x: Double, y: Double, button: String, clicks: Int) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func typeText(_ text: String, submit: Bool) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func pressKey(combo: String) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome { .verified(detail: "ok") }
+}
+
+private final class FakeScopeDriver: WindowScopeDriver {
+    var isTrusted: Bool { true }
+    func availableWindows() -> [(token: UUID, identity: NativeWindowIdentity)] { [] }
+    func isWindowValid(_ token: UUID, matching identity: NativeWindowIdentity) -> Bool { false }
+    func snapshotWindow(_ token: UUID, matching identity: NativeWindowIdentity, limits: AXSnapshotLimits) -> (nodes: [RawAXElementEntry], truncated: Bool)? { nil }
+    func performPress(windowToken: UUID, elementHandle: UUID) -> VerifiedActionOutcome { .refused(reason: "none") }
+    func performSetValue(windowToken: UUID, elementHandle: UUID, text: String) -> VerifiedActionOutcome { .refused(reason: "none") }
+    func performFocusWindow(windowToken: UUID, matching identity: NativeWindowIdentity) -> VerifiedActionOutcome { .refused(reason: "none") }
+}
+
+private final class NoOpOpenAppDriver: MacGUIDriver {
+    var isAccessibilityTrusted: Bool { true }
+    var isScreenCaptureGranted: Bool { false }
+    func frontmostAppInfo() -> (appName: String, bundleIdentifier: String?, windowTitle: String) { ("Finder", "com.apple.finder", "") }
+    func openApp(name: String) -> VerifiedActionOutcome { .verified(detail: "Opened \(name)") }
+    func openURL(_ url: URL, appName: String?) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func captureScreen(windowPID: pid_t?, maxWidth: Int) async -> Result<ScreenCaptureResult, MacGUIError> { .failure(.screenRecordingDenied) }
+    func click(x: Double, y: Double, button: String, clicks: Int) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func typeText(_ text: String, submit: Bool) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func pressKey(combo: String) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome { .verified(detail: "ok") }
 }

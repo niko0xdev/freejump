@@ -3,6 +3,22 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.11] - 2026-12-21
+
+Multi-app Accessibility speedups, zero-focus-steal background fast-read, crash fix, and expanded built-in macOS app skills.
+
+### Fixed
+- **Off-MainActor Permission Crash (`FreeJumpApp`)**: Replaced `MainActor.assumeIsolated` in `permissionModeProvider` with lock-protected `ActivePermissionModeBox` to prevent `SIGTRAP` crashes during background tool execution.
+- **Background Fast-Read & Pre-Router Collision (`AppSkills`, `FastGUIBackend`)**: Fixed `"xem tin nhắn slack"` / `"check tin nhắn telegram"` matching Apple `Messages`, added unaccented `"tin nhan"` and messaging-app mutating verbs, eliminated duplicate `windowText` AX reads in background fast-path, and fixed `"Target window:"` header prefix.
+- **Empty `AXWebArea` Fallback (`MacGUIExecutor`)**: When an Electron/Chromium `AXWebArea` returns `< 40` characters (e.g., `Antigravity`), `extractWindowText` falls back to walking the window directly so text is extracted reliably.
+- **Multi-PID & Windowless App Handling (`MacGUIExecutor`)**: `runningAppPID` and `openApp` now prefer `.regular` processes with an open primary AX window, preventing empty helper selection and forcing macOS reopen for running apps with no open windows (`Safari`, `TextEdit`, `Xcode`).
+- **Policy Blocklist Consistency (`MacGUIExecutor`)**: Switched all `LiveMacGUIDriver` checks to `WindowScopeManager.isBlockedByPolicyOrDefault` so Custom Blocklist and Single-App Lock apply uniformly across Fast GUI.
+- **Transient `fastTextModel` Resilience (`FastGUIBackend`, `VerifiedActionExecutor`)**: Prevented permanently disabling `fastTextModel` on transient HTTP 400 errors and preserved `modelOverride` during empty-response retries.
+
+### Changed
+- **Native-App AX Optimizations (`MacGUIExecutor`)**: Added `shouldSearchForWebArea(bundleIdentifier:)` to skip `enableWebAccessibility` (now cached 30s per PID) and `AXWebArea` BFS on 25 native AppKit/SwiftUI apps; batched BFS attribute reads (`150` nodes / `60 ms`); and added adaptive wall-clock deadlines (including an empty-tree allowance for `System Settings`).
+- **Expanded Built-In App Skills & Aliases (`AppSkills`, `MacGUIExecutor`)**: Added 12 built-in app skills (`Telegram`, `Discord`, `WhatsApp`, `Zalo`, `Notion`, `Reminders`, `System Settings`, `Cursor`, `Xcode`, `Zed`, `Activity Monitor`, `Spotify`) plus Vietnamese aliases (`cài đặt`, `lịch`, `ghi chú`, `nhắc nhở`, `tele`).
+
 ## [0.7.10] - 2026-12-21
 
 Major desktop companion feature suite (`#95`–`#108` / `[FJ-93]`–`[FJ-106]`): customizable summon hotkey, slash commands & saved snippets, user app blocklist & single-app lock, context-aware pill attachments, standalone External MCP Server mode, Tier-1 Chromium CDP/WebMCP bridge (`25` MCP tools), Gemini CLI adapter, Ollama/LM Studio local auto-discovery, on-device `FoundationModels` fast decider, 12 vetted AppleScript templates, `freejump://` URL scheme & macOS App Intents, across-Spaces parallel window discovery fix, system interruption detector, offline zero-key Demo Mode, `readiness.json`, macOS 27.3+ TCC copy, Show Me Once workflow recorder, Dry-Run preview mode, opt-in sanitized Action Audit Log, full-duplex voice barge-in, linked Action/Reference displays, pure-Swift SHA-256 verified update checker, Homebrew Cask, `scripts/install.sh`, and expanded `FreeJumpEval` (`24` tasks + `16` safety/injection cases).

@@ -218,8 +218,17 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         bundleIdentifier: String? = nil,
         isSecureField: Bool = false
     ) async -> MacApprovalDecision {
+        // Compute classification and effective mode once (avoids duplicate AppTrust/classifier work).
+        let defaultAuto = await autoApproveSafeActionsProvider()
+        let baseMode = permissionModeProvider?() ?? (defaultAuto ? .auto : .ask)
+        let effectiveMode = AppTrustPolicyStore.shared.effectivePermissionMode(
+            forApp: appName,
+            bundleIdentifier: bundleIdentifier,
+            defaultMode: baseMode
+        )
+
         // Respect Dry-run mode: never execute mutating actions; preview via presence highlight instead.
-        if let mode = permissionModeProvider?(), mode == .dryRun, call.name.isMutating {
+        if (baseMode == .dryRun || effectiveMode == .dryRun), call.name.isMutating {
             await emitPresence(
                 generation: startGen,
                 phase: .looking,
@@ -242,37 +251,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             return .denied(reason: "Dry-run preview mode: action '\(operationLabel)' was previewed and not executed.")
         }
 
-        // Enforce per-app trust overrides and custom blocklist.
-        if let effectiveMode = AppTrustPolicyStore.shared.effectivePermissionMode(
-            forApp: appName,
-            bundleIdentifier: bundleIdentifier,
-            defaultMode: permissionModeProvider?() ?? .ask
-        ) {
+        if let effectiveMode {
             if effectiveMode == .readOnly && call.name.isMutating {
                 return .denied(reason: "App '\(appName)' is set to Read-only in App Trust Policy.")
-            }
-            if effectiveMode == .dryRun && call.name.isMutating {
-                return .denied(reason: "Dry-run preview for '\(appName)': action '\(operationLabel)' was not executed.")
-            }
-            if effectiveMode == .auto && call.name.isMutating {
-                let classification = IrreversibleActionClassifier.classify(
-                    call: call,
-                    elementRole: elementRole,
-                    elementLabel: elementLabel,
-                    dialogTitle: dialogContext
-                )
-                if classification == nil {
-                    guard await generationProvider() == startGen else { return .invalidated }
-                    await auditLog?.record(
-                        appName: appName,
-                        toolName: toolKind,
-                        actionCategory: call.name.resourceClass.rawValue,
-                        executionPath: "per_app_auto",
-                        approvalDecision: "auto",
-                        outcome: "approved"
-                    )
-                    return .approved
-                }
             }
         } else if !appName.isEmpty && appName != "Screen" && appName != "Shortcuts" && appName != "AppleScript" {
             return .denied(reason: "App '\(appName)' is blocked by App Trust Policy.")
@@ -284,16 +265,20 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             elementLabel: elementLabel,
             dialogTitle: dialogContext
         )
-        let effectiveDefaultAuto = await autoApproveSafeActionsProvider()
-        let perAppOverride = AppTrustPolicyStore.shared.effectivePermissionMode(
-            forApp: appName,
-            bundleIdentifier: bundleIdentifier,
-            defaultMode: effectiveDefaultAuto ? .auto : .ask
-        )
-        let autoAllowed = (perAppOverride == .auto) && (classification == nil)
+        let autoAllowed = (effectiveMode == .auto) && (classification == nil)
         if autoAllowed {
             guard await generationProvider() == startGen else {
                 return .invalidated
+            }
+            if effectiveMode == .auto && baseMode != .auto {
+                await auditLog?.record(
+                    appName: appName,
+                    toolName: toolKind,
+                    actionCategory: call.name.resourceClass.rawValue,
+                    executionPath: "per_app_auto",
+                    approvalDecision: "auto",
+                    outcome: "approved"
+                )
             }
             return .approved
         }

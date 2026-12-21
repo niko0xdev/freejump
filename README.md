@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.10"><img src="https://img.shields.io/badge/release-v0.7.10-E0B45A?style=flat-square" alt="Release v0.7.10" /></a>
+  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.11"><img src="https://img.shields.io/badge/release-v0.7.11-E0B45A?style=flat-square" alt="Release v0.7.11" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.10)</strong></a> ·
+  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.11)</strong></a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/PARALLEL_AGENTS.md">Parallel Agents</a> ·
   <a href="docs/MEMORY.md">Memory</a> ·
@@ -55,9 +55,9 @@
 
 ## Quick Start
 
-1. **Download** from [GitHub Releases (`v0.7.10`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
-   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.7.10-arm64.dmg`
-   - **Intel Mac (`x86_64`)**: `FreeJump-0.7.10-x86_64.dmg`
+1. **Download** from [GitHub Releases (`v0.7.11`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
+   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.7.11-arm64.dmg`
+   - **Intel Mac (`x86_64`)**: `FreeJump-0.7.11-x86_64.dmg`
    ```sh
    # One-line SHA-256 verified installer
    curl -fsSL https://raw.githubusercontent.com/niko0xdev/freejump/main/scripts/install.sh | sh
@@ -128,7 +128,7 @@ sh scripts/verify-local.sh
 
 # Run the full test suite and baseline eval directly
 swift test
-swift run FreeJumpEval --json docs/eval/baseline-v0.7.10.json --markdown docs/eval/baseline-v0.7.10.md
+swift run FreeJumpEval --json docs/eval/baseline-v0.7.11.json --markdown docs/eval/baseline-v0.7.11.md
 
 # Run optional local loopback compatibility probes
 python3 Tests/Fixtures/claude_loopback_probe.py
@@ -157,7 +157,7 @@ open -a dist/FreeJump.app --args -AppleLanguages "(vi)"
 
 ## Documentation & Community
 
-- [CHANGELOG.md](CHANGELOG.md) – Release history (`v0.7.10`)
+- [CHANGELOG.md](CHANGELOG.md) – Release history (`v0.7.11`)
 - [docs/SKILLS.md](docs/SKILLS.md) – Extensible JSON skill packs and contribution guide
 - [docs/PARALLEL_AGENTS.md](docs/PARALLEL_AGENTS.md) – Parallel orchestration, threat model, benchmark, and virtual-display research
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Modules, turn lifecycle, MCP bridge, and cancellation

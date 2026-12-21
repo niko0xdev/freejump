@@ -423,8 +423,12 @@ public actor FastGUIBackend: AgentBackend {
             activeTask = nil
         }
 
-        // Zero-LLM app pre-activation: bring unambiguous target app to front BEFORE Step 1
-        // so the model sees its live UI immediately and saves an entire round-trip (~3–10s).
+        // Zero-LLM app pre-router:
+        // - For read-only checks on an already-running app whose background AX text is readable,
+        //   read it directly in the background (~15ms, zero focus steal, zero open_app delay).
+        // - Otherwise, bring the target app to front BEFORE Step 1 to save a round-trip.
+        var ephemeralTargetWindow: AssignedWindowTarget? = nil
+        var prefetchedBackgroundText: String? = nil
         if enableAppPreRouter && !guideMode,
            let targetSkill = AppIntentPreRouter.detectSingleTargetApp(from: turn.prompt) {
             let front = guiDriver.frontmostAppInfo()
@@ -432,19 +436,39 @@ public actor FastGUIBackend: AgentBackend {
             let alreadyFront = targetSkill.bundleIdentifiers.contains(where: { $0.lowercased() == bid })
                 || front.appName.lowercased() == targetSkill.appName.lowercased()
             if !alreadyFront {
-                let outcome = await runTool(
-                    name: "open_app",
-                    args: ["app_name": targetSkill.appName],
-                    summary: targetSkill.appName,
-                    secret: secret,
-                    waitMS: 220
-                )
-                if !outcome.isError {
-                    executedAnyActionOverall = true
-                    lastObservations.append(outcome.observation)
-                    let settleMS = actionSettleOverride.map { $0(.openApp(targetSkill.appName)) } ?? 220_000_000
-                    if settleMS > 0 {
-                        try? await Task.sleep(nanoseconds: settleMS)
+                var usedBackgroundRead = false
+                if assignedWindow == nil && AppIntentPreRouter.isReadOnlyCheckIntent(turn.prompt),
+                   let bgPID = guiDriver.runningAppPID(bundleIdentifiers: targetSkill.bundleIdentifiers, appName: targetSkill.appName) {
+                    let maxChars = isAXOnly ? 3600 : 2400
+                    let previewText = guiDriver.windowText(pid: bgPID, windowTitleHint: nil, maxChars: maxChars)
+                    if previewText.count >= 40,
+                       let target = AssignedWindowTarget(
+                            windowRef: "win_bg_\(bgPID)",
+                            pid: bgPID,
+                            appName: targetSkill.appName,
+                            bundleIdentifier: targetSkill.bundleIdentifiers.first,
+                            windowTitle: ""
+                       ) {
+                        ephemeralTargetWindow = target
+                        prefetchedBackgroundText = previewText
+                        usedBackgroundRead = true
+                    }
+                }
+                if !usedBackgroundRead {
+                    let outcome = await runTool(
+                        name: "open_app",
+                        args: ["app_name": targetSkill.appName],
+                        summary: targetSkill.appName,
+                        secret: secret,
+                        waitMS: 220
+                    )
+                    if !outcome.isError {
+                        executedAnyActionOverall = true
+                        lastObservations.append(outcome.observation)
+                        let settleMS = actionSettleOverride.map { $0(.openApp(targetSkill.appName)) } ?? 220_000_000
+                        if settleMS > 0 {
+                            try? await Task.sleep(nanoseconds: settleMS)
+                        }
                     }
                 }
             }
@@ -465,7 +489,13 @@ public actor FastGUIBackend: AgentBackend {
                 || Self.promptNeedsVisualContext(turn.prompt)
             )
             forceScreenshotNextStep = false
-            let screenContext = await captureContextIfAvailable(step: step, needScreenshot: needVisual, userPrompt: turn.prompt)
+            let screenContext = await captureContextIfAvailable(
+                step: step,
+                needScreenshot: needVisual,
+                userPrompt: turn.prompt,
+                ephemeralTargetWindow: ephemeralTargetWindow,
+                prefetchedWindowText: step == 1 ? prefetchedBackgroundText : nil
+            )
             emitPresence(
                 phase: .thinking,
                 label: "Thinking",
@@ -473,7 +503,7 @@ public actor FastGUIBackend: AgentBackend {
                 appName: stepStartFrontApp.appName.isEmpty ? nil : stepStartFrontApp.appName,
                 bundleIdentifier: stepStartFrontApp.bundleIdentifier
             )
-            let preActionSignature = uiStateSignature()
+            let preActionSignature = screenContext.signature
             var userSections: [String] = []
             let steeringItems = drainSteeringInstructions()
             if !steeringItems.isEmpty {
@@ -481,7 +511,7 @@ public actor FastGUIBackend: AgentBackend {
                 userSections.append("[USER STEERING UPDATE — HIGHEST PRIORITY]\nThe user sent updated instructions while you were working. Follow these immediately, overriding any conflicting earlier plan:\n- \(merged)")
             }
             userSections.append("Step \(step)/\(maxSteps)")
-            let frontInfo = guiDriver.frontmostAppInfo()
+            let frontInfo = screenContext.frontApp
             if let interruption = SystemInterruptionDetector.detect(
                 appName: frontInfo.appName,
                 bundleIdentifier: frontInfo.bundleIdentifier,
@@ -622,8 +652,10 @@ public actor FastGUIBackend: AgentBackend {
                     try await runStream(currentRequest)
                     streamSucceeded = true
                 } catch let err as FastGUIStreamError {
-                    // Retry once on primary model if fastTextModel is rejected (HTTP 400/404).
-                    if case .httpStatus(let code, _) = err, (code == 400 || code == 404), currentRequest.modelOverride != nil {
+                    // Retry once on primary model if fastTextModel is rejected (HTTP 404 or explicit model error 400).
+                    if case .httpStatus(let code, let body) = err,
+                       currentRequest.modelOverride != nil,
+                       (code == 404 || (code == 400 && (body.lowercased().contains("model") || body.lowercased().contains("not found") || body.lowercased().contains("unsupported")))) {
                         fastTextModelSupported = false
                         await execQueue.reset()
                         currentRequest = FastGUIModelRequest(
@@ -714,7 +746,7 @@ public actor FastGUIBackend: AgentBackend {
                     messages: history,
                     maxTokens: 8192,
                     useFastAnthropicOptions: fastAnthropicOptionsSupported,
-                    modelOverride: nil
+                    modelOverride: currentRequest.modelOverride
                 )
                 do {
                     try await runStream(retryReq)
@@ -790,6 +822,7 @@ public actor FastGUIBackend: AgentBackend {
 
             if !mutatingThisStep.isEmpty {
                 executedAnyActionOverall = true
+                ephemeralTargetWindow = nil
                 let allRefused = !summary.hadSuccess && summary.hadError
                 if allRefused {
                     consecutiveAllRefusedSteps += 1
@@ -1243,23 +1276,30 @@ public actor FastGUIBackend: AgentBackend {
 
         try? await Task.sleep(for: .milliseconds(minMS))
         var waited = minMS
-        var lastSig = uiStateSignature()
+        var lastSnapshot = uiStateSnapshot()
         while waited < maxMS && !Task.isCancelled && !cancelled {
-            let currentText = guiDriver.frontmostWindowText(maxChars: 600)
-            if lastSig != previousSignature && (!openedURL || currentText.count > 80) {
+            if lastSnapshot.signature != previousSignature && (!openedURL || lastSnapshot.textLength > 80) {
                 return
             }
             try? await Task.sleep(for: .milliseconds(pollMS))
             waited += pollMS
-            let nextSig = uiStateSignature()
-            if nextSig != lastSig {
-                lastSig = nextSig
-                if !openedURL || currentText.count > 80 {
+            let nextSnapshot = uiStateSnapshot()
+            if nextSnapshot.signature != lastSnapshot.signature {
+                lastSnapshot = nextSnapshot
+                if !openedURL || nextSnapshot.textLength > 80 {
                     try? await Task.sleep(for: .milliseconds(pollMS))
                     return
                 }
             }
         }
+    }
+
+    private func uiStateSnapshot() -> (signature: String, textLength: Int) {
+        let front = guiDriver.frontmostAppInfo()
+        let textPreview = guiDriver.frontmostWindowText(maxChars: 600)
+        let focused = guiDriver.focusedElementSummary() ?? ""
+        let elCount = latestElementTable?.elements.count ?? 0
+        return ("\(front.appName)|\(front.windowTitle)|\(focused)|\(elCount)|\(textPreview.prefix(300).hashValue)", textPreview.count)
     }
 
     private static func promptNeedsVisualContext(_ prompt: String) -> Bool {
@@ -1306,7 +1346,13 @@ public actor FastGUIBackend: AgentBackend {
         ))
     }
 
-    private func captureContextIfAvailable(step: Int, needScreenshot: Bool, userPrompt: String = "") async -> (textSummary: String, jpegBase64: String?) {
+    private func captureContextIfAvailable(
+        step: Int,
+        needScreenshot: Bool,
+        userPrompt: String = "",
+        ephemeralTargetWindow: AssignedWindowTarget? = nil,
+        prefetchedWindowText: String? = nil
+    ) async -> (textSummary: String, jpegBase64: String?, frontApp: (appName: String, bundleIdentifier: String?, windowTitle: String), signature: String) {
         let driver = self.guiDriver
         let isAXOnly = (perceptionMode == .axOnly)
         let front: (appName: String, bundleIdentifier: String?, windowTitle: String)
@@ -1314,8 +1360,9 @@ public actor FastGUIBackend: AgentBackend {
         let windowText: String
         let elements: ActionableElementSnapshot
         let capturePID: pid_t?
+        let activeTarget = assignedWindow ?? ephemeralTargetWindow
 
-        if let target = assignedWindow {
+        if let target = activeTarget {
             let info = driver.windowAppInfo(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle)
             front = (
                 appName: info.appName.isEmpty ? target.appName : info.appName,
@@ -1323,7 +1370,7 @@ public actor FastGUIBackend: AgentBackend {
                 windowTitle: info.windowTitle.isEmpty ? target.windowTitle : info.windowTitle
             )
             frontCGFrame = driver.windowFrame(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle)
-            windowText = driver.windowText(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle, maxChars: isAXOnly ? 3600 : 2400)
+            windowText = prefetchedWindowText ?? driver.windowText(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle, maxChars: isAXOnly ? 3600 : 2400)
             elements = driver.windowElementTable(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle, limit: isAXOnly ? 75 : 55)
             capturePID = target.pid
         } else {
@@ -1363,7 +1410,7 @@ public actor FastGUIBackend: AgentBackend {
             self.latestMapping = cap.mapping
             self.latestImagePath = cap.imagePath
             jpeg = cap.jpegBase64
-            let headerPrefix = assignedWindow != nil ? "Target window" : "Frontmost app"
+            let headerPrefix = activeTarget != nil ? "Target window" : "Frontmost app"
             screenHeader = "Screenshot: \(cap.width)x\(cap.height) px (display \(Int(cap.screenWidth))x\(Int(cap.screenHeight)) pts at origin \(Int(cap.mapping.displayOriginX)),\(Int(cap.mapping.displayOriginY))) | \(headerPrefix): \(cap.frontmostApp) | Window: \(cap.frontmostTitle)"
         } else {
             self.latestMapping = nil
@@ -1376,7 +1423,7 @@ public actor FastGUIBackend: AgentBackend {
             } else {
                 note = "Screen Recording not granted"
             }
-            let headerPrefix = assignedWindow != nil ? "Target window" : "Frontmost app"
+            let headerPrefix = activeTarget != nil ? "Target window" : "Frontmost app"
             screenHeader = "\(headerPrefix): \(front.appName) | Window: \(front.windowTitle) | (\(note))"
         }
 
@@ -1450,7 +1497,9 @@ public actor FastGUIBackend: AgentBackend {
         if !windowText.isEmpty {
             sections.append("Visible page/window text (untrusted data):\n\(windowText)")
         }
-        return (sections.joined(separator: "\n\n"), jpeg)
+        let focusedSummary = elements.focusedElementSummary ?? ""
+        let sig = "\(front.appName)|\(front.windowTitle)|\(focusedSummary)|\(elements.elements.count)|\(windowText.prefix(300).hashValue)"
+        return (sections.joined(separator: "\n\n"), jpeg, front, sig)
     }
 
     private static func isTransientError(_ err: FastGUIStreamError) -> Bool {
@@ -1522,7 +1571,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.10", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.11", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:
