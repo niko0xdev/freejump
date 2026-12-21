@@ -682,4 +682,57 @@ struct GUIAgentV07Tests {
             Issue.record("Expected single .done command with full text")
         }
     }
+
+    @Test("LiveMacGUIDriver resolves Vietnamese/shorthand aliases for Messages and Mail")
+    func resolvesMessagesAndMailAliases() {
+        let messages = LiveMacGUIDriver.resolveAppURL(named: "imess")
+        let iMessage = LiveMacGUIDriver.resolveAppURL(named: "iMessage")
+        let tinNhan = LiveMacGUIDriver.resolveAppURL(named: "tin nhắn")
+        let mail = LiveMacGUIDriver.resolveAppURL(named: "Mail")
+        let appleMail = LiveMacGUIDriver.resolveAppURL(named: "apple mail")
+
+        #expect(messages?.lastPathComponent == "Messages.app")
+        #expect(iMessage?.lastPathComponent == "Messages.app")
+        #expect(tinNhan?.lastPathComponent == "Messages.app")
+        #expect(mail?.lastPathComponent == "Mail.app")
+        #expect(appleMail?.lastPathComponent == "Mail.app")
+    }
+
+    @Test("FastGUIBackend surfaces step budget and final-step wrap-up instruction")
+    func stepBudgetAndFinalStepWrapUp() async throws {
+        let driver = V07FakeGUIDriver()
+        let executor = makeExecutor(driver: driver, auto: true)
+        let seenPrompts = LockedBox<[String]>([])
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: driver,
+            provider: dummyProvider,
+            maxSteps: 3,
+            actionSettleOverride: { _ in 0 },
+            streamTransport: { req, onDelta in
+                let text = req.messages.last?.text ?? ""
+                seenPrompts.value.append(text)
+                if seenPrompts.value.count < 3 {
+                    await onDelta("scroll 200 200 0 200\n")
+                } else {
+                    await onDelta("done \"Wrapped up on final step\"\n")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "summarize"))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        #expect(seenPrompts.value.count == 3)
+        #expect(seenPrompts.value[0].contains("Step 1/3"))
+        #expect(seenPrompts.value[2].contains("FINAL STEP (Step 3/3)"))
+        #expect(terminal?.outcome == .success(finalText: "Wrapped up on final step"))
+    }
 }

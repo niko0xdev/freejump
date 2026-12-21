@@ -290,15 +290,15 @@ final class FloatingComposerController: ObservableObject {
             let host = NSHostingController(rootView: root)
 
             let win = FloatingComposerPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 320, height: 40),
+                contentRect: NSRect(x: 0, y: 0, width: 344, height: 46),
                 styleMask: [.borderless, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
-            win.minSize = NSSize(width: 320, height: 38)
-            win.maxSize = NSSize(width: 440, height: 520)
+            win.minSize = NSSize(width: 344, height: 44)
+            win.maxSize = NSSize(width: 440, height: 540)
             win.contentViewController = host
-            win.setContentSize(NSSize(width: 320, height: 40))
+            win.setContentSize(NSSize(width: 344, height: 46))
             win.isOpaque = false
             win.backgroundColor = .clear
             win.hasShadow = true
@@ -337,8 +337,8 @@ final class FloatingComposerController: ObservableObject {
 
     func updateSize(width: CGFloat, height: CGFloat) {
         guard let panel, width.isFinite, height.isFinite, width > 0, height > 0 else { return }
-        let targetW = max(320, min(ceil(width), 440))
-        let targetH = max(38, min(ceil(height), 520))
+        let targetW = max(344, min(ceil(width), 440))
+        let targetH = max(44, min(ceil(height), 540))
         let currentFrame = panel.frame
         if abs(currentFrame.width - targetW) < 1 && abs(currentFrame.height - targetH) < 2 {
             return
@@ -400,8 +400,8 @@ final class FloatingComposerController: ObservableObject {
             let anchor = NSPoint(x: savedMidX, y: savedTopY)
             if let screen = NSScreen.screens.first(where: { $0.visibleFrame.insetBy(dx: -40, dy: -40).contains(anchor) }) {
                 let sf = screen.visibleFrame
-                let w = panel.frame.width > 0 ? panel.frame.width : 320
-                let h = panel.frame.height > 0 ? panel.frame.height : 40
+                let w = panel.frame.width > 0 ? panel.frame.width : 344
+                let h = panel.frame.height > 0 ? panel.frame.height : 46
                 let x = round(max(sf.minX + 12, min(savedMidX - w / 2, sf.maxX - w - 12)))
                 let y = round(max(sf.minY + 12, min(savedTopY - h, sf.maxY - h - 6)))
                 isProgrammaticMove = true
@@ -416,8 +416,8 @@ final class FloatingComposerController: ObservableObject {
     private func positionAtTopCenter(_ panel: NSPanel) {
         let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let width: CGFloat = panel.frame.width > 0 ? panel.frame.width : 320
-        let height: CGFloat = panel.frame.height > 0 ? panel.frame.height : 40
+        let width: CGFloat = panel.frame.width > 0 ? panel.frame.width : 344
+        let height: CGFloat = panel.frame.height > 0 ? panel.frame.height : 46
         let x = round(screenFrame.midX - width / 2)
         let y = round(screenFrame.maxY - height - 14)
         isProgrammaticMove = true
@@ -501,20 +501,17 @@ struct SurfaceLifecycle: NSViewRepresentable {
     }
 }
 
-/// Global human-takeover & emergency kill-switch monitor (Skydive / FreeFall-style):
+/// Global emergency kill-switch monitor (Skydive / FreeFall-style):
 /// - Pressing Escape twice within 0.8s immediately stops any running turn.
-/// - Clicking outside FreeJump's own windows while the agent is acting (and not our own injected event)
-///   immediately yields control back to the human.
+/// Note: casual mouse clicks outside FreeJump's windows intentionally do NOT stop turns,
+/// since users routinely browse or interact with other apps while a turn is thinking/streaming.
 final class GlobalTakeoverMonitor {
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
-    private var globalMouseMonitor: Any?
     private var lastEscapeAt: Date?
-    private let isAgentActing: () -> Bool
     private let onEmergencyStop: () -> Void
 
-    init(isAgentActing: @escaping () -> Bool, onEmergencyStop: @escaping () -> Void) {
-        self.isAgentActing = isAgentActing
+    init(onEmergencyStop: @escaping () -> Void) {
         self.onEmergencyStop = onEmergencyStop
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.handleKey(event)
@@ -522,9 +519,6 @@ final class GlobalTakeoverMonitor {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.handleKey(event)
             return event
-        }
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            self?.handleGlobalMouseDown(event)
         }
     }
 
@@ -542,24 +536,8 @@ final class GlobalTakeoverMonitor {
         }
     }
 
-    private func handleGlobalMouseDown(_ event: NSEvent) {
-        guard !InjectedInputTracker.shared.isPosting,
-              !InjectedInputTracker.isInjected(event.cgEvent) else {
-            return
-        }
-        // Only treat physical clicks outside FreeJump's own windows as human takeover.
-        let loc = NSEvent.mouseLocation
-        let hitOwnWindow = NSApp.windows.contains { $0.isVisible && $0.frame.contains(loc) }
-        guard !hitOwnWindow else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isAgentActing() else { return }
-            self.onEmergencyStop()
-        }
-    }
-
     deinit {
         if let globalKeyMonitor { NSEvent.removeMonitor(globalKeyMonitor) }
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
-        if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
     }
 }

@@ -87,9 +87,9 @@ private struct TranscriptItemCard: View {
                     .font(.system(size: 13.5))
                     .foregroundStyle(FJTheme.accentOn)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 15)
                     .padding(.vertical, 10)
-                    .background(FJTheme.accentDefault, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+                    .background(FJTheme.accentDefault, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             .accessibilityElement(children: .combine)
 
@@ -135,12 +135,13 @@ private struct TranscriptItemCard: View {
                         .foregroundStyle(FJTheme.textTertiary)
                 }
             }
-            .padding(14)
-            .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+            .padding(16)
+            .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                    .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(FJTheme.borderSubtle, lineWidth: 1)
             )
+            .shadow(color: FJTheme.shadowSoft.opacity(0.55), radius: 8, x: 0, y: 2)
 
         case .toolCall(let call):
             FJStepTimelineRow(
@@ -204,12 +205,12 @@ private struct TranscriptItemCard: View {
                     }
                 }
             }
-            .padding(12)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+            .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                    .strokeBorder(FJTheme.statusWarning.opacity(0.6), lineWidth: 1.2)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(FJTheme.statusWarning.opacity(0.55), lineWidth: 1.2)
             )
             .accessibilityElement(children: .contain)
 

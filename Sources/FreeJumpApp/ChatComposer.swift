@@ -9,7 +9,7 @@ import FreeJumpCore
 struct ChatComposer: NSViewRepresentable {
     @Binding var draft: String
     var compactSingleLine: Bool = false
-    var minHeight: CGFloat = 28
+    var minHeight: CGFloat = 30
     var maxHeight: CGFloat = 140
     var onHeightChange: ((CGFloat) -> Void)? = nil
     let onSend: () -> Void
@@ -35,7 +35,7 @@ struct ChatComposer: NSViewRepresentable {
             height: .greatestFiniteMagnitude
         )
         view.textContainer?.lineBreakMode = .byWordWrapping
-        view.textContainerInset = compactSingleLine ? NSSize(width: 4, height: 5) : NSSize(width: 10, height: 9)
+        view.textContainerInset = compactSingleLine ? NSSize(width: 6, height: 6) : NSSize(width: 14, height: 11)
         view.font = compactSingleLine ? .systemFont(ofSize: 13) : .preferredFont(forTextStyle: .body)
         view.textColor = .labelColor
         view.insertionPointColor = .labelColor
@@ -91,7 +91,7 @@ struct ChatComposer: NSViewRepresentable {
         var onSend: (() -> Void)?
         var onHeightChange: ((CGFloat) -> Void)?
         var compactPillMode: Bool = false
-        var minMeasuredHeight: CGFloat = 28
+        var minMeasuredHeight: CGFloat = 30
         var maxMeasuredHeight: CGFloat = 140
         private var lastReportedHeight: CGFloat = 0
         private var suppressSubmit = false
