@@ -22,7 +22,11 @@ public actor OnDeviceFastDecider {
         "ảnh", "hình", "biểu đồ", "màu", "bố cục", "chụp màn hình", "nhìn xem"
     ]
 
-    public init() {}
+    private let allowFoundationModels: Bool
+
+    public init(allowFoundationModels: Bool = true) {
+        self.allowFoundationModels = allowFoundationModels
+    }
 
     public func classify(prompt: String, permissionMode: PermissionMode) async -> FastDecisionResult {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -50,7 +54,7 @@ public actor OnDeviceFastDecider {
 
         // 4. Optional Apple on-device FoundationModels refinement on macOS 26+.
         #if canImport(FoundationModels)
-        if #available(macOS 26.0, *) {
+        if allowFoundationModels, #available(macOS 26.0, *) {
             if let modelDecision = await classifyWithFoundationModels(trimmed) {
                 return modelDecision
             }
@@ -71,10 +75,11 @@ public actor OnDeviceFastDecider {
             )
             let response = try await session.respond(to: String(prompt.prefix(300)))
             let verdict = response.content.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            if verdict.contains("VISION") {
+            let firstWord = verdict.split(whereSeparator: { !$0.isLetter }).first.map(String.init) ?? ""
+            if firstWord == "VISION" {
                 return .needsVision
             }
-            if verdict.contains("TEXT") {
+            if firstWord == "TEXT" {
                 return .pureAXSufficient
             }
             return nil

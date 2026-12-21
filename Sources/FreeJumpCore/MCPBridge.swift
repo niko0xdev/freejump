@@ -149,8 +149,8 @@ public final class MCPBridgeServer: @unchecked Sendable {
             close(lfd)
         }
         for cfd in clients {
+            // Wake blocked poll/read in handleClient; handleClient owns closing the fd.
             _ = shutdown(cfd, SHUT_RDWR)
-            close(cfd)
         }
         unlink(socketPath)
     }
@@ -194,7 +194,11 @@ public final class MCPBridgeServer: @unchecked Sendable {
             let bridgeHandler = handler
             let expectedToken = sessionToken
             Task.detached { [weak self] in
-                await self?.handleClient(fd: clientFD, expectedToken: expectedToken, handler: bridgeHandler)
+                guard let self else {
+                    close(clientFD)
+                    return
+                }
+                await self.handleClient(fd: clientFD, expectedToken: expectedToken, handler: bridgeHandler)
             }
         }
     }

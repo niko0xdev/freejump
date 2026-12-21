@@ -93,8 +93,8 @@ struct DraggableAppTile: View {
             .overlay(
                 RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
                     .strokeBorder(
-                        FJTheme.borderEmphasized.opacity(0.8),
-                        style: StrokeStyle(lineWidth: 1.25, dash: [5, 3])
+                        FJTheme.accentDefault.opacity(0.45),
+                        style: StrokeStyle(lineWidth: 0.75, dash: [5, 3])
                     )
             )
 

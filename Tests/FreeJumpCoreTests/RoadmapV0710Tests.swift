@@ -136,7 +136,7 @@ struct RoadmapV0710Tests {
         #expect(args.contains("plan"))
         #expect(args.contains("stream-json"))
 
-        let decider = OnDeviceFastDecider()
+        let decider = OnDeviceFastDecider(allowFoundationModels: false)
         let vis = await decider.classify(prompt: "look at the chart screenshot", permissionMode: .ask)
         #expect(vis == .needsVision)
         let ax = await decider.classify(prompt: "read the unread mail subjects", permissionMode: .ask)

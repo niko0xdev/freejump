@@ -342,17 +342,19 @@ let html = """
         <img class="app-icon" src="\(iconURI)" alt="FreeJump" />
         <div>
           <div class="wordmark">FreeJump</div>
-          <div class="version-pill">v0.7.0 · macOS 14+ · Apple Silicon &amp; Intel</div>
+          <div class="version-pill">v0.7.12 · macOS 14+ · Apple Silicon &amp; Intel</div>
         </div>
       </div>
 
       <div class="tagline">Open-source Skydive alternative<br/>for the AI agents already on your Mac.</div>
-      <div class="subline">A minimal floating pill, safe MCP Mac control with one-use native confirmation, and <strong>Glide</strong> the flying squirrel.</div>
+      <div class="subline">A minimal floating pill with Fast GUI, voice input, 25 safe MCP Mac-control tools, and <strong>Glide</strong> the flying squirrel.</div>
 
       <div class="chips">
+        <span class="chip">Fast GUI</span>
         <span class="chip">Claude Code</span>
         <span class="chip">Codex</span>
         <span class="chip">OpenCode</span>
+        <span class="chip">Gemini CLI</span>
         <span class="chip">Pi</span>
         <span class="chip accent">Apple Notarized</span>
         <span class="chip">Apache-2.0</span>

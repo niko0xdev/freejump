@@ -34,6 +34,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 /// Agents, Memory, Voice, Permissions, and General.
 struct SettingsView: View {
     @State private var tab: SettingsTab
+    @Namespace private var tabNamespace
     @ObservedObject var model: ChatWindowModel
     let permissionSetup: PermissionSetupWindowController
     let onClose: () -> Void
@@ -107,30 +108,19 @@ struct SettingsView: View {
                 .padding(.bottom, 12)
 
                 ForEach(SettingsTab.allCases) { item in
-                    Button {
-                        tab = item
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: item.icon)
-                                .font(.system(size: 12))
-                                .frame(width: 16)
-                            Text(Localizer.string(item.labelKey))
-                                .font(.system(size: 13, weight: tab == item ? .semibold : .regular))
-                            Spacer()
+                    SettingsSidebarTabButton(
+                        item: item,
+                        isSelected: tab == item,
+                        namespace: tabNamespace
+                    ) {
+                        withAnimation(FJMotion.snappy) {
+                            tab = item
                         }
-                        .foregroundStyle(tab == item ? FJTheme.textPrimary : FJTheme.textSecondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(
-                            tab == item ? FJTheme.bgHover : Color.clear,
-                            in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                        )
                     }
-                    .buttonStyle(.plain)
                 }
 
                 Spacer()
-                Text("FreeJump 0.7.11 · Apache-2.0")
+                Text("FreeJump 0.7.12 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -140,7 +130,9 @@ struct SettingsView: View {
             .frame(maxHeight: .infinity)
             .background(FJTheme.bgBody)
 
-            Divider()
+            Rectangle()
+                .fill(FJTheme.borderSubtle)
+                .frame(width: FJTheme.hairline)
 
             // Right detail pane
             VStack(alignment: .leading, spacing: 0) {
@@ -156,9 +148,14 @@ struct SettingsView: View {
                     }
                     .padding(24)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .id(tab)
+                    .transition(.opacity)
+                    .animation(FJMotion.micro, value: tab)
                 }
 
-                Divider()
+                Rectangle()
+                    .fill(FJTheme.borderSubtle)
+                    .frame(height: FJTheme.hairline)
                 HStack {
                     Spacer()
                     Button(Localizer.string("action.done"), action: onClose)
@@ -256,21 +253,13 @@ struct SettingsView: View {
                                 .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                                        .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                                        .strokeBorder(FJTheme.borderDefault, lineWidth: FJTheme.hairline)
                                 )
                         }
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        isFastDefault ? FJTheme.bgHover : FJTheme.bgBody.opacity(0.6),
-                        in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                            .strokeBorder(isFastDefault ? FJTheme.borderEmphasized : FJTheme.borderDefault, lineWidth: isFastDefault ? 1.5 : 1)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+                    .fjInteractiveCard(selected: isFastDefault, cornerRadius: FJTheme.radiusContainer)
                 }
                 .buttonStyle(.plain)
                 .disabled(!fastAvailable)
@@ -307,10 +296,10 @@ struct SettingsView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(FJTheme.bgBody.opacity(0.45), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+                    .background(FJTheme.bgBody.opacity(0.5), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                            .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                            .strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
                     )
                 }
 
@@ -365,21 +354,13 @@ struct SettingsView: View {
                                     .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                                            .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                                            .strokeBorder(FJTheme.borderDefault, lineWidth: FJTheme.hairline)
                                     )
                             }
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            isDefault ? FJTheme.bgHover : FJTheme.bgBody.opacity(0.6),
-                            in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                                .strokeBorder(isDefault ? FJTheme.borderEmphasized : FJTheme.borderDefault, lineWidth: isDefault ? 1.5 : 1)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+                        .fjInteractiveCard(selected: isDefault, cornerRadius: FJTheme.radiusContainer)
                     }
                     .buttonStyle(.plain)
                     .disabled(!available)
@@ -424,11 +405,7 @@ struct SettingsView: View {
                             Spacer()
                         }
                         .padding(12)
-                        .background(selected ? FJTheme.bgHover : FJTheme.bgBody.opacity(0.5), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                                .strokeBorder(selected ? FJTheme.borderEmphasized : FJTheme.borderDefault, lineWidth: selected ? 1.5 : 1)
-                        )
+                        .fjInteractiveCard(selected: selected, cornerRadius: FJTheme.radiusContainer)
                     }
                     .buttonStyle(.plain)
                 }
@@ -649,12 +626,12 @@ struct SettingsView: View {
             .buttonStyle(FJSecondaryButtonStyle())
         }
         .padding(12)
-        .background(FJTheme.bgBody.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+        .background(FJTheme.bgBody.opacity(0.55), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
                 .strokeBorder(
-                    item.kind.isRequiredForCore && !item.isGranted ? FJTheme.statusLive.opacity(0.6) : FJTheme.borderDefault,
-                    lineWidth: 1
+                    item.kind.isRequiredForCore && !item.isGranted ? FJTheme.statusWarning.opacity(0.55) : FJTheme.borderSubtle,
+                    lineWidth: item.kind.isRequiredForCore && !item.isGranted ? 0.75 : FJTheme.hairline
                 )
         )
     }
@@ -707,10 +684,10 @@ struct SettingsView: View {
                         .foregroundStyle(FJTheme.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(recordingSummonShortcut ? FJTheme.accentDefault.opacity(0.18) : FJTheme.bgHover, in: Capsule())
+                        .background(recordingSummonShortcut ? FJTheme.accentSoft : FJTheme.bgInput, in: Capsule())
                         .overlay(
                             Capsule()
-                                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                                .strokeBorder(recordingSummonShortcut ? FJTheme.accentDefault.opacity(0.6) : FJTheme.borderDefault, lineWidth: FJTheme.hairline)
                         )
                 }
                 .buttonStyle(.plain)
@@ -988,7 +965,7 @@ struct SettingsView: View {
                     .foregroundStyle(FJTheme.textSecondary)
                 HStack {
                     TextField(Localizer.string("settings.shortcuts.placeholder"), text: $allowedShortcutsText)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(FJTextFieldStyle())
                     Button(Localizer.string("action.save")) {
                         let list = allowedShortcutsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                         UserDefaultsShortcutAllowListPreferences.shared.allowedShortcuts = list
@@ -1042,10 +1019,10 @@ struct SettingsView: View {
                 }
                 HStack(spacing: 6) {
                     TextField(Localizer.string("settings.schedules.name_placeholder"), text: $newScheduleName)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(FJTextFieldStyle())
                         .frame(width: 130)
                     TextField(Localizer.string("settings.schedules.prompt_placeholder"), text: $newSchedulePrompt)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(FJTextFieldStyle())
                     Button(Localizer.string("settings.schedules.add_btn")) {
                         let name = newScheduleName.trimmingCharacters(in: .whitespacesAndNewlines)
                         let prompt = newSchedulePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1146,9 +1123,9 @@ struct SettingsView: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    TextField("/trigger", text: $newSnippetTrigger).textFieldStyle(.roundedBorder).frame(width: 90)
-                    TextField(Localizer.string("settings.snippets.title_placeholder"), text: $newSnippetTitle).textFieldStyle(.roundedBorder).frame(width: 120)
-                    TextField(Localizer.string("settings.snippets.template_placeholder"), text: $newSnippetTemplate).textFieldStyle(.roundedBorder)
+                    TextField("/trigger", text: $newSnippetTrigger).textFieldStyle(FJTextFieldStyle()).frame(width: 90)
+                    TextField(Localizer.string("settings.snippets.title_placeholder"), text: $newSnippetTitle).textFieldStyle(FJTextFieldStyle()).frame(width: 120)
+                    TextField(Localizer.string("settings.snippets.template_placeholder"), text: $newSnippetTemplate).textFieldStyle(FJTextFieldStyle())
                     Button(Localizer.string("action.add")) {
                         if let _ = try? PromptSnippetStore.shared.upsert(PromptSnippet(trigger: newSnippetTrigger, title: newSnippetTitle, template: newSnippetTemplate)) {
                             snippetList = PromptSnippetStore.shared.snippets
@@ -1171,7 +1148,7 @@ struct SettingsView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(FJTheme.textSecondary)
                 HStack(spacing: 6) {
-                    TextField(Localizer.string("trust.placeholder"), text: $newBlockedApp).textFieldStyle(.roundedBorder)
+                    TextField(Localizer.string("trust.placeholder"), text: $newBlockedApp).textFieldStyle(FJTextFieldStyle())
                     Button(Localizer.string("action.add")) {
                         if AppTrustPolicyStore.shared.addBlockedApp(newBlockedApp) {
                             blockedApps = Array(AppTrustPolicyStore.shared.customBlockedApps).sorted()
@@ -1314,8 +1291,8 @@ private struct FastGUIProviderSheet: View {
     @ObservedObject var model: ChatWindowModel
     let onClose: () -> Void
 
-    @State private var baseURL = "https://api.zrouter.space/v1"
-    @State private var modelName = "claude-coding[1m]"
+    @State private var baseURL = "https://api.example.com/v1"
+    @State private var modelName = "claude-sonnet-4-5"
     @State private var apiKey = ""
     @State private var authMode: RouterAuthMode = .bearer
     @State private var protocolKind: RouterProtocol = .anthropicMessages
@@ -1347,16 +1324,16 @@ private struct FastGUIProviderSheet: View {
                     Text("Base URL")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(FJTheme.textSecondary)
-                    TextField("https://api.zrouter.space/v1", text: $baseURL)
-                        .textFieldStyle(.roundedBorder)
+                    TextField("https://api.example.com/v1", text: $baseURL)
+                        .textFieldStyle(FJTextFieldStyle())
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Model")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(FJTheme.textSecondary)
-                    TextField("claude-coding[1m]", text: $modelName)
-                        .textFieldStyle(.roundedBorder)
+                    TextField("claude-sonnet-4-5", text: $modelName)
+                        .textFieldStyle(FJTextFieldStyle())
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -1364,7 +1341,7 @@ private struct FastGUIProviderSheet: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(FJTheme.textSecondary)
                     SecureField("sk_...", text: $apiKey)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(FJTextFieldStyle())
                 }
 
                 HStack(spacing: 12) {
@@ -1462,5 +1439,44 @@ private struct FastGUIProviderSheet: View {
                 authMode = current.authMode
             }
         }
+    }
+}
+
+private struct SettingsSidebarTabButton: View {
+    let item: SettingsTab
+    let isSelected: Bool
+    let namespace: Namespace.ID
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? FJTheme.accentDefault : (isHovered ? FJTheme.textPrimary : FJTheme.textSecondary))
+                    .frame(width: 16)
+                Text(Localizer.string(item.labelKey))
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? FJTheme.textPrimary : (isHovered ? FJTheme.textPrimary : FJTheme.textSecondary))
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                        .fill(FJTheme.bgSelected)
+                        .matchedGeometryEffect(id: "settingsTab", in: namespace)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                        .fill(FJTheme.bgHover)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(FJMotion.micro, value: isHovered)
     }
 }

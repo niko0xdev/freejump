@@ -666,7 +666,7 @@ final class ChatWindowModel: ObservableObject {
             }
         }
         let snapshot = ReadinessSnapshot(
-            version: "0.7.11",
+            version: "0.7.12",
             activeBackend: useFastGUIEngine ? "fast-gui" : selectedAgentKind.rawValue,
             permissionMode: defaultPermissionMode.rawValue,
             summonShortcut: SummonShortcutPreferences.shared.shortcut.displayString,
@@ -1444,7 +1444,10 @@ struct ChatWindow: View {
     var permissionSetup: PermissionSetupWindowController? = nil
     var onExpand: (() -> Void)? = nil
     @State private var confirmClear = false
-    @State private var pillInputHeight: CGFloat = 30
+    @State private var pillInputHeight: CGFloat = 22
+    @State private var expandedInputHeight: CGFloat = 28
+    @State private var emptyMascotFloat = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
     @ObservedObject private var voice = VoiceController.shared
 
@@ -1537,31 +1540,31 @@ struct ChatWindow: View {
     }
 
     private var pillShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 23, style: .continuous)
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
     }
 
     private var idlePillView: some View {
-        HStack(alignment: pillInputHeight > 36 ? .bottom : .center, spacing: 6) {
-            // Left slot: Hide composer (Figma 25:524 / 25:538)
+        HStack(alignment: pillInputHeight > 28 ? .bottom : .center, spacing: 6) {
+            // Left slot: Hide composer
             Button {
                 floating?.hide()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(FJTheme.textSecondary)
-                    .fjHoverCircle(size: 26)
+                    .fjHoverCircle(size: 24)
             }
             .buttonStyle(.plain)
             .help(Localizer.string("action.hide_panel"))
             .accessibilityLabel(Localizer.string("action.hide_panel"))
 
-            // Center slot: Auto-wrapping, auto-growing input (Figma 25:529 / 25:543)
+            // Center slot: Auto-wrapping, tight auto-growing input
             ZStack(alignment: .topLeading) {
                 ChatComposer(
                     draft: $model.draft,
                     compactSingleLine: true,
-                    minHeight: 30,
-                    maxHeight: 140,
+                    minHeight: 22,
+                    maxHeight: 128,
                     onHeightChange: { height in
                         pillInputHeight = height
                     },
@@ -1572,9 +1575,9 @@ struct ChatWindow: View {
                 if model.draft.isEmpty {
                     Text(Localizer.string("panel.pill_placeholder"))
                         .font(.system(size: 13))
-                        .foregroundStyle(FJTheme.textSecondary)
-                        .padding(.leading, 11)
-                        .padding(.top, 6)
+                        .foregroundStyle(FJTheme.textTertiary)
+                        .padding(.leading, 9)
+                        .padding(.top, 3)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -1584,7 +1587,8 @@ struct ChatWindow: View {
             HStack(spacing: 4) {
                 VoiceMicButton(voice: voice, style: .pill)
                 if hasDraftText {
-                    sendIconButton
+                    sendIconButton(compact: true)
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
                 } else {
                     Menu {
                         Button(Localizer.string("action.expand")) {
@@ -1630,45 +1634,42 @@ struct ChatWindow: View {
                         }
                     } label: {
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(FJTheme.textSecondary)
-                            .fjHoverCircle(size: 26)
+                            .fjHoverCircle(size: 24)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .help(Localizer.string("action.toggle_drawer"))
                     .accessibilityLabel(Localizer.string("action.toggle_drawer"))
+                    .transition(.opacity)
                 }
             }
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 8)
-        .padding(.vertical, 7)
+        .padding(.leading, 8)
+        .padding(.trailing, 7)
+        .padding(.vertical, 5)
         .frame(width: 368)
-        .frame(minHeight: 46)
+        .frame(minHeight: 36)
         .background(
             ZStack {
                 pillShape.fill(.ultraThinMaterial)
-                pillShape.fill(FJTheme.bgPopover.opacity(0.86))
+                pillShape.fill(FJTheme.bgPopover.opacity(0.88))
                 WindowDragArea(showHandCursor: false)
             }
         )
         .overlay(
             pillShape.strokeBorder(
                 voice.phase == .listening
-                    ? FJTheme.statusError.opacity(0.6)
-                    : (hasDraftText ? FJTheme.borderEmphasized.opacity(0.45) : FJTheme.borderDefault.opacity(0.8)),
-                lineWidth: 1
+                    ? FJTheme.statusError.opacity(0.75)
+                    : (hasDraftText ? FJTheme.accentDefault.opacity(0.65) : FJTheme.borderDefault),
+                lineWidth: (voice.phase == .listening || hasDraftText) ? 0.75 : FJTheme.hairline
             )
         )
-        .overlay(
-            pillShape.inset(by: 0.5)
-                .strokeBorder(FJTheme.borderHighlight, lineWidth: 0.5)
-        )
-        .animation(.spring(response: 0.28, dampingFraction: 0.84), value: pillInputHeight)
-        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: hasDraftText)
-        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: voice.phase)
+        .animation(FJMotion.snappy, value: pillInputHeight)
+        .animation(FJMotion.snappy, value: hasDraftText)
+        .animation(FJMotion.snappy, value: voice.phase)
     }
 
     private var runningPillView: some View {
@@ -1678,12 +1679,12 @@ struct ChatWindow: View {
             ? Localizer.format("parallel.pill.agents_working", model.activeWorkerCount)
             : running.text
         return HStack(spacing: 8) {
-            // Left slot: Glide mascot replaces close button while running (Figma 33:701)
-            GlideMascotView(pose: isWaiting ? .waiting : .working, size: 28)
+            // Left slot: Glide mascot replaces close button while running
+            GlideMascotView(pose: isWaiting ? .waiting : .working, size: 22)
                 .overlay(WindowDragArea(showHandCursor: true))
                 .help(Localizer.string("action.drag_bar"))
 
-            // Center slot: Draggable live status line (Figma 25:557)
+            // Center slot: Draggable live status line
             HStack(spacing: 4) {
                 Group {
                     switch running.kind {
@@ -1706,6 +1707,10 @@ struct ChatWindow: View {
                 }
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .id(running.text)
+                .contentTransition(.opacity)
+                .transition(.opacity)
+                .animation(FJMotion.micro, value: running.text)
                 Spacer(minLength: 2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -1713,43 +1718,40 @@ struct ChatWindow: View {
             .overlay(WindowDragArea(showHandCursor: true))
             .help(Localizer.string("action.drag_bar"))
 
-            // Right slot: Stop (pulse) (Figma 25:546)
+            // Right slot: Compact Stop button
             runningStopButton
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 8)
-        .frame(width: 368, height: 46)
+        .padding(.leading, 8)
+        .padding(.trailing, 7)
+        .frame(width: 368, height: 36)
         .background(
             ZStack {
                 pillShape.fill(.ultraThinMaterial)
-                pillShape.fill(FJTheme.bgPopover.opacity(0.86))
+                pillShape.fill(FJTheme.bgPopover.opacity(0.88))
                 WindowDragArea(showHandCursor: false)
             }
         )
-        .overlay(
-            pillShape.strokeBorder(FJTheme.borderDefault.opacity(0.8), lineWidth: 1)
-        )
-        .overlay(
-            pillShape.inset(by: 0.5)
-                .strokeBorder(FJTheme.borderHighlight, lineWidth: 0.5)
-        )
+        .overlay(FJRunningBorderOverlay(shape: pillShape, isActive: !model.stopping))
     }
 
     private var panelLayout: some View {
         let suggestions = SlashCommandParser.suggestions(for: model.draft, snippets: PromptSnippetStore.shared.snippets)
+        let isRunningState = model.busy || model.stopping || model.pendingApproval != nil || model.pendingPermission != nil
         return VStack(spacing: 6) {
             if model.isRecordingWorkflow || model.lockedAppTarget != nil || !model.attachments.isEmpty {
                 HStack(spacing: 5) {
                     if model.isRecordingWorkflow {
                         Button { model.toggleWorkflowRecording() } label: {
                             HStack(spacing: 4) {
-                                Circle().fill(FJTheme.statusError).frame(width: 6, height: 6)
+                                Circle().fill(FJTheme.statusError).frame(width: 5.5, height: 5.5)
                                 Text(Localizer.string("workflow.recording_badge"))
                             }
                             .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(FJTheme.statusError)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(FJTheme.statusError.opacity(0.16), in: Capsule())
+                            .background(FJTheme.statusErrorBg, in: Capsule())
+                            .overlay(Capsule().strokeBorder(FJTheme.statusError.opacity(0.35), lineWidth: FJTheme.hairline))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1764,7 +1766,7 @@ struct ChatWindow: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(FJTheme.bgPopover.opacity(0.92), in: Capsule())
-                            .overlay(Capsule().strokeBorder(FJTheme.borderDefault, lineWidth: 0.7))
+                            .overlay(Capsule().strokeBorder(FJTheme.borderDefault, lineWidth: FJTheme.hairline))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1775,64 +1777,70 @@ struct ChatWindow: View {
                                 Image(systemName: "xmark").font(.system(size: 8))
                             }
                             .font(.system(size: 10.5, weight: .medium))
-                            .padding(.horizontal, 7)
+                            .foregroundStyle(FJTheme.accentDefault)
+                            .padding(.horizontal, 7.5)
                             .padding(.vertical, 3)
-                            .background(FJTheme.accentDefault.opacity(0.14), in: Capsule())
+                            .background(FJTheme.accentSoft, in: Capsule())
+                            .overlay(Capsule().strokeBorder(FJTheme.accentDefault.opacity(0.25), lineWidth: FJTheme.hairline))
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .frame(maxWidth: 368, alignment: .leading)
+                .transition(FJMotion.popIn)
             }
 
-            if model.busy || model.stopping || model.pendingApproval != nil || model.pendingPermission != nil {
-                runningPillView
-            } else {
-                idlePillView
+            Group {
+                if isRunningState {
+                    runningPillView
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                } else {
+                    idlePillView
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                }
             }
+            .animation(FJMotion.snappy, value: isRunningState)
 
             if !suggestions.isEmpty && !model.busy {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     ForEach(suggestions) { item in
-                        Button {
+                        SlashSuggestionRow(
+                            trigger: item.trigger,
+                            hint: item.isBuiltIn ? Localizer.string("slash.\(item.title).hint") : item.title
+                        ) {
                             model.draft = "\(item.trigger) "
-                        } label: {
-                            HStack {
-                                Text(item.trigger)
-                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(FJTheme.textPrimary)
-                                Text(item.isBuiltIn ? Localizer.string("slash.\(item.title).hint") : item.title)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(FJTheme.textSecondary)
-                                    .lineLimit(1)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(4)
                 .frame(width: 368)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(FJTheme.borderDefault, lineWidth: 0.8))
+                .background(
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 13, style: .continuous).fill(.ultraThinMaterial)
+                        RoundedRectangle(cornerRadius: 13, style: .continuous).fill(FJTheme.bgPopover.opacity(0.92))
+                    }
+                )
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(FJTheme.borderDefault, lineWidth: FJTheme.hairline))
+                .transition(FJMotion.popIn)
             }
 
             if VoiceStatusRow(voice: voice).isVisible {
                 VoiceFloatingStatusPill(voice: voice)
+                    .transition(FJMotion.popIn)
             }
 
             if let approval = model.pendingApproval {
                 macApprovalCard(approval, compact: true)
                     .frame(width: 380)
+                    .transition(FJMotion.popIn)
             } else if let perm = model.pendingPermission {
                 panelPermissionCard(perm)
                     .frame(width: 380)
+                    .transition(FJMotion.popIn)
             } else if model.showMemoryFirstRunNotice {
                 memoryFirstRunNoticeCard(compact: true)
                     .frame(width: 360)
+                    .transition(FJMotion.popIn)
             } else if !model.busy && !model.stopping && !model.dismissedLastResult && model.draft.isEmpty && !model.latestCompletedMarkdown.isEmpty {
                 CompletedWhisperCard(
                     markdown: model.latestCompletedMarkdown,
@@ -1842,9 +1850,19 @@ struct ChatWindow: View {
                     onExpand: onExpand,
                     onDismiss: { model.dismissedLastResult = true }
                 )
+                .transition(FJMotion.popIn)
             }
         }
         .fixedSize()
+        .animation(FJMotion.snappy, value: suggestions.isEmpty)
+        .animation(FJMotion.snappy, value: model.pendingApproval != nil)
+        .animation(FJMotion.snappy, value: model.pendingPermission != nil)
+        .animation(FJMotion.snappy, value: model.dismissedLastResult)
+        .animation(FJMotion.snappy, value: model.showMemoryFirstRunNotice)
+        .animation(FJMotion.snappy, value: model.attachments.count)
+        .animation(FJMotion.snappy, value: model.isRecordingWorkflow)
+        .animation(FJMotion.snappy, value: model.lockedAppTarget)
+        .animation(FJMotion.snappy, value: voice.phase)
         .onChange(of: model.draft) { _, newValue in
             if !newValue.isEmpty {
                 model.dismissedLastResult = true
@@ -1879,10 +1897,10 @@ struct ChatWindow: View {
                     .lineLimit(3)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                    .background(FJTheme.bgInput, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                            .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                            .strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
                     )
             }
             Text(Localizer.format(
@@ -1906,11 +1924,16 @@ struct ChatWindow: View {
                 .buttonStyle(FJPrimaryButtonStyle())
             }
         }
-        .padding(14)
-        .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous))
+        .padding(12)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(FJTheme.statusWarningBg.opacity(0.92))
+            }
+        )
         .overlay(
             RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous)
-                .strokeBorder(FJTheme.statusWarning.opacity(0.6), lineWidth: 1.5)
+                .strokeBorder(FJTheme.statusWarning.opacity(0.45), lineWidth: 0.75)
         )
     }
 
@@ -1932,25 +1955,22 @@ struct ChatWindow: View {
                 }
                 .padding(.top, 26)
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(Localizer.string("window.session_label"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(FJTheme.textTertiary)
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 2)
                     ForEach(Array(model.userPromptsInSession.enumerated()), id: \.offset) { _, prompt in
-                        Text(prompt)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(FJTheme.textPrimary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(FJTheme.bgHover, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                        SessionPromptRow(prompt: prompt)
                     }
                 }
 
                 Spacer()
 
-                Divider()
+                Rectangle()
+                    .fill(FJTheme.borderSubtle)
+                    .frame(height: FJTheme.hairline)
                 HStack(spacing: 6) {
                     Button {
                         if let permissionSetup {
@@ -1980,7 +2000,9 @@ struct ChatWindow: View {
             .frame(maxHeight: .infinity)
             .background(FJTheme.bgBody)
 
-            Divider()
+            Rectangle()
+                .fill(FJTheme.borderSubtle)
+                .frame(width: FJTheme.hairline)
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
@@ -1996,17 +2018,26 @@ struct ChatWindow: View {
                     FJStatusBadge(text: badge.text, tone: badge.tone, showDot: badge.dot)
                 }
                 .padding(.horizontal, 20)
-                .padding(.vertical, 12)
+                .padding(.vertical, 10)
 
-                Divider()
+                Rectangle()
+                    .fill(FJTheme.borderSubtle)
+                    .frame(height: FJTheme.hairline)
 
                 Group {
                     if model.transcript.isEmpty {
-                        VStack(spacing: 8) {
-                            GlideMascotView(pose: .ready, size: 88)
+                        VStack(spacing: 10) {
+                            GlideMascotView(pose: .ready, size: 84)
+                                .offset(y: emptyMascotFloat && !reduceMotion ? -3 : 3)
+                                .onAppear {
+                                    guard !reduceMotion else { return }
+                                    withAnimation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true)) {
+                                        emptyMascotFloat = true
+                                    }
+                                }
                             Text(Localizer.string("label.empty_title"))
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(FJTheme.textPrimary)
+                                .font(.system(size: 14.5, weight: .medium))
+                                .foregroundStyle(FJTheme.textSecondary)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -2087,22 +2118,31 @@ struct ChatWindow: View {
         .frame(minWidth: 760, minHeight: 520)
     }
 
-    // MARK: - Minimalist Composer Card (Workspace + Mac Scope + Icon Send/Stop)
+    // MARK: - Minimalist Composer Card (auto-sizing, flat hairline, zero shadow)
     private func composerCard(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             ZStack(alignment: .topLeading) {
-                ChatComposer(draft: $model.draft, onSend: submitAction)
-                    .frame(minHeight: compact ? 48 : 60, maxHeight: compact ? 84 : 112)
+                ChatComposer(
+                    draft: $model.draft,
+                    compactSingleLine: false,
+                    minHeight: 28,
+                    maxHeight: 120,
+                    onHeightChange: { height in
+                        expandedInputHeight = height
+                    },
+                    onSend: submitAction
+                )
+                .frame(height: expandedInputHeight)
                 if model.draft.isEmpty {
                     Text(
                         model.transcript.isEmpty
                             ? Localizer.string("panel.pill_placeholder")
                             : Localizer.string("panel.placeholder_followup")
                     )
-                    .font(.system(size: 13))
+                    .font(.system(size: 13.5))
                     .foregroundStyle(FJTheme.textTertiary)
-                    .padding(.leading, 18)
-                    .padding(.top, 11)
+                    .padding(.leading, 15)
+                    .padding(.top, 5)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
@@ -2113,7 +2153,7 @@ struct ChatWindow: View {
                 VoiceStatusRow(voice: voice)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Button {
                     model.chooseWorkspace()
                 } label: {
@@ -2149,48 +2189,49 @@ struct ChatWindow: View {
 
                 if model.busy || model.stopping {
                     if hasDraftText && !model.stopping {
-                        sendIconButton
+                        sendIconButton(compact: false)
                     }
                     stopIconButton
                 } else {
-                    sendIconButton
+                    sendIconButton(compact: false)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 7)
         }
         .background(
-            FJTheme.bgPopover.opacity(0.96),
+            FJTheme.bgInput,
             in: RoundedRectangle(cornerRadius: FJTheme.radiusComposer, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: FJTheme.radiusComposer, style: .continuous)
                 .strokeBorder(
-                    hasDraftText ? FJTheme.borderEmphasized.opacity(0.45) : FJTheme.borderDefault.opacity(0.85),
-                    lineWidth: 1
+                    hasDraftText ? FJTheme.borderEmphasized : FJTheme.borderDefault,
+                    lineWidth: hasDraftText ? FJTheme.strokeFocused : FJTheme.hairline
                 )
         )
-        .shadow(color: FJTheme.shadowSoft, radius: 14, x: 0, y: 5)
-        .animation(.easeOut(duration: 0.18), value: hasDraftText)
+        .animation(FJMotion.snappy, value: expandedInputHeight)
+        .animation(FJMotion.micro, value: hasDraftText)
     }
 
-    private var sendIconButton: some View {
-        Button {
+    private func sendIconButton(compact: Bool) -> some View {
+        let side: CGFloat = compact ? 24 : 26
+        return Button {
             submitAction()
         } label: {
             Image(systemName: "arrow.up")
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: compact ? 11 : 11.5, weight: .bold))
                 .foregroundStyle(FJTheme.accentOn)
-                .frame(width: 28, height: 28)
+                .frame(width: side, height: side)
                 .background(
-                    FJTheme.accentDefault.opacity(model.canSubmit ? 1.0 : 0.3),
+                    FJTheme.accentDefault.opacity(model.canSubmit ? 1.0 : 0.28),
                     in: Circle()
                 )
-                .scaleEffect(model.canSubmit ? 1.0 : 0.94)
+                .scaleEffect(model.canSubmit ? 1.0 : 0.92)
         }
         .buttonStyle(.plain)
         .disabled(!model.canSubmit)
-        .animation(.spring(response: 0.24, dampingFraction: 0.8), value: model.canSubmit)
+        .animation(FJMotion.snappy, value: model.canSubmit)
         .help(Localizer.string("action.send"))
         .accessibilityLabel(Localizer.string("action.send"))
     }
@@ -2205,12 +2246,12 @@ struct ChatWindow: View {
                 }
                 Circle()
                     .fill(FJTheme.statusError.opacity(model.stopping ? 0.45 : 1.0))
-                    .frame(width: 26, height: 26)
+                    .frame(width: 22, height: 22)
                 Image(systemName: "stop.fill")
-                    .font(.system(size: 9.5, weight: .bold))
+                    .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(.white)
             }
-            .frame(width: 32, height: 32)
+            .frame(width: 26, height: 26)
         }
         .buttonStyle(.plain)
         .disabled(model.stopping)
@@ -2223,9 +2264,9 @@ struct ChatWindow: View {
             model.stop()
         } label: {
             Image(systemName: "stop.fill")
-                .font(.system(size: 10.5, weight: .bold))
-                .foregroundStyle(FJTheme.accentOn)
-                .frame(width: 28, height: 28)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
                 .background(FJTheme.statusError.opacity(model.stopping ? 0.5 : 1.0), in: Circle())
         }
         .buttonStyle(.plain)
@@ -2264,13 +2305,17 @@ struct ChatWindow: View {
                 .buttonStyle(FJPrimaryButtonStyle())
             }
         }
-        .padding(compact ? 12 : 14)
-        .background(FJTheme.bgPopover, in: RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous))
+        .padding(compact ? 11 : 13)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(FJTheme.bgPopover.opacity(0.92))
+            }
+        )
         .overlay(
             RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous)
-                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                .strokeBorder(FJTheme.borderDefault, lineWidth: FJTheme.hairline)
         )
-        .shadow(color: FJTheme.shadowSoft, radius: 10, x: 0, y: 4)
     }
 
     // MARK: - Mac Action Confirmation Card
@@ -2325,10 +2370,10 @@ struct ChatWindow: View {
                 }
                 .padding(8)
                 .frame(maxHeight: compact ? 64 : 110)
-                .background(FJTheme.bgBody, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                .background(FJTheme.bgInput, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                        .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                        .strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
                 )
             }
 
@@ -2362,13 +2407,17 @@ struct ChatWindow: View {
                 }
             }
         }
-        .padding(16)
-        .background(FJTheme.bgPopover, in: RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous))
+        .padding(14)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(FJTheme.bgPopover.opacity(0.92))
+            }
+        )
         .overlay(
             RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous)
-                .strokeBorder(FJTheme.statusLive.opacity(0.75), lineWidth: 1.5)
+                .strokeBorder(FJTheme.statusWarning.opacity(0.5), lineWidth: 0.75)
         )
-        .shadow(color: FJTheme.shadowSoft, radius: 14, x: 0, y: 5)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Localizer.string("accessibility.approval_card"))
     }
@@ -2454,7 +2503,7 @@ private struct MacScopePickerSheet: View {
                 .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
             } else {
                 TextField(Localizer.string("scope.filter_placeholder"), text: $query)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(FJTextFieldStyle())
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
@@ -2479,14 +2528,7 @@ private struct MacScopePickerSheet: View {
                                             Spacer()
                                         }
                                         .padding(8)
-                                        .background(
-                                            isSelected ? FJTheme.bgHover : FJTheme.bgSurface,
-                                            in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                                                .strokeBorder(isSelected ? FJTheme.borderEmphasized : FJTheme.borderDefault, lineWidth: 1)
-                                        )
+                                        .fjInteractiveCard(selected: isSelected, cornerRadius: FJTheme.radiusElement)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -2586,23 +2628,22 @@ private struct CompletedWhisperCard: View {
                 .accessibilityLabel(Localizer.string("action.dismiss"))
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
         .frame(width: 360)
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(.ultraThinMaterial)
                 RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous)
-                    .fill(FJTheme.bgPopover.opacity(isHovered ? 0.88 : 0.68))
+                    .fill(FJTheme.bgPopover.opacity(isHovered ? 0.92 : 0.78))
             }
         )
         .overlay(
             RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous)
-                .strokeBorder(FJTheme.borderDefault.opacity(isHovered ? 0.9 : 0.6), lineWidth: 1)
+                .strokeBorder(isHovered ? FJTheme.borderDefault : FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
         )
-        .shadow(color: FJTheme.shadowSoft, radius: 12, x: 0, y: 4)
-        .opacity(isHovered ? 1.0 : (isDimmed ? 0.58 : 0.84))
-        .animation(.easeInOut(duration: 0.25), value: isHovered)
+        .opacity(isHovered ? 1.0 : (isDimmed ? 0.58 : 0.90))
+        .animation(FJMotion.micro, value: isHovered)
         .animation(.easeInOut(duration: 0.25), value: isDimmed)
         .onHover { hovering in
             isHovered = hovering
@@ -2628,19 +2669,72 @@ private struct CompletedWhisperCard: View {
     }
 }
 
-// MARK: - Floating Pill Pulse Ring (Figma 25:546)
+// MARK: - Floating Pill Pulse Ring
 private struct RunningPulseRing: View {
     @State private var breathing = false
 
     var body: some View {
         Circle()
-            .stroke(FJTheme.statusError.opacity(breathing ? 0.35 : 0.95), lineWidth: 1)
-            .frame(width: 32, height: 32)
-            .scaleEffect(breathing ? 1.06 : 1.0)
+            .stroke(FJTheme.statusError.opacity(breathing ? 0.25 : 0.78), lineWidth: 0.75)
+            .frame(width: 26, height: 26)
+            .scaleEffect(breathing ? 1.08 : 1.0)
             .onAppear {
                 withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
                     breathing = true
                 }
             }
+    }
+}
+
+private struct SlashSuggestionRow: View {
+    let trigger: String
+    let hint: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(trigger)
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(isHovered ? FJTheme.accentDefault : FJTheme.textPrimary)
+                Text(hint)
+                    .font(.system(size: 11))
+                    .foregroundStyle(FJTheme.textSecondary)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                isHovered ? FJTheme.bgHover : Color.clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(FJMotion.micro, value: isHovered)
+    }
+}
+
+private struct SessionPromptRow: View {
+    let prompt: String
+    @State private var isHovered = false
+
+    var body: some View {
+        Text(prompt)
+            .font(.system(size: 12))
+            .foregroundStyle(isHovered ? FJTheme.textPrimary : FJTheme.textSecondary)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isHovered ? FJTheme.bgHover.opacity(1.5) : FJTheme.bgHover,
+                in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+            )
+            .onHover { isHovered = $0 }
+            .animation(FJMotion.micro, value: isHovered)
     }
 }

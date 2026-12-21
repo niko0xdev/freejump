@@ -33,10 +33,12 @@ struct ChatTranscript: View {
                                 onPermissionDecision: onPermissionDecision,
                                 onUndoMemory: onUndoMemory
                             )
+                            .transition(.opacity.combined(with: .offset(y: 6)))
                         }
                         Color.clear.frame(height: 1).accessibilityHidden(true).id(tailID)
                     }
                     .padding(.vertical, 6)
+                    .animation(FJMotion.snappy, value: items.count)
                     .background {
                         GeometryReader { geometry in
                             Color.clear.preference(
@@ -65,8 +67,10 @@ struct ChatTranscript: View {
                         }
                         .buttonStyle(FJPrimaryButtonStyle())
                         .padding(10)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
+                .animation(FJMotion.snappy, value: tail.followsTail)
             }
         }
     }
@@ -90,9 +94,9 @@ private struct TranscriptItemCard: View {
                     .font(.system(size: 13.5))
                     .foregroundStyle(FJTheme.accentOn)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 10)
-                    .background(FJTheme.accentDefault, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .background(FJTheme.accentDefault, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .accessibilityElement(children: .combine)
 
@@ -138,13 +142,12 @@ private struct TranscriptItemCard: View {
                         .foregroundStyle(FJTheme.textTertiary)
                 }
             }
-            .padding(16)
-            .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(13)
+            .background(FJTheme.bgBody.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(FJTheme.borderSubtle, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
             )
-            .shadow(color: FJTheme.shadowSoft.opacity(0.55), radius: 8, x: 0, y: 2)
 
         case .toolCall(let call):
             FJStepTimelineRow(
@@ -179,10 +182,10 @@ private struct TranscriptItemCard: View {
                         .foregroundStyle(FJTheme.textPrimary)
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                        .background(FJTheme.bgInput, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                                .strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
                         )
                 }
                 Text(Localizer.format("permission.context_line", workspaceName, permissionModeName))
@@ -208,12 +211,12 @@ private struct TranscriptItemCard: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(FJTheme.statusWarning.opacity(0.55), lineWidth: 1.2)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(FJTheme.statusWarning.opacity(0.45), lineWidth: 0.75)
             )
             .accessibilityElement(children: .contain)
 
@@ -235,11 +238,11 @@ private struct TranscriptItemCard: View {
                     .accessibilityLabel(Localizer.string("action.undo"))
                 }
             }
-            .padding(12)
-            .background(isError ? FJTheme.statusWarningBg.opacity(0.6) : FJTheme.bgBody.opacity(0.75), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(11)
+            .background(isError ? FJTheme.statusWarningBg.opacity(0.6) : FJTheme.bgBody.opacity(0.75), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(FJTheme.borderSubtle, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
             )
             .accessibilityElement(children: .contain)
 

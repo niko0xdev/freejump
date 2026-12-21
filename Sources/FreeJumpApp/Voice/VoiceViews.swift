@@ -49,7 +49,7 @@ private struct VoiceMicPulseRing: View {
 
     var body: some View {
         Circle()
-            .stroke(FJTheme.statusError.opacity(breathing ? 0.25 : 0.75), lineWidth: 1)
+            .stroke(FJTheme.statusError.opacity(breathing ? 0.25 : 0.72), lineWidth: 0.75)
             .frame(width: size, height: size)
             .scaleEffect(breathing ? 1.08 : 1.0)
             .onAppear {
@@ -72,7 +72,7 @@ struct VoiceMicButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
-    private var side: CGFloat { style == .pill ? 26 : 28 }
+    private var side: CGFloat { style == .pill ? 24 : 26 }
 
     private var buttonPhase: VoiceMicButtonPhase {
         VoiceMicButtonPresentation.phase(
@@ -160,7 +160,7 @@ struct VoiceMicButton: View {
                 .frame(width: side, height: side)
                 .background(isHovered ? FJTheme.bgHover : Color.clear, in: Circle())
                 .overlay(
-                    Circle().strokeBorder(style == .card ? FJTheme.borderDefault : Color.clear, lineWidth: 1)
+                    Circle().strokeBorder(style == .card ? FJTheme.borderSubtle : Color.clear, lineWidth: FJTheme.hairline)
                 )
                 .overlay(alignment: .topTrailing) {
                     Circle()
@@ -175,7 +175,7 @@ struct VoiceMicButton: View {
                 .frame(width: side, height: side)
                 .background(isHovered ? FJTheme.bgHover : Color.clear, in: Circle())
                 .overlay(
-                    Circle().strokeBorder(style == .card ? FJTheme.borderDefault : Color.clear, lineWidth: 1)
+                    Circle().strokeBorder(style == .card ? FJTheme.borderSubtle : Color.clear, lineWidth: FJTheme.hairline)
                 )
         }
     }
@@ -249,18 +249,16 @@ struct VoiceFloatingStatusPill: View {
     @ObservedObject var voice: VoiceController
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         VoiceStatusRow(voice: voice)
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
             .frame(width: 368)
             .background(
                 ZStack {
                     shape.fill(.ultraThinMaterial)
-                    shape.fill(FJTheme.bgPopover.opacity(0.86))
+                    shape.fill(FJTheme.bgPopover.opacity(0.90))
                 }
             )
-            .overlay(shape.strokeBorder(FJTheme.borderDefault.opacity(0.8), lineWidth: 1))
-            .overlay(shape.inset(by: 0.5).strokeBorder(FJTheme.borderHighlight, lineWidth: 0.5))
-            .shadow(color: FJTheme.shadowSoft, radius: 10, x: 0, y: 4)
+            .overlay(shape.strokeBorder(FJTheme.borderDefault, lineWidth: FJTheme.hairline))
     }
 }

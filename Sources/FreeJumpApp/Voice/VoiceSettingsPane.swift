@@ -108,7 +108,7 @@ struct VoiceSettingsPane: View {
             if voice.settings.handsFree {
                 row("voice.settings.wake_phrase") {
                     TextField("", text: $voice.settings.wakePhrase)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(FJTextFieldStyle())
                         .frame(width: 180)
                 }
             }
@@ -131,8 +131,8 @@ struct VoiceSettingsPane: View {
                         .foregroundStyle(FJTheme.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(recording ? FJTheme.accentDefault.opacity(0.15) : FJTheme.bgHover, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(FJTheme.borderDefault, lineWidth: 1))
+                        .background(recording ? FJTheme.accentSoft : FJTheme.bgInput, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(recording ? FJTheme.accentDefault.opacity(0.6) : FJTheme.borderDefault, lineWidth: FJTheme.hairline))
                 }
                 .buttonStyle(.plain)
                 .help(Localizer.string("voice.settings.change_shortcut"))
@@ -236,7 +236,7 @@ struct VoiceSettingsPane: View {
             row("voice.settings.key") {
                 HStack(spacing: 6) {
                     SecureField(Localizer.string(keySaved ? "voice.settings.key_saved" : "voice.settings.key_placeholder"), text: $serviceKey)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(FJTextFieldStyle())
                         .frame(width: 180)
                     Button(Localizer.string("voice.settings.save_key")) { saveKey() }
                         .buttonStyle(FJSecondaryButtonStyle())
@@ -306,7 +306,7 @@ struct VoiceSettingsPane: View {
     private func field(_ key: String, text: Binding<String>, placeholder: String) -> some View {
         row(key) {
             TextField(placeholder, text: text)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(FJTextFieldStyle())
                 .frame(width: 260)
         }
     }
