@@ -3,6 +3,20 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.6] - 2026-12-21
+
+Opt-in parallel sub-agents: resource classes (`18` MCP tools), `ResourceBroker` leases and caps, window-targeted background Fast GUI reads, `Orchestrator` and `WorkerSession`, per-worker scopes/tokens/allow-lists, FIFO `ApprovalGate` queue with worker attribution, `SubtaskPlan` validator (`delegate` and `spawn_subtask`), DAG `SubtaskScheduler`, cross-agent prompt-injection defence, `SynthesisStep`, multi-agent presence, parallel UI, benchmark, threat model, and virtual-display research.
+
+### Added
+- **Tool resource classes (`MacToolContract`, `FreeJumpMCP`)**: Classified all `18` tools via exhaustive `ToolResourceClass` (`compute`, `background_read`, `background_write`, and `foreground`), added `spawn_subtask` (`contracts/spawn_subtask.schema.json`), and exposed `"resource_class"` in `tools/list`.
+- **`ResourceBroker` & `ParallelPreferences` (`FreeJumpCore/Parallel`)**: Exclusive foreground lease, shared-read / exclusive-write per-window FIFO leases, deadlock-free combined acquisition, worker/CLI/provider caps, rate-limit backoff, `host_statistics64` free-memory guard, and zero-content lease logs. Parallel mode is **Off by default** in **Settings › General**.
+- **Window-targeted Fast GUI reads (`MacGUIExecutor`, `FastGUIBackend`)**: Added `windowAppInfo`, `windowFrame`, `windowText`, and `windowElementTable` (reading background and minimised windows without raising focus), plus `AssignedWindowTarget` (refusing blocked apps) and per-subtask `cachedMemoryBlock`.
+- **Multi-session `Orchestrator`, `WorkerSession`, & worker isolation**: Single-agent runs remain a zero-child `Orchestrator` wrapping `TurnCoordinator`. Added `allowedAppNames` on `WindowScopeManager`, per-worker random tokens on `MCPBridgeServer`, tool allow-list enforcement in `VerifiedActionExecutor`, atomic orchestrator-level discovery-nudge dedupe, and parent-generation Stop fencing.
+- **FIFO `ApprovalGate` queue**: Queues worker-attributed approval requests, starts per-request expiry only when shown, removes a cancelled worker's queued items, and restricts optional batch approval strictly to read-only non-mutating requests.
+- **`SubtaskPlan`, DAG `SubtaskScheduler`, `WorkerResult`, & `SynthesisStep`**: Shared validator for Fast GUI `delegate` and MCP `spawn_subtask`, `AsyncStream`-woken deterministic DAG scheduler with budgets/retries/timelines, `<untrusted_worker_result>` framing with `CrossAgentEscalationGuard`, and cited final synthesis with deterministic no-LLM fallback.
+- **Parallel UI & multi-agent presence (`ParallelViews`, `MultiAgentHighlightTracker`, `TargetOverlayController`)**: `SubtaskPlanCard`, expanded-chat `WorkerListView` with per-worker Cancel, `"N agents working"` floating pill summary, up to `3` colour-coded worker highlights (virtual pointer reserved for the foreground lease holder), and `363` EN/VI keys.
+- **Documentation & research (`docs/PARALLEL_AGENTS.md`)**: Architecture, user guide, cross-agent prompt-injection threat model, real-Mac benchmark results (`2.96×` speedup, `7.87 s` to `2.65 s` median on `Mail` + `Messages`), and `#81` virtual-display research recommending against `CGVirtualDisplay` for parallel foreground GUI work.
+
 ## [0.7.5] - 2026-12-21
 
 Agent presence across every backend: virtual agent cursor with backend chip, component and window highlight frames, pending-approval pulse, per-display capture-hidden overlay renderer, sanitised plain-text labels, pointer-takeover fade, accessibility support, and rate-limited VoiceOver announcements.

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "spawn_subtask",
+  "description": "Propose a validated SubtaskPlan (up to 6 subtasks) to execute subtasks in parallel or dependency order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plan_json"],
+  "properties": {
+    "plan_json": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 16384,
+      "description": "JSON encoding of a SubtaskPlan with subtasks, resource classes, assigned apps, dependencies, and budgets."
+    }
+  }
+}

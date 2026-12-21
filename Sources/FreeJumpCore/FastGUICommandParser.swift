@@ -30,6 +30,7 @@ public enum FastGUICommand: Equatable, Sendable {
     case drawElementStep(number: Int, id: Int, label: String?)
     case drawLabel(x: Double, y: Double, text: String)
     case clearDrawings
+    case delegate(planJSON: String)
     case wait(milliseconds: Int)
     case say(String)
     case done(String)
@@ -41,7 +42,7 @@ public enum FastGUICommand: Equatable, Sendable {
              .pressKey, .holdKey, .releaseKey, .scroll, .scrollWindow,
              .elementPress, .elementFocus, .elementType, .elementPaste, .elementScroll, .elementAction:
             return true
-        case .inspect, .look, .note, .remember, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
+        case .inspect, .look, .note, .remember, .delegate, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
              .wait, .say, .done:
             return false
         }
@@ -243,6 +244,14 @@ public struct FastGUICommandParser: Sendable {
                 return nil
             }
             return .elementAction(id: elID, actionName: actionName.trimmingCharacters(in: .whitespacesAndNewlines))
+
+        case "delegate":
+            let json = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard json.hasPrefix("{") && json.hasSuffix("}") else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .delegate(planJSON: json)
 
         case "inspect":
             let nums = parseNumbers(rest)

@@ -42,6 +42,10 @@ struct SettingsView: View {
     @AppStorage("io.github.niko0xdev.freejump.approval-expiry") private var approvalExpiry: Int = 30
     @AppStorage(AgentPresencePreferences.modeKey) private var presenceModeRaw: String = AgentPresenceMode.cursorAndHighlight.rawValue
     @AppStorage(AgentPresencePreferences.voiceOverKey) private var presenceVoiceOverEnabled: Bool = true
+    @AppStorage(ParallelPreferences.enabledKey) private var parallelEnabled: Bool = false
+    @AppStorage(ParallelPreferences.maxWorkersKey) private var parallelMaxWorkers: Int = 3
+    @AppStorage(ParallelPreferences.autoRunReadOnlyKey) private var parallelAutoRunReadOnly: Bool = false
+    @AppStorage(ParallelPreferences.minFreeMemoryMBKey) private var parallelMinFreeMemoryMB: Int = 1024
 
     @State private var openAtLogin: Bool = false
     @State private var loginItemError: String?
@@ -96,7 +100,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.7.5 · Apache-2.0")
+                Text("FreeJump 0.7.6 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -743,6 +747,63 @@ struct SettingsView: View {
                 }
 
                 Text(Localizer.string("settings.presence.accessibility_note"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(FJTheme.textTertiary)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(Localizer.string("settings.parallel.heading"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(FJTheme.textPrimary)
+
+                Toggle(isOn: $parallelEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Localizer.string("settings.parallel.enabled_title"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(FJTheme.textPrimary)
+                        Text(Localizer.string("settings.parallel.enabled_desc"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(FJTheme.textSecondary)
+                    }
+                }
+
+                if parallelEnabled {
+                    HStack {
+                        Text(Localizer.string("settings.parallel.max_workers"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(FJTheme.textPrimary)
+                        Spacer()
+                        Picker("", selection: $parallelMaxWorkers) {
+                            ForEach(1...4, id: \.self) { n in
+                                Text("\(n)").tag(n)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 80)
+                    }
+
+                    Toggle(Localizer.string("settings.parallel.auto_run_read_only"), isOn: $parallelAutoRunReadOnly)
+                        .font(.system(size: 12.5))
+
+                    HStack {
+                        Text(Localizer.string("settings.parallel.min_memory"))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(FJTheme.textPrimary)
+                        Spacer()
+                        Picker("", selection: $parallelMinFreeMemoryMB) {
+                            Text("512 MB").tag(512)
+                            Text("1024 MB").tag(1024)
+                            Text("2048 MB").tag(2048)
+                            Text("4096 MB").tag(4096)
+                        }
+                        .labelsHidden()
+                        .frame(width: 110)
+                    }
+                }
+
+                Text(Localizer.string("settings.parallel.serial_note"))
                     .font(.system(size: 11))
                     .foregroundStyle(FJTheme.textTertiary)
             }

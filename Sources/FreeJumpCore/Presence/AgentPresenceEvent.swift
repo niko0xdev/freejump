@@ -138,6 +138,9 @@ public struct AgentPresenceEvent: Equatable, Sendable {
     public let backend: AgentPresenceBackend
     public let appName: String?
     public let workerID: String?
+    public let workerName: String?
+    public let workerColorIndex: Int?
+    public let holdsForegroundLease: Bool
     public let timestamp: Date
 
     public init(
@@ -151,6 +154,9 @@ public struct AgentPresenceEvent: Equatable, Sendable {
         backend: AgentPresenceBackend = .local,
         appName: String? = nil,
         workerID: String? = nil,
+        workerName: String? = nil,
+        workerColorIndex: Int? = nil,
+        holdsForegroundLease: Bool = true,
         timestamp: Date = Date()
     ) {
         self.sequence = sequence ?? AgentPresenceSequencer.shared.next()
@@ -163,6 +169,9 @@ public struct AgentPresenceEvent: Equatable, Sendable {
         self.backend = backend
         self.appName = appName
         self.workerID = workerID
+        self.workerName = workerName
+        self.workerColorIndex = workerColorIndex
+        self.holdsForegroundLease = holdsForegroundLease
         self.timestamp = timestamp
     }
 }

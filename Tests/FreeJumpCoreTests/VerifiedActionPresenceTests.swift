@@ -77,8 +77,8 @@ struct VerifiedActionPresenceTests {
         return (store, prefs)
     }
 
-    @Test("All 17 MacToolName tools emit expected phase sequences and never leak typed text")
-    func all17ToolsEmitPhases() async {
+    @Test("All 18 MacToolName tools emit expected phase sequences and never leak typed text")
+    func all18ToolsEmitPhases() async {
         let sink = RecordingAgentPresenceSink()
         let winDriver = PresenceFakeWindowDriver()
         let scope = WindowScopeManager(driver: winDriver)
@@ -129,6 +129,7 @@ struct VerifiedActionPresenceTests {
             (.drag, { ["x1": 100, "y1": 100, "x2": 200, "y2": 200] }, [.acting, .done]),
             (.moveMouse, { ["x": 150, "y": 250] }, [.acting, .done]),
             (.memoryRemember, { ["scope": "app", "kind": "tip", "text": "Use Cmd+K for quick switch", "app": "Slack"] }, [.acting, .done]),
+            (.spawnSubtask, { ["plan_json": #"{"subtasks":[{"id":"s1","title":"Check","instruction":"Read Slack","resourceClass":"background_read","assignedApps":["Slack"],"dependencies":[],"maxSteps":3,"timeoutSeconds":20,"backendHint":"fast_gui"}]}"#] }, [.thinking, .done]),
         ]
 
         // Ensure table covers EVERY case in MacToolName.

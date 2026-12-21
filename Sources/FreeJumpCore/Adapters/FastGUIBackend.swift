@@ -7,6 +7,33 @@ public enum FastGUIPerceptionMode: String, CaseIterable, Identifiable, Codable, 
     public var id: Self { self }
 }
 
+/// Optional target window for background Fast GUI worker reads without raising focus.
+/// Refuses blocked password managers and authentication UI agents.
+public struct AssignedWindowTarget: Equatable, Sendable {
+    public let windowRef: String
+    public let pid: pid_t
+    public let appName: String
+    public let bundleIdentifier: String?
+    public let windowTitle: String
+
+    public init?(
+        windowRef: String,
+        pid: pid_t,
+        appName: String,
+        bundleIdentifier: String? = nil,
+        windowTitle: String = ""
+    ) {
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleIdentifier, appName: appName) {
+            return nil
+        }
+        self.windowRef = windowRef
+        self.pid = pid
+        self.appName = appName
+        self.bundleIdentifier = bundleIdentifier
+        self.windowTitle = windowTitle
+    }
+}
+
 public struct FastGUIModelRequest: Sendable {
     public let provider: DiscoveredAPIProvider
     public let systemPrompt: String
@@ -88,6 +115,9 @@ public actor FastGUIBackend: AgentBackend {
     private let discoveryHook: AppDiscoveryHook
     private let enableAppPreRouter: Bool
     private var perceptionMode: FastGUIPerceptionMode
+    private let assignedWindow: AssignedWindowTarget?
+    private let cachedMemoryBlock: String?
+    private let workerID: String?
 
     private var session: AgentSessionConfig?
     private var history: [FastGUIMessage] = []
@@ -245,6 +275,9 @@ public actor FastGUIBackend: AgentBackend {
         memoryPreferences: any MemoryPreferencesProvider = UserDefaultsMemoryPreferences.shared,
         enableAppPreRouter: Bool? = nil,
         perceptionMode: FastGUIPerceptionMode = .axFirstVisionOnDemand,
+        assignedWindow: AssignedWindowTarget? = nil,
+        cachedMemoryBlock: String? = nil,
+        workerID: String? = nil,
         streamTransport: StreamTransport? = nil
     ) {
         self.executor = executor
@@ -258,8 +291,11 @@ public actor FastGUIBackend: AgentBackend {
         self.memoryGuard = memoryGuard ?? MemoryWriteGuard(store: memoryStore, preferences: memoryPreferences)
         self.memoryBuilder = memoryBuilder ?? MemoryContextBuilder(store: memoryStore, preferences: memoryPreferences)
         self.discoveryHook = discoveryHook ?? AppDiscoveryHook(store: memoryStore, preferences: memoryPreferences)
-        self.enableAppPreRouter = enableAppPreRouter ?? (streamTransport == nil)
+        self.enableAppPreRouter = (assignedWindow == nil) && (enableAppPreRouter ?? (streamTransport == nil))
         self.perceptionMode = perceptionMode
+        self.assignedWindow = assignedWindow
+        self.cachedMemoryBlock = cachedMemoryBlock
+        self.workerID = workerID
         self.customStreamTransport = streamTransport
 
         var captured: AsyncStream<AgentEvent>.Continuation!
@@ -1084,6 +1120,17 @@ public actor FastGUIBackend: AgentBackend {
             onOverlayCommand?(.label(x: pt.x, y: pt.y, text: text))
             return CommandExecutionOutcome(observation: "Drew label overlay.", doneText: nil, waitMS: 0, isError: false)
 
+        case .delegate(let planJSON):
+            do {
+                let plan = try SubtaskPlanValidator.parseAndValidate(json: planJSON)
+                continuation.yield(.diagnostic("parallel.plan_proposed.\(plan.subtasks.count)"))
+                return CommandExecutionOutcome(observation: "Proposed subtask plan with \(plan.subtasks.count) subtask(s).", doneText: nil, waitMS: 0, isError: false)
+            } catch let err as SubtaskPlanValidationError {
+                return CommandExecutionOutcome(observation: "delegate rejected: \(err.rawValue)", doneText: nil, waitMS: 0, isError: true)
+            } catch {
+                return CommandExecutionOutcome(observation: "delegate rejected: invalid_plan_json", doneText: nil, waitMS: 0, isError: true)
+            }
+
         case .clearDrawings:
             onOverlayCommand?(.clear)
             return CommandExecutionOutcome(observation: "Cleared overlays.", doneText: nil, waitMS: 0, isError: false)
@@ -1118,7 +1165,7 @@ public actor FastGUIBackend: AgentBackend {
             case .click, .drag, .pressKey, .scroll, .scrollWindow, .elementScroll, .elementAction,
                  .typeText(_, false), .paste(_, false), .elementPress, .elementType(_, _, false), .elementPaste(_, _, false): maxMS = max(maxMS, 350)
             case .move, .elementFocus: maxMS = max(maxMS, 150)
-            case .wait, .say, .done, .inspect, .look, .note, .remember, .holdKey, .releaseKey,
+            case .wait, .say, .done, .inspect, .look, .note, .remember, .holdKey, .releaseKey, .delegate,
                  .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings: break
             }
         }
@@ -1199,16 +1246,41 @@ public actor FastGUIBackend: AgentBackend {
             label: safeLabel,
             toolKind: toolKind,
             backend: .fastGUI,
-            appName: appName
+            appName: appName,
+            workerID: workerID
         ))
     }
 
     private func captureContextIfAvailable(step: Int, needScreenshot: Bool, userPrompt: String = "") async -> (textSummary: String, jpegBase64: String?) {
         let driver = self.guiDriver
         let isAXOnly = (perceptionMode == .axOnly)
-        let front = driver.frontmostAppInfo()
+        let front: (appName: String, bundleIdentifier: String?, windowTitle: String)
+        let frontCGFrame: CGRect?
+        let windowText: String
+        let elements: ActionableElementSnapshot
+        let capturePID: pid_t?
+
+        if let target = assignedWindow {
+            let info = driver.windowAppInfo(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle)
+            front = (
+                appName: info.appName.isEmpty ? target.appName : info.appName,
+                bundleIdentifier: info.bundleIdentifier ?? target.bundleIdentifier,
+                windowTitle: info.windowTitle.isEmpty ? target.windowTitle : info.windowTitle
+            )
+            frontCGFrame = driver.windowFrame(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle)
+            windowText = driver.windowText(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle, maxChars: isAXOnly ? 3600 : 2400)
+            elements = driver.windowElementTable(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle, limit: isAXOnly ? 75 : 55)
+            capturePID = target.pid
+        } else {
+            front = driver.frontmostAppInfo()
+            frontCGFrame = driver.frontmostWindowFrame()
+            windowText = driver.frontmostWindowText(maxChars: isAXOnly ? 3600 : 2400)
+            elements = driver.frontmostElementTable(limit: isAXOnly ? 75 : 55)
+            capturePID = nil
+        }
+
         self.stepStartFrontApp = (appName: front.appName, bundleIdentifier: front.bundleIdentifier)
-        let frontRect = driver.frontmostWindowFrame().map {
+        let frontRect = frontCGFrame.map {
             AgentPresenceRect(x: Double($0.origin.x), y: Double($0.origin.y), width: Double($0.size.width), height: Double($0.size.height))
         }
         let lookLabel = PresenceLabelSanitiser.label(
@@ -1224,8 +1296,6 @@ public actor FastGUIBackend: AgentBackend {
             appName: front.appName.isEmpty ? nil : front.appName,
             bundleIdentifier: front.bundleIdentifier
         )
-        let windowText = driver.frontmostWindowText(maxChars: isAXOnly ? 3600 : 2400)
-        let elements = driver.frontmostElementTable(limit: isAXOnly ? 75 : 55)
         let previousSnapshot = self.previousElementTable
         self.latestElementTable = elements
         self.previousElementTable = elements
@@ -1234,11 +1304,12 @@ public actor FastGUIBackend: AgentBackend {
         var jpeg: String? = nil
         var screenHeader: String
         if shouldCapture,
-           case .success(let cap) = await driver.captureScreen(windowPID: nil, maxWidth: 960) {
+           case .success(let cap) = await driver.captureScreen(windowPID: capturePID, maxWidth: 960) {
             self.latestMapping = cap.mapping
             self.latestImagePath = cap.imagePath
             jpeg = cap.jpegBase64
-            screenHeader = "Screenshot: \(cap.width)x\(cap.height) px (display \(Int(cap.screenWidth))x\(Int(cap.screenHeight)) pts at origin \(Int(cap.mapping.displayOriginX)),\(Int(cap.mapping.displayOriginY))) | Frontmost app: \(cap.frontmostApp) | Window: \(cap.frontmostTitle)"
+            let headerPrefix = assignedWindow != nil ? "Target window" : "Frontmost app"
+            screenHeader = "Screenshot: \(cap.width)x\(cap.height) px (display \(Int(cap.screenWidth))x\(Int(cap.screenHeight)) pts at origin \(Int(cap.mapping.displayOriginX)),\(Int(cap.mapping.displayOriginY))) | \(headerPrefix): \(cap.frontmostApp) | Window: \(cap.frontmostTitle)"
         } else {
             self.latestMapping = nil
             self.latestImagePath = nil
@@ -1250,7 +1321,8 @@ public actor FastGUIBackend: AgentBackend {
             } else {
                 note = "Screen Recording not granted"
             }
-            screenHeader = "Frontmost app: \(front.appName) | Window: \(front.windowTitle) | (\(note))"
+            let headerPrefix = assignedWindow != nil ? "Target window" : "Frontmost app"
+            screenHeader = "\(headerPrefix): \(front.appName) | Window: \(front.windowTitle) | (\(note))"
         }
 
         var metaParts: [String] = []
@@ -1272,19 +1344,26 @@ public actor FastGUIBackend: AgentBackend {
         let appKey = SharedMemoryStore.canonicalKeySync(appName: front.appName, bundleIdentifier: front.bundleIdentifier)
         if step == 1 || lastSkillAppKey != appKey {
             lastSkillAppKey = appKey
-            let memReq = MemoryContextRequest(
-                scopes: step == 1 ? [.global, .app] : [.app],
-                appName: front.appName,
-                bundleIdentifier: front.bundleIdentifier,
-                userPrompt: step == 1 ? userPrompt : "",
-                backendID: .fastGUI,
-                maxBytes: step == 1 ? MemoryContextBuilder.defaultSessionMaxBytes : MemoryContextBuilder.defaultStepAppMaxBytes,
-                includeBuiltInSkill: true
-            )
-            if let memResult = await memoryBuilder.build(memReq) {
-                sections.append(memResult.text)
+            if let cachedMemoryBlock {
+                if step == 1 && !cachedMemoryBlock.isEmpty {
+                    sections.append(cachedMemoryBlock)
+                }
+            } else {
+                let memReq = MemoryContextRequest(
+                    scopes: step == 1 ? [.global, .app] : [.app],
+                    appName: front.appName,
+                    bundleIdentifier: front.bundleIdentifier,
+                    userPrompt: step == 1 ? userPrompt : "",
+                    backendID: .fastGUI,
+                    maxBytes: step == 1 ? MemoryContextBuilder.defaultSessionMaxBytes : MemoryContextBuilder.defaultStepAppMaxBytes,
+                    includeBuiltInSkill: true
+                )
+                if let memResult = await memoryBuilder.build(memReq) {
+                    sections.append(memResult.text)
+                }
             }
-            if let nudge = await discoveryHook.noteAppSeen(appName: front.appName, bundleIdentifier: front.bundleIdentifier) {
+            if assignedWindow == nil,
+               let nudge = await discoveryHook.noteAppSeen(appName: front.appName, bundleIdentifier: front.bundleIdentifier) {
                 sections.append(nudge.fastGUIPromptText)
                 continuation.yield(.diagnostic("memory.discovery_nudge.\(nudge.appKey)"))
             }
@@ -1387,7 +1466,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.5", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.6", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:

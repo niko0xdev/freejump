@@ -16,6 +16,12 @@ public final class MCPBridgeServer: @unchecked Sendable {
     private var acceptThread: Thread?
     private var expectedGeneration: UInt64?
     private let currentGenerationProvider: (@Sendable () async -> UInt64)?
+    private struct WorkerRoute {
+        let workerID: String
+        let token: String
+        let handler: ToolHandler
+    }
+    private var workerRoutesByID: [String: WorkerRoute] = [:]
 
     public init(
         socketPath: String? = nil,
@@ -37,6 +43,36 @@ public final class MCPBridgeServer: @unchecked Sendable {
         lock.lock()
         expectedGeneration = generation
         lock.unlock()
+    }
+
+    /// Registers an isolated worker route with its own random session token.
+    /// Calls carrying this token can only reach this worker's handler (never the parent or sibling workers).
+    public func registerWorker(workerID: String, handler: @escaping ToolHandler) -> String {
+        var tokenBytes = [UInt8](repeating: 0, count: 24)
+        _ = SecRandomCopyBytes(kSecRandomDefault, tokenBytes.count, &tokenBytes)
+        let token = tokenBytes.map { String(format: "%02x", $0) }.joined()
+        lock.lock()
+        workerRoutesByID[workerID] = WorkerRoute(workerID: workerID, token: token, handler: handler)
+        lock.unlock()
+        return token
+    }
+
+    public func unregisterWorker(workerID: String) {
+        lock.lock()
+        workerRoutesByID.removeValue(forKey: workerID)
+        lock.unlock()
+    }
+
+    public func mcpServerConfig(executablePath: String, workerToken: String) -> MCPServerConfig {
+        MCPServerConfig(
+            name: "freejump",
+            executablePath: executablePath,
+            arguments: [],
+            environment: [
+                "FREEJUMP_MCP_SOCKET": socketPath,
+                "FREEJUMP_MCP_TOKEN": workerToken
+            ]
+        )
     }
 
     public func start() throws {
@@ -176,7 +212,7 @@ public final class MCPBridgeServer: @unchecked Sendable {
         return active
     }
 
-    private func handleClient(fd: Int32, expectedToken: String, handler: ToolHandler) async {
+    private func handleClient(fd: Int32, expectedToken: String, handler: @escaping ToolHandler) async {
         defer {
             removeClientFD(fd)
             close(fd)
@@ -216,25 +252,37 @@ public final class MCPBridgeServer: @unchecked Sendable {
         }
     }
 
-    private func processRequestLine(_ line: Data, expectedToken: String, handler: ToolHandler) async -> [String: Any] {
+    private func processRequestLine(_ line: Data, expectedToken: String, handler: @escaping ToolHandler) async -> [String: Any] {
         guard let req = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
             return ["isError": true, "payload": ["status": "refused", "error": "invalid_request", "message": "Malformed JSON."]]
         }
         let provided = req["token"] as? String ?? ""
-        guard Self.constantTimeEqual(provided, expectedToken) else {
+        let matchedWorker: WorkerRoute? = lock.withLock {
+            for route in workerRoutesByID.values where Self.constantTimeEqual(provided, route.token) {
+                return route
+            }
+            return nil
+        }
+        let activeHandler: ToolHandler
+        if let matchedWorker {
+            activeHandler = matchedWorker.handler
+        } else if Self.constantTimeEqual(provided, expectedToken) {
+            activeHandler = handler
+        } else {
             return ["isError": true, "payload": ["status": "refused", "error": "unauthorized", "message": "Invalid session token."]]
         }
         guard let name = req["name"] as? String else {
             return ["isError": true, "payload": ["status": "refused", "error": "missing_name", "message": "Missing tool name."]]
         }
         let boundGen = lock.withLock { expectedGeneration }
-        if let boundGen, let genProvider = currentGenerationProvider {
+        if matchedWorker == nil, let boundGen, let genProvider = currentGenerationProvider {
             let currentGen = await genProvider()
             if currentGen != boundGen {
                 return ["isError": true, "payload": ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped."]]
             }
         }
-        if let reqGen = (req["generation"] as? NSNumber)?.uint64Value,
+        if matchedWorker == nil,
+           let reqGen = (req["generation"] as? NSNumber)?.uint64Value,
            let genProvider = currentGenerationProvider {
             let currentGen = await genProvider()
             if currentGen != reqGen {
@@ -242,7 +290,7 @@ public final class MCPBridgeServer: @unchecked Sendable {
             }
         }
         let args = req["arguments"] as? [String: Any] ?? [:]
-        let result = await handler(name, args)
+        let result = await activeHandler(name, args)
         return ["isError": result.isError, "payload": result.payload]
     }
 

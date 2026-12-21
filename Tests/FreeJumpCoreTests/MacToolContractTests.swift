@@ -4,7 +4,7 @@ import Testing
 
 @Suite("MacToolContract")
 struct MacToolContractTests {
-    @Test("Accepts valid calls for all 17 contract tools")
+    @Test("Accepts valid calls for all 18 contract tools and pins ToolResourceClass")
     func acceptsValidCalls() throws {
         #expect(try MacToolContractValidator.validate(toolName: "list_scoped_windows", arguments: [:]) == .listScopedWindows)
         #expect(try MacToolContractValidator.validate(toolName: "read_window", arguments: ["window_ref": "win_abcd1234efgh"]) == .readWindow(windowRef: "win_abcd1234efgh"))
@@ -23,7 +23,37 @@ struct MacToolContractTests {
         #expect(try MacToolContractValidator.validate(toolName: "move_mouse", arguments: ["x": 250, "y": 150]) == .moveMouse(x: 250, y: 150))
         #expect(try MacToolContractValidator.validate(toolName: "memory_recall", arguments: ["query": "slack shortcut", "app": "Slack"]) == .memoryRecall(query: "slack shortcut", app: "Slack"))
         #expect(try MacToolContractValidator.validate(toolName: "memory_remember", arguments: ["scope": "app", "kind": "tip", "text": "Use cmd+k", "app": "Slack"]) == .memoryRemember(scope: "app", kind: "tip", text: "Use cmd+k", app: "Slack"))
-        #expect(MacToolName.allCases.count == 17)
+        let samplePlan = #"{"subtasks":[{"id":"s1","title":"Check","instruction":"Read Slack","resourceClass":"background_read","assignedApps":["Slack"],"dependencies":[],"maxSteps":3,"timeoutSeconds":20,"backendHint":"fast_gui"}]}"#
+        #expect(try MacToolContractValidator.validate(toolName: "spawn_subtask", arguments: ["plan_json": samplePlan]) == .spawnSubtask(planJSON: samplePlan))
+        #expect(MacToolName.allCases.count == 18)
+
+        let expectedClasses: [MacToolName: ToolResourceClass] = [
+            .memoryRecall: .compute,
+            .memoryRemember: .compute,
+            .spawnSubtask: .compute,
+            .listScopedWindows: .backgroundRead,
+            .readWindow: .backgroundRead,
+            .captureScreen: .backgroundRead,
+            .press: .backgroundWrite,
+            .setValue: .backgroundWrite,
+            .focusWindow: .foreground,
+            .openApp: .foreground,
+            .openURL: .foreground,
+            .click: .foreground,
+            .typeText: .foreground,
+            .pasteText: .foreground,
+            .pressKey: .foreground,
+            .scroll: .foreground,
+            .drag: .foreground,
+            .moveMouse: .foreground,
+        ]
+        #expect(Set(expectedClasses.keys) == Set(MacToolName.allCases))
+        for (tool, cls) in expectedClasses {
+            #expect(tool.resourceClass == cls)
+        }
+        let defs = MacToolContractValidator.toolDefinitions()
+        #expect(defs.count == 18)
+        #expect(defs.allSatisfy { ($0["resource_class"] as? String)?.isEmpty == false })
     }
 
     @Test("Rejects unknown tools, extra fields, bad refs, bad URLs, bad keys, bidi overrides, and control chars")

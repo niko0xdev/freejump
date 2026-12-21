@@ -11,6 +11,10 @@ public struct MacApprovalRequest: Identifiable, Equatable, Sendable {
     public let operationLabel: String
     public let exactText: String?
     public let expiry: Date
+    public let workerID: String?
+    public let workerName: String?
+    public let isReadOnly: Bool
+    public let queuedCount: Int
 
     public init(
         id: UUID = UUID(),
@@ -22,7 +26,11 @@ public struct MacApprovalRequest: Identifiable, Equatable, Sendable {
         elementLabel: String? = nil,
         operationLabel: String,
         exactText: String? = nil,
-        expiry: Date
+        expiry: Date,
+        workerID: String? = nil,
+        workerName: String? = nil,
+        isReadOnly: Bool = false,
+        queuedCount: Int = 0
     ) {
         self.id = id
         self.generation = generation
@@ -34,6 +42,10 @@ public struct MacApprovalRequest: Identifiable, Equatable, Sendable {
         self.operationLabel = operationLabel
         self.exactText = exactText
         self.expiry = expiry
+        self.workerID = workerID
+        self.workerName = workerName
+        self.isReadOnly = isReadOnly
+        self.queuedCount = queuedCount
     }
 }
 
@@ -44,20 +56,36 @@ public enum MacApprovalDecision: Equatable, Sendable {
     case invalidated
 }
 
-/// Manages native, one-use, short-lived confirmations for mutating Mac tool calls.
-/// Default is always Deny. Model output can never call `decide(id:approve:true)`.
+/// Manages native, one-use, short-lived confirmations for Mac tool calls in a FIFO queue.
+/// - Per-request expiry starts ONLY when the request is shown (never while queued unseen).
+/// - Default is always Deny. Model output can never call `decide(..., approve: true)`.
+/// - Optional batch approval is strictly limited to read-only requests of the same worker
+///   and is impossible for mutating, write, or foreground actions.
 public actor ApprovalGate {
     public typealias RequestObserver = @Sendable (MacApprovalRequest?) -> Void
 
     private struct PendingEntry {
-        let request: MacApprovalRequest
+        let id: UUID
+        let generation: UInt64
+        let call: ValidatedMacToolCall
+        let appName: String
+        let windowTitle: String
+        let elementRole: String?
+        let elementLabel: String?
+        let operationLabel: String
+        let exactText: String?
+        let workerID: String?
+        let workerName: String?
+        let isReadOnly: Bool
         let continuation: CheckedContinuation<MacApprovalDecision, Never>
-        let timeoutTask: Task<Void, Never>
+        var shownExpiry: Date? = nil
+        var timeoutTask: Task<Void, Never>? = nil
         var consumed: Bool = false
     }
 
     private let timeoutSeconds: TimeInterval
-    private var pending: PendingEntry?
+    private var active: PendingEntry?
+    private var queue: [PendingEntry] = []
     private var observers: [UUID: RequestObserver] = [:]
 
     public init(timeoutSeconds: TimeInterval = 30) {
@@ -67,7 +95,7 @@ public actor ApprovalGate {
     public func addObserver(_ observer: @escaping RequestObserver) -> UUID {
         let id = UUID()
         observers[id] = observer
-        observer(pending?.request)
+        observer(currentRequest())
         return id
     }
 
@@ -76,17 +104,56 @@ public actor ApprovalGate {
     }
 
     public func currentRequest() -> MacApprovalRequest? {
-        pending?.request
+        guard let active else { return nil }
+        return makePublicRequest(from: active, queuedCount: queue.count)
+    }
+
+    public func queuedRequestCount() -> Int {
+        queue.count
+    }
+
+    private func makePublicRequest(from entry: PendingEntry, queuedCount: Int) -> MacApprovalRequest {
+        MacApprovalRequest(
+            id: entry.id,
+            generation: entry.generation,
+            call: entry.call,
+            appName: entry.appName,
+            windowTitle: entry.windowTitle,
+            elementRole: entry.elementRole,
+            elementLabel: entry.elementLabel,
+            operationLabel: entry.operationLabel,
+            exactText: entry.exactText,
+            expiry: entry.shownExpiry ?? Date().addingTimeInterval(timeoutSeconds),
+            workerID: entry.workerID,
+            workerName: entry.workerName,
+            isReadOnly: entry.isReadOnly,
+            queuedCount: queuedCount
+        )
     }
 
     private func notify() {
-        let req = pending?.request
+        let req = currentRequest()
         for observer in observers.values {
             observer(req)
         }
     }
 
-    /// Blocks until the native user explicitly confirms, denies, times out, or Stop invalidates.
+    private func activateNextIfNeeded() {
+        guard active == nil, !queue.isEmpty else { return }
+        var next = queue.removeFirst()
+        let expiry = Date().addingTimeInterval(timeoutSeconds)
+        next.shownExpiry = expiry
+        let reqID = next.id
+        let timeout = timeoutSeconds
+        next.timeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await self?.resolveTimeout(id: reqID)
+        }
+        active = next
+    }
+
+    /// Blocks until the native user explicitly confirms, denies, times out, or Stop/worker-cancel invalidates.
     public func requestApproval(
         generation: UInt64,
         call: ValidatedMacToolCall,
@@ -95,39 +162,41 @@ public actor ApprovalGate {
         elementRole: String? = nil,
         elementLabel: String? = nil,
         operationLabel: String,
-        exactText: String? = nil
+        exactText: String? = nil,
+        workerID: String? = nil,
+        workerName: String? = nil,
+        isReadOnly: Bool = false
     ) async -> MacApprovalDecision {
-        // Invalidate any previous pending prompt so only one approval card is active.
-        if pending != nil {
-            invalidateAll()
+        // Legacy single-agent callers (no workerID) replace an existing unowned active prompt
+        // to preserve original single-session behaviour; worker-attributed calls queue FIFO.
+        if workerID == nil, let existing = active, existing.workerID == nil {
+            var old = existing
+            old.consumed = true
+            old.timeoutTask?.cancel()
+            active = nil
+            old.continuation.resume(returning: .invalidated)
         }
 
+        let effectiveReadOnly = isReadOnly && !call.name.isMutating && call.name.resourceClass != .foreground
         let requestID = UUID()
-        let request = MacApprovalRequest(
-            id: requestID,
-            generation: generation,
-            call: call,
-            appName: appName,
-            windowTitle: windowTitle,
-            elementRole: elementRole,
-            elementLabel: elementLabel,
-            operationLabel: operationLabel,
-            exactText: exactText,
-            expiry: Date().addingTimeInterval(timeoutSeconds)
-        )
-
         return await withCheckedContinuation { continuation in
-            let timeout = timeoutSeconds
-            let timeoutTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-                await self?.resolveTimeout(id: requestID)
-            }
-            pending = PendingEntry(
-                request: request,
-                continuation: continuation,
-                timeoutTask: timeoutTask
+            let entry = PendingEntry(
+                id: requestID,
+                generation: generation,
+                call: call,
+                appName: appName,
+                windowTitle: windowTitle,
+                elementRole: elementRole,
+                elementLabel: elementLabel,
+                operationLabel: operationLabel,
+                exactText: exactText,
+                workerID: workerID,
+                workerName: workerName,
+                isReadOnly: effectiveReadOnly,
+                continuation: continuation
             )
+            queue.append(entry)
+            activateNextIfNeeded()
             notify()
         }
     }
@@ -141,22 +210,24 @@ public actor ApprovalGate {
         expectedCall: ValidatedMacToolCall,
         approve: Bool
     ) -> Bool {
-        guard var entry = pending,
+        guard var entry = active,
               !entry.consumed,
-              entry.request.id == requestID else {
+              entry.id == requestID else {
             return false
         }
         entry.consumed = true
-        entry.timeoutTask.cancel()
-        pending = nil
+        entry.timeoutTask?.cancel()
+        active = nil
+        activateNextIfNeeded()
         notify()
 
-        guard Date() < entry.request.expiry else {
+        let expiry = entry.shownExpiry ?? Date.distantPast
+        guard Date() < expiry else {
             entry.continuation.resume(returning: .timedOut)
             return false
         }
-        guard entry.request.generation == expectedGeneration,
-              entry.request.call == expectedCall else {
+        guard entry.generation == expectedGeneration,
+              entry.call == expectedCall else {
             entry.continuation.resume(returning: .denied(reason: "Approval did not match the pending call or session generation."))
             return false
         }
@@ -164,19 +235,94 @@ public actor ApprovalGate {
         return true
     }
 
-    public func invalidateAll() {
-        guard var entry = pending else { return }
-        entry.consumed = true
-        entry.timeoutTask.cancel()
-        pending = nil
+    /// Approves all currently active/queued READ-ONLY requests for the given worker.
+    /// Impossible for mutating, write, or foreground actions.
+    @discardableResult
+    public func approveReadOnlyBatch(forWorker workerID: String) -> Int {
+        var approvedCount = 0
+
+        if var current = active,
+           !current.consumed,
+           current.workerID == workerID,
+           current.isReadOnly,
+           !current.call.name.isMutating,
+           current.call.name.resourceClass != .foreground {
+            let validTime = current.shownExpiry.map { Date() < $0 } ?? false
+            current.consumed = true
+            current.timeoutTask?.cancel()
+            active = nil
+            current.continuation.resume(returning: validTime ? .approved : .timedOut)
+            if validTime { approvedCount += 1 }
+        }
+
+        var remaining: [PendingEntry] = []
+        for var entry in queue {
+            if !entry.consumed,
+               entry.workerID == workerID,
+               entry.isReadOnly,
+               !entry.call.name.isMutating,
+               entry.call.name.resourceClass != .foreground {
+                entry.consumed = true
+                entry.timeoutTask?.cancel()
+                entry.continuation.resume(returning: .approved)
+                approvedCount += 1
+            } else {
+                remaining.append(entry)
+            }
+        }
+        queue = remaining
+        activateNextIfNeeded()
         notify()
-        entry.continuation.resume(returning: .invalidated)
+        return approvedCount
+    }
+
+    /// Removes and invalidates every pending/queued request belonging to a cancelled worker.
+    public func invalidateWorker(_ workerID: String) {
+        if var current = active, current.workerID == workerID {
+            current.consumed = true
+            current.timeoutTask?.cancel()
+            active = nil
+            current.continuation.resume(returning: .invalidated)
+        }
+        var kept: [PendingEntry] = []
+        for var entry in queue {
+            if entry.workerID == workerID {
+                entry.consumed = true
+                entry.timeoutTask?.cancel()
+                entry.continuation.resume(returning: .invalidated)
+            } else {
+                kept.append(entry)
+            }
+        }
+        queue = kept
+        activateNextIfNeeded()
+        notify()
+    }
+
+    public func invalidateAll() {
+        let currentActive = active
+        let currentQueue = queue
+        active = nil
+        queue = []
+        notify()
+
+        if var entry = currentActive, !entry.consumed {
+            entry.consumed = true
+            entry.timeoutTask?.cancel()
+            entry.continuation.resume(returning: .invalidated)
+        }
+        for var entry in currentQueue where !entry.consumed {
+            entry.consumed = true
+            entry.timeoutTask?.cancel()
+            entry.continuation.resume(returning: .invalidated)
+        }
     }
 
     private func resolveTimeout(id: UUID) {
-        guard var entry = pending, !entry.consumed, entry.request.id == id else { return }
+        guard var entry = active, !entry.consumed, entry.id == id else { return }
         entry.consumed = true
-        pending = nil
+        active = nil
+        activateNextIfNeeded()
         notify()
         entry.continuation.resume(returning: .timedOut)
     }

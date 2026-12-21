@@ -192,6 +192,9 @@ final class ChatWindowModel: ObservableObject {
     @Published var availableWindows: [ScopedWindowInfo] = []
     @Published var selectedWindowRefs: Set<String> = []
     @Published var pendingApproval: MacApprovalRequest?
+    @Published var workers: [WorkerSnapshot] = []
+    @Published var activeWorkerCount: Int = 0
+    @Published var pendingPlan: SubtaskPlan? = nil
 
     @Published var scopePickerSurface: ChatSurface?
     @Published var dismissedLastResult = false
@@ -219,12 +222,15 @@ final class ChatWindowModel: ObservableObject {
 
     private let activePresenceBackend = ActivePresenceBackendBox()
     let presencePreferences = AgentPresencePreferences.shared
+    let parallelPreferences = ParallelPreferences.shared
     let presenceSink: CompositeAgentPresenceSink = CompositeAgentPresenceSink([
         TargetOverlayPresenceSink(),
         PresenceVoiceOverAnnouncer.shared
     ])
     let registry = AgentRegistry()
     let coordinator: TurnCoordinator
+    let orchestrator: Orchestrator
+    let resourceBroker = ResourceBroker()
     let windowScope = WindowScopeManager()
     let approvalGate = ApprovalGate(timeoutSeconds: 30)
     let guiDriver = LiveMacGUIDriver()
@@ -245,6 +251,12 @@ final class ChatWindowModel: ObservableObject {
         self.memoryWriteGuard = MemoryWriteGuard(store: memoryStore, preferences: memoryPreferences)
         self.memoryContextBuilder = MemoryContextBuilder(store: memoryStore, preferences: memoryPreferences)
         self.discoveryHook = AppDiscoveryHook(store: memoryStore, preferences: memoryPreferences)
+        self.orchestrator = Orchestrator(
+            primaryCoordinator: self.coordinator,
+            broker: self.resourceBroker,
+            approvalGate: self.approvalGate,
+            discoveryHook: self.discoveryHook
+        )
         self.showMemoryFirstRunNotice = !memoryPreferences.hasShownFirstRunNotice
 
         if let savedAgent = UserDefaults.standard.string(forKey: RouterProfileStore.selectedAgentKey),
@@ -301,6 +313,17 @@ final class ChatWindowModel: ObservableObject {
                     return 0
                 }
                 return 180_000_000 // 180ms lead glide before real CGEvent pointer move
+            },
+            resourceBroker: resourceBroker,
+            onPlanProposed: { [weak self] plan in
+                guard let self else { return }
+                let cfg = self.parallelPreferences.currentConfig()
+                guard cfg.isParallelEnabled else { return }
+                if !plan.requiresUserApproval(autoRunReadOnlyEnabled: cfg.autoRunReadOnlyPlans) {
+                    await MainActor.run { self.approvePlan(plan) }
+                } else {
+                    await self.orchestrator.proposePlan(plan)
+                }
             },
             memoryStore: memoryStore,
             memoryGuard: memoryWriteGuard,
@@ -361,6 +384,14 @@ final class ChatWindowModel: ObservableObject {
         _ = await approvalGate.addObserver { [weak self] request in
             Task { @MainActor in
                 self?.pendingApproval = request
+            }
+        }
+        _ = await orchestrator.addListener { [weak self] orchSnap in
+            Task { @MainActor in
+                guard let self else { return }
+                self.workers = orchSnap.workers
+                self.activeWorkerCount = orchSnap.activeWorkerCount
+                self.pendingPlan = orchSnap.pendingPlan
             }
         }
     }
@@ -812,6 +843,134 @@ final class ChatWindowModel: ObservableObject {
         }
     }
 
+    func cancelWorker(_ workerID: String) {
+        Task {
+            await orchestrator.cancelWorker(workerID)
+        }
+    }
+
+    func approveReadOnlyBatch(forWorker workerID: String) {
+        Task {
+            _ = await approvalGate.approveReadOnlyBatch(forWorker: workerID)
+        }
+    }
+
+    func rejectPlan() {
+        Task {
+            await orchestrator.rejectPlan()
+        }
+    }
+
+    func approvePlan(_ plan: SubtaskPlan) {
+        let cfg = parallelPreferences.currentConfig()
+        let promptContext = userPromptsInSession.last ?? ""
+        let capturedProvider = fastGUIProvider ?? LocalProviderDiscovery.discover()
+        let capturedAutoApprove = (defaultPermissionMode == .auto)
+        let capturedPerception = fastGUIPerceptionMode
+        let capturedWorkspace = workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser
+        let capturedProfile = effectiveProfile
+        let capturedOrch = orchestrator
+        let capturedGate = approvalGate
+        let capturedGUI = guiDriver
+        let capturedSink = presenceSink
+        let capturedBroker = resourceBroker
+        let capturedMemStore = memoryStore
+        let capturedMemBuilder = memoryContextBuilder
+        let capturedMemPrefs = memoryPreferences
+        Task {
+            let report = await capturedOrch.runPlan(plan, config: cfg, presenceSink: capturedSink) { spec, workerID, _ in
+                if let app = spec.assignedApps.first,
+                   let provider = capturedProvider {
+                    let wScope = WindowScopeManager(allowedAppNames: Set(spec.assignedApps), ownerWorkerID: workerID)
+                    let scopedWins = wScope.ensureAutoScopeIfEmpty()
+                    let firstWin = scopedWins.first
+                    let assigned = firstWin.flatMap { win in
+                        wScope.pidForScopedWindow(win.windowRef).flatMap { pid in
+                            AssignedWindowTarget(windowRef: win.windowRef, pid: pid, appName: win.appName, windowTitle: win.title)
+                        }
+                    }
+                    let memBlock = await capturedMemBuilder.build(MemoryContextRequest(
+                        scopes: [.global, .app],
+                        appName: app,
+                        userPrompt: spec.instruction,
+                        backendID: .fastGUI,
+                        maxBytes: MemoryContextBuilder.defaultStepAppMaxBytes,
+                        includeBuiltInSkill: true
+                    ))?.text
+                    let wExec = VerifiedActionExecutor(
+                        scope: wScope,
+                        approvalGate: capturedGate,
+                        guiDriver: capturedGUI,
+                        generationProvider: { await capturedOrch.parentGeneration },
+                        autoApproveSafeActionsProvider: { capturedAutoApprove },
+                        presenceSink: capturedSink,
+                        backendProvider: { .fastGUI },
+                        workerID: workerID,
+                        workerName: spec.title,
+                        allowedResourceClasses: spec.allowedToolClasses,
+                        resourceBroker: capturedBroker,
+                        memoryStore: capturedMemStore,
+                        memoryPreferences: capturedMemPrefs
+                    )
+                    let backend = FastGUIBackend(
+                        executor: wExec,
+                        guiDriver: capturedGUI,
+                        provider: provider,
+                        maxSteps: spec.maxSteps,
+                        presenceSink: capturedSink,
+                        memoryStore: capturedMemStore,
+                        memoryPreferences: capturedMemPrefs,
+                        enableAppPreRouter: false,
+                        perceptionMode: capturedPerception,
+                        assignedWindow: assigned,
+                        cachedMemoryBlock: memBlock,
+                        workerID: workerID
+                    )
+                    let gen = await capturedOrch.parentGeneration
+                    try await backend.start(session: AgentSessionConfig(
+                        sessionID: UUID(),
+                        generation: gen,
+                        executablePath: FastGUIBackend.sentinelExecutablePath,
+                        profile: capturedProfile,
+                        secret: "",
+                        workspaceURL: capturedWorkspace
+                    ))
+                    try await backend.send(turn: AgentTurnRequest(turnID: UUID(), generation: gen, prompt: spec.instruction))
+                    var outText = ""
+                    var failedMsg: String? = nil
+                    for await ev in backend.events {
+                        if case .terminal(let t) = ev {
+                            switch t.outcome {
+                            case .success(let final): outText = final ?? ""
+                            case .failure(_, let msg): failedMsg = msg
+                            case .cancelled: failedMsg = "Cancelled"
+                            case .uncertain(let msg): outText = msg
+                            }
+                            break
+                        }
+                    }
+                    return WorkerResult(
+                        workerID: workerID,
+                        subtaskID: spec.id,
+                        title: spec.title,
+                        status: failedMsg == nil ? .completed : .failed,
+                        assignedApps: spec.assignedApps,
+                        summary: outText,
+                        errorMessage: failedMsg
+                    )
+                }
+                return WorkerResult(workerID: workerID, subtaskID: spec.id, title: spec.title, status: .completed, assignedApps: spec.assignedApps, summary: "No matching running window for \(spec.assignedApps.joined(separator: ", ")).")
+            }
+            let synth = await SynthesisStep.synthesize(userPrompt: promptContext, results: report.results)
+            let turnID = UUID()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.transcript.append(TranscriptItem(turnID: turnID, kind: .assistant(text: synth.text, thinking: "", isIncomplete: !synth.missingOrFailedWorkers.isEmpty, receipt: nil)))
+                self.status = Localizer.string("status.completed")
+            }
+        }
+    }
+
     func decideMacApproval(approve: Bool) {
         guard let req = pendingApproval else { return }
         Task {
@@ -832,7 +991,7 @@ final class ChatWindowModel: ObservableObject {
             Task { await discoveryHook.resetSession() }
         }
         Task {
-            await coordinator.stop(clearTranscript: clear)
+            await orchestrator.stopAll(clearTranscript: clear)
         }
     }
 
@@ -1082,6 +1241,9 @@ struct ChatWindow: View {
     private var runningPillView: some View {
         let running = model.latestRunningStatus
         let isWaiting = model.pendingApproval != nil || model.pendingPermission != nil
+        let statusText = model.activeWorkerCount > 1
+            ? Localizer.format("parallel.pill.agents_working", model.activeWorkerCount)
+            : running.text
         return HStack(spacing: 8) {
             // Left slot: Glide mascot replaces close button while running (Figma 33:701)
             GlideMascotView(pose: isWaiting ? .waiting : .working, size: 28)
@@ -1104,7 +1266,7 @@ struct ChatWindow: View {
                             textColor: FJTheme.textPrimary
                         )
                     case .status:
-                        Text(running.text)
+                        Text(statusText)
                             .font(.system(size: 12))
                             .foregroundStyle(FJTheme.textSecondary)
                     }
@@ -1354,6 +1516,22 @@ struct ChatWindow: View {
                         .padding(.bottom, 6)
                 }
 
+                if !model.workers.isEmpty {
+                    WorkerListView(workers: model.workers, onCancelWorker: model.cancelWorker)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 6)
+                }
+
+                if let plan = model.pendingPlan {
+                    SubtaskPlanCard(
+                        plan: plan,
+                        onApprove: model.approvePlan,
+                        onReject: model.rejectPlan
+                    )
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 6)
+                }
+
                 if let approval = model.pendingApproval {
                     macApprovalCard(approval, compact: false)
                         .padding(.horizontal, 20)
@@ -1561,6 +1739,12 @@ struct ChatWindow: View {
                 Text(Localizer.string("mac_confirm.title"))
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(FJTheme.textPrimary)
+                if let wName = req.workerName, !wName.isEmpty {
+                    FJStatusBadge(text: wName, tone: .live)
+                }
+                if req.queuedCount > 0 {
+                    FJStatusBadge(text: Localizer.format("parallel.approval.queued_more", req.queuedCount), tone: .neutral)
+                }
                 Spacer()
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     let remaining = max(0, Int(ceil(req.expiry.timeIntervalSince(ctx.date))))
@@ -1578,6 +1762,12 @@ struct ChatWindow: View {
                     kvRow(Localizer.string("mac_confirm.element"), "\(req.elementLabel.map { "\($0) · " } ?? "")\(role)")
                 }
                 kvRow(Localizer.string("mac_confirm.action"), req.operationLabel)
+                if req.isReadOnly, let wID = req.workerID {
+                    Button(Localizer.string("parallel.approval.approve_batch")) {
+                        model.approveReadOnlyBatch(forWorker: wID)
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
             }
 
             if let exact = req.exactText {

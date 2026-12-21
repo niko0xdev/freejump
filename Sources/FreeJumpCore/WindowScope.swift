@@ -197,6 +197,8 @@ public final class WindowScopeManager: @unchecked Sendable {
     private let driver: any WindowScopeDriver
     private let limits: AXSnapshotLimits
     private let nowProvider: () -> Date
+    private let allowedAppNames: Set<String>?
+    public let ownerWorkerID: String?
 
     private var listedByRef: [String: (token: UUID, identity: NativeWindowIdentity, info: ScopedWindowInfo)] = [:]
     private var selectedRefs: [String] = []
@@ -211,18 +213,31 @@ public final class WindowScopeManager: @unchecked Sendable {
     private var latestSnapshots: [String: SnapshotRecord] = [:]
     private var refToSnapshot: [String: String] = [:]
 
-    public convenience init(limits: AXSnapshotLimits = .default) {
-        self.init(driver: LiveAXWindowDriver(), limits: limits)
+    public convenience init(
+        limits: AXSnapshotLimits = .default,
+        allowedAppNames: Set<String>? = nil,
+        ownerWorkerID: String? = nil
+    ) {
+        self.init(
+            driver: LiveAXWindowDriver(),
+            limits: limits,
+            allowedAppNames: allowedAppNames,
+            ownerWorkerID: ownerWorkerID
+        )
     }
 
     public init(
         driver: any WindowScopeDriver,
         limits: AXSnapshotLimits = .default,
-        nowProvider: @escaping () -> Date = { Date() }
+        nowProvider: @escaping () -> Date = { Date() },
+        allowedAppNames: Set<String>? = nil,
+        ownerWorkerID: String? = nil
     ) {
         self.driver = driver
         self.limits = limits
         self.nowProvider = nowProvider
+        self.allowedAppNames = allowedAppNames.map { Set($0.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }) }
+        self.ownerWorkerID = ownerWorkerID
     }
 
     public static let defaultBlockedBundleIDs: Set<String> = [
@@ -278,7 +293,15 @@ public final class WindowScopeManager: @unchecked Sendable {
         }
 
         let discovered = driver.availableWindows().filter {
-            !Self.isBlockedApp(bundleIdentifier: $0.identity.bundleIdentifier, appName: $0.identity.appName)
+            if Self.isBlockedApp(bundleIdentifier: $0.identity.bundleIdentifier, appName: $0.identity.appName) {
+                return false
+            }
+            if let allowed = allowedAppNames {
+                let nameMatch = allowed.contains($0.identity.appName.lowercased())
+                let bundleMatch = $0.identity.bundleIdentifier.map { allowed.contains($0.lowercased()) } ?? false
+                return nameMatch || bundleMatch
+            }
+            return true
         }
         // Disambiguate duplicate (appName, title) pairs so users can distinguish two identically titled windows.
         var titleCounts: [String: Int] = [:]

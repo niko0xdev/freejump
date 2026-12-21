@@ -57,6 +57,10 @@ public protocol MacGUIDriver: AnyObject, Sendable {
     var isScreenCaptureGranted: Bool { get }
     func frontmostAppInfo() -> (appName: String, bundleIdentifier: String?, windowTitle: String)
     func frontmostWindowFrame() -> CGRect?
+    func windowAppInfo(pid: pid_t, windowTitleHint: String?) -> (appName: String, bundleIdentifier: String?, windowTitle: String)
+    func windowFrame(pid: pid_t, windowTitleHint: String?) -> CGRect?
+    func windowText(pid: pid_t, windowTitleHint: String?, maxChars: Int) -> String
+    func windowElementTable(pid: pid_t, windowTitleHint: String?, limit: Int) -> ActionableElementSnapshot
     func openApp(name: String) -> VerifiedActionOutcome
     func openURL(_ url: URL, appName: String?) -> VerifiedActionOutcome
     func captureScreen(windowPID: pid_t?, maxWidth: Int) async -> Result<ScreenCaptureResult, MacGUIError>
@@ -81,6 +85,18 @@ public protocol MacGUIDriver: AnyObject, Sendable {
 
 public extension MacGUIDriver {
     func frontmostWindowFrame() -> CGRect? { nil }
+    func windowAppInfo(pid: pid_t, windowTitleHint: String?) -> (appName: String, bundleIdentifier: String?, windowTitle: String) {
+        frontmostAppInfo()
+    }
+    func windowFrame(pid: pid_t, windowTitleHint: String?) -> CGRect? {
+        frontmostWindowFrame()
+    }
+    func windowText(pid: pid_t, windowTitleHint: String?, maxChars: Int = 2400) -> String {
+        frontmostWindowText(maxChars: maxChars)
+    }
+    func windowElementTable(pid: pid_t, windowTitleHint: String?, limit: Int = 120) -> ActionableElementSnapshot {
+        frontmostElementTable(limit: limit)
+    }
     func drag(x1: Double, y1: Double, x2: Double, y2: Double) -> VerifiedActionOutcome {
         .refused(reason: "Drag not supported by driver.")
     }
@@ -798,8 +814,86 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     }
 
     public func frontmostWindowText(maxChars: Int = 2400) -> String {
-        guard isAccessibilityTrusted, maxChars > 0 else { return "" }
         guard let app = NSWorkspace.shared.frontmostApplication else { return "" }
+        return extractWindowText(app: app, windowTitleHint: nil, maxChars: maxChars)
+    }
+
+    public func windowAppInfo(pid: pid_t, windowTitleHint: String?) -> (appName: String, bundleIdentifier: String?, windowTitle: String) {
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
+            return ("", nil, "")
+        }
+        let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
+        let bundleID = app.bundleIdentifier
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleID, appName: appName) || pid == ProcessInfo.processInfo.processIdentifier {
+            return (appName, bundleID, "")
+        }
+        var title = windowTitleHint ?? ""
+        if isAccessibilityTrusted {
+            let root = AXUIElementCreateApplication(pid)
+            _ = AXUIElementSetMessagingTimeout(root, 0.15)
+            if let win = resolveWindowElement(for: root, titleHint: windowTitleHint) {
+                var titleRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleRef) == .success,
+                   let str = titleRef as? String {
+                    title = str
+                }
+            }
+        }
+        return (appName, bundleID, title)
+    }
+
+    public func windowFrame(pid: pid_t, windowTitleHint: String?) -> CGRect? {
+        guard isAccessibilityTrusted,
+              let app = NSRunningApplication(processIdentifier: pid),
+              !app.isTerminated else {
+            return nil
+        }
+        let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) || pid == ProcessInfo.processInfo.processIdentifier {
+            return nil
+        }
+        let root = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(root, 0.15)
+        guard let window = resolveWindowElement(for: root, titleHint: windowTitleHint) else { return nil }
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posObj = posRef,
+              let sizeObj = sizeRef,
+              let rect = extractRect(posObj: posObj as AnyObject, sizeObj: sizeObj as AnyObject),
+              rect.width >= 20, rect.height >= 20 else {
+            return nil
+        }
+        return rect
+    }
+
+    public func windowText(pid: pid_t, windowTitleHint: String?, maxChars: Int = 2400) -> String {
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return "" }
+        return extractWindowText(app: app, windowTitleHint: windowTitleHint, maxChars: maxChars)
+    }
+
+    private func resolveWindowElement(for root: AXUIElement, titleHint: String?) -> AXUIElement? {
+        if let hint = titleHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty {
+            var winsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &winsRef) == .success,
+               let wins = winsRef as? [AXUIElement] {
+                for w in wins {
+                    var tRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &tRef) == .success,
+                       let t = tRef as? String,
+                       t.localizedCaseInsensitiveContains(hint) {
+                        return w
+                    }
+                }
+                if let first = wins.first { return first }
+            }
+        }
+        return primaryWindow(for: root)
+    }
+
+    private func extractWindowText(app: NSRunningApplication, windowTitleHint: String?, maxChars: Int) -> String {
+        guard isAccessibilityTrusted, maxChars > 0 else { return "" }
         let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
         if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
             return ""
@@ -811,7 +905,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         _ = AXUIElementSetMessagingTimeout(root, 0.2)
         enableWebAccessibility(for: root)
 
-        guard let window = primaryWindow(for: root) else { return "" }
+        guard let window = resolveWindowElement(for: root, titleHint: windowTitleHint) else { return "" }
 
         // BFS up to 200 nodes to locate AXWebArea in browsers.
         var bfsQueue: [AXUIElement] = [window]
@@ -1242,11 +1336,22 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     }
 
     public func frontmostElementTable(limit: Int = 120) -> ActionableElementSnapshot {
-        guard isAccessibilityTrusted, limit > 0 else {
+        guard let app = NSWorkspace.shared.frontmostApplication else {
             clearElementCache()
             return ActionableElementSnapshot(appName: "", windowTitle: "", elements: [], truncated: false)
         }
-        guard let app = NSWorkspace.shared.frontmostApplication else {
+        return extractElementTable(app: app, windowTitleHint: nil, limit: limit)
+    }
+
+    public func windowElementTable(pid: pid_t, windowTitleHint: String?, limit: Int = 120) -> ActionableElementSnapshot {
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
+            return ActionableElementSnapshot(appName: "", windowTitle: "", elements: [], truncated: false)
+        }
+        return extractElementTable(app: app, windowTitleHint: windowTitleHint, limit: limit)
+    }
+
+    private func extractElementTable(app: NSRunningApplication, windowTitleHint: String?, limit: Int) -> ActionableElementSnapshot {
+        guard isAccessibilityTrusted, limit > 0 else {
             clearElementCache()
             return ActionableElementSnapshot(appName: "", windowTitle: "", elements: [], truncated: false)
         }
@@ -1261,7 +1366,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         _ = AXUIElementSetMessagingTimeout(root, 0.25)
         enableWebAccessibility(for: root)
 
-        guard let window = primaryWindow(for: root) else {
+        guard let window = resolveWindowElement(for: root, titleHint: windowTitleHint) else {
             clearElementCache()
             return ActionableElementSnapshot(appName: appName, windowTitle: "", elements: [], truncated: false)
         }

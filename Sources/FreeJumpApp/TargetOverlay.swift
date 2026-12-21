@@ -50,12 +50,13 @@ final class TargetOverlayController {
 
     @MainActor
     private final class ScreenOverlayState: ObservableObject {
-        struct LocalHighlight: Equatable {
+        struct LocalHighlight: Identifiable, Equatable {
             let id: UInt64
             let rect: CGRect
             let phase: AgentPresencePhase
             let label: String
             let labelOrigin: CGPoint
+            let colorIndex: Int?
         }
 
         struct LocalCursor: Equatable {
@@ -94,7 +95,7 @@ final class TargetOverlayController {
         }
 
         @Published var screenSize: CGSize
-        @Published var highlight: LocalHighlight?
+        @Published var highlights: [LocalHighlight] = []
         @Published var cursor: LocalCursor?
         @Published var reduceMotion: Bool = false
         @Published var increaseContrast: Bool = false
@@ -108,11 +109,11 @@ final class TargetOverlayController {
         }
 
         var hasContent: Bool {
-            highlight != nil || cursor != nil || !boxes.isEmpty || !arrows.isEmpty || !steps.isEmpty || !labels.isEmpty
+            !highlights.isEmpty || cursor != nil || !boxes.isEmpty || !arrows.isEmpty || !steps.isEmpty || !labels.isEmpty
         }
 
         func clearPresence() {
-            highlight = nil
+            highlights.removeAll()
             cursor = nil
         }
 
@@ -197,7 +198,17 @@ final class TargetOverlayController {
         @State private var sweepProgress: CGFloat = -0.35
         @State private var shakeOffset: CGFloat = 0
 
+        private static let workerPalette: [Color] = [
+            Color(red: 0.878, green: 0.706, blue: 0.353),
+            Color(red: 0.22, green: 0.74, blue: 0.97),
+            Color(red: 0.34, green: 0.80, blue: 0.56),
+            Color(red: 0.78, green: 0.52, blue: 0.96),
+        ]
+
         private var accentColor: Color {
+            if let idx = highlight.colorIndex, highlight.phase != .awaitingApproval && highlight.phase != .failed {
+                return Self.workerPalette[abs(idx) % Self.workerPalette.count]
+            }
             switch highlight.phase {
             case .awaitingApproval:
                 return Color(red: 0.96, green: 0.62, blue: 0.04) // Amber
@@ -461,7 +472,7 @@ final class TargetOverlayController {
                         )
                 }
 
-                if let highlight = state.highlight {
+                ForEach(state.highlights) { highlight in
                     HighlightFrameView(
                         highlight: highlight,
                         reduceMotion: state.reduceMotion,
@@ -490,6 +501,7 @@ final class TargetOverlayController {
     private var localPointerMonitor: Any?
 
     private var fence = AgentPresenceGenerationFence()
+    private var highlightTracker = MultiAgentHighlightTracker(maxSimultaneousHighlights: 3)
     private var activeEvent: AgentPresenceEvent?
     private var lastCursorQuartzPoint: AgentPresencePoint?
     private var cursorTrailQuartzPoints: [AgentPresencePoint] = []
@@ -551,6 +563,7 @@ final class TargetOverlayController {
         guideDismissTask?.cancel()
         guideDismissTask = nil
         activeEvent = nil
+        highlightTracker.clearAll()
         userTookOverPointer = false
         cursorTrailQuartzPoints.removeAll()
         guideAnnotations.removeAll()
@@ -608,6 +621,7 @@ final class TargetOverlayController {
         }
 
         activeEvent = event
+        highlightTracker.ingest(event)
         syncPanels()
         reprojectAll()
 
@@ -682,6 +696,7 @@ final class TargetOverlayController {
         clearPresenceTask?.cancel()
         clearPresenceTask = nil
         activeEvent = nil
+        highlightTracker.clearAll()
         userTookOverPointer = false
         cursorTrailQuartzPoints.removeAll()
         stopPointerTakeoverMonitors()
@@ -871,29 +886,37 @@ final class TargetOverlayController {
             }
         }
 
-        // 2. Project active presence highlight & virtual cursor.
-        if let event = activeEvent {
-            // Component or window highlight frame.
+        // 2. Project active presence highlights (capped at 3) & virtual cursor (lease holder only).
+        for event in highlightTracker.visibleHighlights() {
             if let rect = event.targetRect, rect.isValid {
+                let displayLabel: String
+                if let wName = event.workerName, !wName.isEmpty {
+                    displayLabel = PresenceLabelSanitiser.sanitizeRaw("\(wName) · \(event.label)")
+                } else {
+                    displayLabel = event.label
+                }
                 for mapped in DisplayCoordinateMapper.mapRect(rect, displays: descriptors) {
                     guard let entry = panelsByDisplayID[mapped.displayID] else { continue }
                     let r = mapped.localRect
-                    let approxWidth = max(68.0, min(280.0, Double(event.label.count) * 7.2 + 22.0))
+                    let approxWidth = max(68.0, min(280.0, Double(displayLabel.count) * 7.2 + 22.0))
                     let placement = DisplayCoordinateMapper.clampLabel(
                         for: r,
                         labelSize: (width: approxWidth, height: 24.0),
                         displaySize: (width: Double(entry.state.screenSize.width), height: Double(entry.state.screenSize.height))
                     )
-                    entry.state.highlight = ScreenOverlayState.LocalHighlight(
+                    entry.state.highlights.append(ScreenOverlayState.LocalHighlight(
                         id: event.sequence,
                         rect: CGRect(x: r.x, y: r.y, width: r.width, height: r.height),
                         phase: event.phase,
-                        label: event.label,
-                        labelOrigin: CGPoint(x: placement.origin.x, y: placement.origin.y)
-                    )
+                        label: displayLabel,
+                        labelOrigin: CGPoint(x: placement.origin.x, y: placement.origin.y),
+                        colorIndex: event.workerColorIndex
+                    ))
                 }
             }
+        }
 
+        if let event = highlightTracker.pointerEvent() ?? activeEvent, event.holdsForegroundLease {
             // Virtual agent cursor (only in `.cursorAndHighlight` mode and not hidden by human pointer takeover).
             if mode == .cursorAndHighlight && !userTookOverPointer {
                 let targetQuartzPoint: AgentPresencePoint?

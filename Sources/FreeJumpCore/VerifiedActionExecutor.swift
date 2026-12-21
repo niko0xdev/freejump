@@ -42,6 +42,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
     private let presenceSink: (any AgentPresenceSink)?
     private let backendProvider: @Sendable () -> AgentPresenceBackend
     private let preActionLeadDelayProvider: @Sendable (_ isPointerTool: Bool) -> UInt64
+    private let workerID: String?
+    private let workerName: String?
+    private let workerColorIndex: Int?
+    private let allowedResourceClasses: Set<ToolResourceClass>?
+    private let resourceBroker: ResourceBroker?
+    private let onPlanProposed: (@Sendable (SubtaskPlan) async -> Void)?
     private let memoryStore: SharedMemoryStore?
     private let memoryGuard: MemoryWriteGuard?
     private let memoryBuilder: MemoryContextBuilder?
@@ -57,6 +63,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         presenceSink: (any AgentPresenceSink)? = nil,
         backendProvider: @escaping @Sendable () -> AgentPresenceBackend = { .local },
         preActionLeadDelayProvider: @escaping @Sendable (_ isPointerTool: Bool) -> UInt64 = { _ in 0 },
+        workerID: String? = nil,
+        workerName: String? = nil,
+        workerColorIndex: Int? = nil,
+        allowedResourceClasses: Set<ToolResourceClass>? = nil,
+        resourceBroker: ResourceBroker? = nil,
+        onPlanProposed: (@Sendable (SubtaskPlan) async -> Void)? = nil,
         memoryStore: SharedMemoryStore? = nil,
         memoryGuard: MemoryWriteGuard? = nil,
         memoryBuilder: MemoryContextBuilder? = nil,
@@ -71,6 +83,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         self.presenceSink = presenceSink
         self.backendProvider = backendProvider
         self.preActionLeadDelayProvider = preActionLeadDelayProvider
+        self.workerID = workerID
+        self.workerName = workerName
+        self.workerColorIndex = workerColorIndex
+        self.allowedResourceClasses = allowedResourceClasses
+        self.resourceBroker = resourceBroker
+        self.onPlanProposed = onPlanProposed
         self.memoryStore = memoryStore
         self.memoryPreferences = memoryPreferences
         if let memoryStore {
@@ -115,6 +133,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         let safeRect = suppressed ? nil : targetRect?.clamped()
         let safePoint = suppressed ? nil : (point ?? safeRect?.center)
 
+        var holdsFG = (workerID == nil)
+        if let workerID, let resourceBroker {
+            holdsFG = (await resourceBroker.currentForegroundHolder() == workerID)
+        }
+
         presenceSink.emit(AgentPresenceEvent(
             generation: generation,
             phase: phase,
@@ -123,7 +146,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             label: safeLabel,
             toolKind: toolKind,
             backend: backendProvider(),
-            appName: appName
+            appName: appName,
+            workerID: workerID,
+            workerName: workerName,
+            workerColorIndex: workerColorIndex,
+            holdsForegroundLease: holdsFG
         ))
     }
 
@@ -205,7 +232,10 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             elementRole: elementRole,
             elementLabel: elementLabel,
             operationLabel: operationLabel,
-            exactText: exactText
+            exactText: exactText,
+            workerID: workerID,
+            workerName: workerName,
+            isReadOnly: !call.name.isMutating && call.name.resourceClass != .foreground
         )
         if decision != .approved {
             let reasonLabel: String
@@ -238,6 +268,15 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             return (true, ["status": "refused", "error": error.rawValue, "message": "Tool call rejected by contract validator."])
         } catch {
             return (true, ["status": "refused", "error": "invalid_arguments", "message": "Invalid tool arguments."])
+        }
+
+        // Enforce per-worker tool resource class allow-list.
+        if let allowedResourceClasses, !allowedResourceClasses.contains(call.name.resourceClass) {
+            return (true, [
+                "status": "refused",
+                "error": "tool_not_allowed_for_worker",
+                "message": "Tool '\(call.name.rawValue)' (\(call.name.resourceClass.rawValue)) is outside this worker's allow-list."
+            ])
         }
 
         switch call {
@@ -1410,6 +1449,58 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     bundleIdentifier: targetBundle
                 )
                 return (true, ["status": "refused", "error": reason.rawValue, "message": "Memory entry rejected (\(reason.rawValue))."])
+            }
+
+        case .spawnSubtask(let planJSON):
+            let startGen = await generationProvider()
+            await emitPresence(
+                generation: startGen,
+                phase: .thinking,
+                label: "Planning subtasks",
+                toolKind: MacToolName.spawnSubtask.rawValue
+            )
+            do {
+                let plan = try SubtaskPlanValidator.parseAndValidate(json: planJSON)
+                if let onPlanProposed {
+                    await onPlanProposed(plan)
+                }
+                await emitPresence(
+                    generation: startGen,
+                    phase: .done,
+                    label: "Proposed \(plan.subtasks.count) subtasks",
+                    toolKind: MacToolName.spawnSubtask.rawValue
+                )
+                return (false, [
+                    "status": "ok",
+                    "plan_id": plan.planID,
+                    "subtask_count": plan.subtasks.count,
+                    "is_read_only": plan.isReadOnly,
+                    "message": "Validated subtask plan with \(plan.subtasks.count) subtask(s)."
+                ])
+            } catch let err as SubtaskPlanValidationError {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Plan rejected",
+                    toolKind: MacToolName.spawnSubtask.rawValue
+                )
+                return (true, [
+                    "status": "refused",
+                    "error": err.rawValue,
+                    "message": "Subtask plan rejected (\(err.rawValue))."
+                ])
+            } catch {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Plan rejected",
+                    toolKind: MacToolName.spawnSubtask.rawValue
+                )
+                return (true, [
+                    "status": "refused",
+                    "error": "invalid_plan_json",
+                    "message": "Could not parse subtask plan JSON."
+                ])
             }
         }
     }
