@@ -323,12 +323,19 @@ public protocol AgentBackend: Actor {
     nonisolated var kind: AgentKind { get }
     nonisolated var capabilities: AgentCapabilities { get }
     nonisolated var events: AsyncStream<AgentEvent> { get }
+    nonisolated var presenceBackend: AgentPresenceBackend { get }
 
     func probe() async -> AgentProbeResult
     func start(session: AgentSessionConfig) async throws
     func send(turn: AgentTurnRequest) async throws
     func respondToPermission(requestID: String, allow: Bool) async throws
     func cancel() async
+}
+
+public extension AgentBackend {
+    nonisolated var presenceBackend: AgentPresenceBackend {
+        AgentPresenceBackend(agentKind: kind)
+    }
 }
 
 public enum AgentBackendError: Error, Equatable, Sendable {

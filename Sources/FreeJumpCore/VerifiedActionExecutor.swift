@@ -31,14 +31,17 @@ public enum VerifiedActionOutcome: Equatable, Sendable {
 
 /// Orchestrates strict contract validation, scope resolution, native one-use approval
 /// (or Smart Auto-Approval for non-sensitive actions when PermissionMode == .auto),
-/// pre-dispatch revalidation, and verified AX / native GUI execution with zero automatic retries.
+/// pre-dispatch revalidation, typed presence emission, and verified AX / native GUI
+/// execution with zero automatic retries.
 public final class VerifiedActionExecutor: @unchecked Sendable {
     private let scope: WindowScopeManager
     private let approvalGate: ApprovalGate
     private let guiDriver: any MacGUIDriver
     private let generationProvider: @Sendable () async -> UInt64
     private let autoApproveSafeActionsProvider: @Sendable () async -> Bool
-    private let onVisualFeedback: (@Sendable (_ point: (Double, Double)?, _ label: String) -> Void)?
+    private let presenceSink: (any AgentPresenceSink)?
+    private let backendProvider: @Sendable () -> AgentPresenceBackend
+    private let preActionLeadDelayProvider: @Sendable (_ isPointerTool: Bool) -> UInt64
     private let memoryStore: SharedMemoryStore?
     private let memoryGuard: MemoryWriteGuard?
     private let memoryBuilder: MemoryContextBuilder?
@@ -51,7 +54,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         guiDriver: any MacGUIDriver = LiveMacGUIDriver(),
         generationProvider: @escaping @Sendable () async -> UInt64,
         autoApproveSafeActionsProvider: @escaping @Sendable () async -> Bool = { false },
-        onVisualFeedback: (@Sendable (_ point: (Double, Double)?, _ label: String) -> Void)? = nil,
+        presenceSink: (any AgentPresenceSink)? = nil,
+        backendProvider: @escaping @Sendable () -> AgentPresenceBackend = { .local },
+        preActionLeadDelayProvider: @escaping @Sendable (_ isPointerTool: Bool) -> UInt64 = { _ in 0 },
         memoryStore: SharedMemoryStore? = nil,
         memoryGuard: MemoryWriteGuard? = nil,
         memoryBuilder: MemoryContextBuilder? = nil,
@@ -63,7 +68,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         self.guiDriver = guiDriver
         self.generationProvider = generationProvider
         self.autoApproveSafeActionsProvider = autoApproveSafeActionsProvider
-        self.onVisualFeedback = onVisualFeedback
+        self.presenceSink = presenceSink
+        self.backendProvider = backendProvider
+        self.preActionLeadDelayProvider = preActionLeadDelayProvider
         self.memoryStore = memoryStore
         self.memoryPreferences = memoryPreferences
         if let memoryStore {
@@ -76,6 +83,66 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             self.memoryBuilder = memoryBuilder
             self.discoveryHook = discoveryHook
         }
+    }
+
+    private func emitPresence(
+        generation: UInt64,
+        phase: AgentPresencePhase,
+        point: AgentPresencePoint? = nil,
+        targetRect: AgentPresenceRect? = nil,
+        label: String,
+        toolKind: String,
+        appName: String? = nil,
+        bundleIdentifier: String? = nil,
+        isSecureField: Bool = false
+    ) async {
+        guard let presenceSink else { return }
+        guard await generationProvider() == generation else { return }
+
+        let suppressed = PresenceLabelSanitiser.shouldSuppressTargetRect(
+            bundleIdentifier: bundleIdentifier,
+            appName: appName,
+            isSecureField: isSecureField
+        )
+        let safeLabel: String
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleIdentifier, appName: appName ?? "") {
+            safeLabel = PresenceLabelSanitiser.protectedAppLabel
+        } else if isSecureField {
+            safeLabel = PresenceLabelSanitiser.secureFieldLabel
+        } else {
+            safeLabel = PresenceLabelSanitiser.sanitizeRaw(label)
+        }
+        let safeRect = suppressed ? nil : targetRect?.clamped()
+        let safePoint = suppressed ? nil : (point ?? safeRect?.center)
+
+        presenceSink.emit(AgentPresenceEvent(
+            generation: generation,
+            phase: phase,
+            point: safePoint,
+            targetRect: safeRect,
+            label: safeLabel,
+            toolKind: toolKind,
+            backend: backendProvider(),
+            appName: appName
+        ))
+    }
+
+    private func frontmostPresenceRect() -> AgentPresenceRect? {
+        guard let cg = guiDriver.frontmostWindowFrame() else { return nil }
+        return AgentPresenceRect(
+            x: Double(cg.origin.x),
+            y: Double(cg.origin.y),
+            width: Double(cg.size.width),
+            height: Double(cg.size.height)
+        ).clamped()
+    }
+
+    private func leadBeforePointerActionIfNeeded(generation: UInt64, isPointerTool: Bool) async -> Bool {
+        let delayNS = preActionLeadDelayProvider(isPointerTool)
+        if delayNS > 0 {
+            try? await Task.sleep(nanoseconds: delayNS)
+        }
+        return await generationProvider() == generation
     }
 
     private func attachDiscoveryHintIfNeeded(
@@ -101,7 +168,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         elementLabel: String? = nil,
         dialogContext: String? = nil,
         operationLabel: String,
-        exactText: String? = nil
+        exactText: String? = nil,
+        presencePoint: AgentPresencePoint? = nil,
+        presenceRect: AgentPresenceRect? = nil,
+        presenceLabel: String,
+        toolKind: String,
+        bundleIdentifier: String? = nil,
+        isSecureField: Bool = false
     ) async -> MacApprovalDecision {
         let autoAllowed = (await autoApproveSafeActionsProvider())
             && !MacToolContractValidator.isSensitiveAction(call: call, elementLabel: elementLabel, dialogContext: dialogContext)
@@ -111,7 +184,20 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             }
             return .approved
         }
-        return await approvalGate.requestApproval(
+
+        await emitPresence(
+            generation: startGen,
+            phase: .awaitingApproval,
+            point: presencePoint,
+            targetRect: presenceRect,
+            label: presenceLabel,
+            toolKind: toolKind,
+            appName: appName.isEmpty ? nil : appName,
+            bundleIdentifier: bundleIdentifier,
+            isSecureField: isSecureField
+        )
+
+        let decision = await approvalGate.requestApproval(
             generation: startGen,
             call: call,
             appName: appName,
@@ -121,6 +207,27 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             operationLabel: operationLabel,
             exactText: exactText
         )
+        if decision != .approved {
+            let reasonLabel: String
+            switch decision {
+            case .denied: reasonLabel = "Denied"
+            case .timedOut: reasonLabel = "Approval expired"
+            case .invalidated: reasonLabel = "Cancelled"
+            case .approved: reasonLabel = ""
+            }
+            await emitPresence(
+                generation: startGen,
+                phase: .failed,
+                point: presencePoint,
+                targetRect: presenceRect,
+                label: reasonLabel,
+                toolKind: toolKind,
+                appName: appName.isEmpty ? nil : appName,
+                bundleIdentifier: bundleIdentifier,
+                isSecureField: isSecureField
+            )
+        }
+        return decision
     }
 
     public func executeTool(name: String, arguments: [String: Any]) async -> (isError: Bool, payload: [String: Any]) {
@@ -135,16 +242,52 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
 
         switch call {
         case .listScopedWindows:
+            let startGen = await generationProvider()
+            await emitPresence(
+                generation: startGen,
+                phase: .looking,
+                label: "Listing windows",
+                toolKind: MacToolName.listScopedWindows.rawValue
+            )
             guard scope.isTrusted else {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Accessibility required",
+                    toolKind: MacToolName.listScopedWindows.rawValue
+                )
                 return (true, ["status": "refused", "error": WindowScopeError.accessibilityDenied.rawValue, "message": "Accessibility permission is not granted for FreeJump.app."])
             }
             let windows = scope.ensureAutoScopeIfEmpty()
             let list = windows.map { w in
                 ["window_ref": w.windowRef, "app_name": w.appName, "title": w.title]
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .done,
+                label: "Listed windows",
+                toolKind: MacToolName.listScopedWindows.rawValue
+            )
             return (false, ["status": "ok", "windows": list])
 
         case .readWindow(let windowRef):
+            let startGen = await generationProvider()
+            let targetRect = scope.windowFrame(windowRef: windowRef)
+            let resolvedInfo = try? scope.resolveWindow(windowRef: windowRef)
+            let lookLabel = PresenceLabelSanitiser.label(
+                actionVerb: "Reading",
+                appName: resolvedInfo?.info.appName,
+                bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
+            )
+            await emitPresence(
+                generation: startGen,
+                phase: .looking,
+                targetRect: targetRect,
+                label: lookLabel.isEmpty ? "Reading window" : lookLabel,
+                toolKind: MacToolName.readWindow.rawValue,
+                appName: resolvedInfo?.info.appName,
+                bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
+            )
             do {
                 let snapshot = try scope.readWindow(windowRef: windowRef)
                 let nodes: [[String: Any]] = snapshot.nodes.map { node in
@@ -171,11 +314,41 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     "truncated": snapshot.truncated,
                     "nodes": nodes
                 ])
+                let doneLabel = PresenceLabelSanitiser.label(
+                    actionVerb: "Read",
+                    appName: snapshot.appName,
+                    bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
+                )
+                await emitPresence(
+                    generation: startGen,
+                    phase: .done,
+                    targetRect: targetRect,
+                    label: doneLabel.isEmpty ? "Read window" : doneLabel,
+                    toolKind: MacToolName.readWindow.rawValue,
+                    appName: snapshot.appName,
+                    bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
+                )
                 let front = guiDriver.frontmostAppInfo()
                 return await attachDiscoveryHintIfNeeded(to: result, appName: snapshot.appName, bundleIdentifier: front.appName == snapshot.appName ? front.bundleIdentifier : nil)
             } catch let error as WindowScopeError {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    targetRect: targetRect,
+                    label: "Read failed",
+                    toolKind: MacToolName.readWindow.rawValue,
+                    appName: resolvedInfo?.info.appName,
+                    bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
+                )
                 return (true, ["status": "refused", "error": error.rawValue, "message": "Could not read window: \(error.rawValue)."])
             } catch {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    targetRect: targetRect,
+                    label: "Read failed",
+                    toolKind: MacToolName.readWindow.rawValue
+                )
                 return (true, ["status": "refused", "error": "snapshot_unavailable", "message": "Could not read window."])
             }
 
@@ -185,17 +358,38 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             do {
                 initialTarget = try scope.resolveWindow(windowRef: windowRef)
             } catch let error as WindowScopeError {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Window unavailable",
+                    toolKind: MacToolName.focusWindow.rawValue
+                )
                 return (true, ["status": "refused", "error": error.rawValue, "message": "Window is not valid for focus: \(error.rawValue)."])
             } catch {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Window unavailable",
+                    toolKind: MacToolName.focusWindow.rawValue
+                )
                 return (true, ["status": "refused", "error": "window_not_in_scope", "message": "Window is not in scope."])
             }
 
+            let actionLabel = PresenceLabelSanitiser.label(
+                actionVerb: "Focus",
+                appName: initialTarget.info.appName,
+                bundleIdentifier: initialTarget.identity.bundleIdentifier
+            )
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: initialTarget.info.appName,
                 windowTitle: initialTarget.info.title,
-                operationLabel: "Focus window"
+                operationLabel: "Focus window",
+                presenceRect: initialTarget.windowFrame,
+                presenceLabel: actionLabel,
+                toolKind: MacToolName.focusWindow.rawValue,
+                bundleIdentifier: initialTarget.identity.bundleIdentifier
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -204,9 +398,35 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             guard let finalTarget = try? scope.resolveWindow(windowRef: windowRef) else {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Window changed",
+                    toolKind: MacToolName.focusWindow.rawValue,
+                    appName: initialTarget.info.appName,
+                    bundleIdentifier: initialTarget.identity.bundleIdentifier
+                )
                 return (true, ["status": "refused", "error": "window_closed_or_changed", "message": "Window changed before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                targetRect: finalTarget.windowFrame,
+                label: actionLabel,
+                toolKind: MacToolName.focusWindow.rawValue,
+                appName: finalTarget.info.appName,
+                bundleIdentifier: finalTarget.identity.bundleIdentifier
+            )
             let outcome = scope.executeFocusWindow(target: finalTarget)
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                targetRect: finalTarget.windowFrame,
+                label: outcome.isError ? "Focus failed" : actionLabel,
+                toolKind: MacToolName.focusWindow.rawValue,
+                appName: finalTarget.info.appName,
+                bundleIdentifier: finalTarget.identity.bundleIdentifier
+            )
             return await attachDiscoveryHintIfNeeded(
                 to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
                 appName: finalTarget.info.appName,
@@ -219,11 +439,33 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             do {
                 initialTarget = try scope.resolveElement(elementRef: elementRef, requireNonSecure: true)
             } catch let error as WindowScopeError {
+                let isSec = (error == .secureFieldForbidden)
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: isSec ? PresenceLabelSanitiser.secureFieldLabel : "Element unavailable",
+                    toolKind: MacToolName.press.rawValue,
+                    isSecureField: isSec
+                )
                 return (true, ["status": "refused", "error": error.rawValue, "message": "Element is not valid for press: \(error.rawValue)."])
             } catch {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Element unavailable",
+                    toolKind: MacToolName.press.rawValue
+                )
                 return (true, ["status": "refused", "error": "stale_element_ref", "message": "Element ref is invalid or expired."])
             }
 
+            let actionLabel = PresenceLabelSanitiser.label(
+                actionVerb: "Press",
+                role: initialTarget.node.role,
+                title: initialTarget.node.label,
+                appName: initialTarget.window.info.appName,
+                bundleIdentifier: initialTarget.window.identity.bundleIdentifier,
+                isSecureField: initialTarget.node.isSecure
+            )
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
@@ -231,7 +473,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 windowTitle: initialTarget.window.info.title,
                 elementRole: initialTarget.node.role,
                 elementLabel: initialTarget.node.label,
-                operationLabel: "Press"
+                operationLabel: "Press",
+                presencePoint: initialTarget.node.frame?.center,
+                presenceRect: initialTarget.node.frame,
+                presenceLabel: actionLabel,
+                toolKind: MacToolName.press.rawValue,
+                bundleIdentifier: initialTarget.window.identity.bundleIdentifier,
+                isSecureField: initialTarget.node.isSecure
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -240,9 +488,39 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             guard let finalTarget = try? scope.resolveElement(elementRef: elementRef, requireNonSecure: true) else {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Target changed",
+                    toolKind: MacToolName.press.rawValue,
+                    appName: initialTarget.window.info.appName,
+                    bundleIdentifier: initialTarget.window.identity.bundleIdentifier
+                )
                 return (true, ["status": "refused", "error": "stale_element_ref", "message": "Target changed or expired before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                point: finalTarget.node.frame?.center,
+                targetRect: finalTarget.node.frame,
+                label: actionLabel,
+                toolKind: MacToolName.press.rawValue,
+                appName: finalTarget.window.info.appName,
+                bundleIdentifier: finalTarget.window.identity.bundleIdentifier,
+                isSecureField: finalTarget.node.isSecure
+            )
             let outcome = scope.executePress(target: finalTarget)
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                point: finalTarget.node.frame?.center,
+                targetRect: finalTarget.node.frame,
+                label: outcome.isError ? "Press failed" : actionLabel,
+                toolKind: MacToolName.press.rawValue,
+                appName: finalTarget.window.info.appName,
+                bundleIdentifier: finalTarget.window.identity.bundleIdentifier,
+                isSecureField: finalTarget.node.isSecure
+            )
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
 
         case .setValue(let elementRef, let text):
@@ -254,11 +532,34 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             do {
                 initialTarget = try scope.resolveElement(elementRef: elementRef, requireNonSecure: true)
             } catch let error as WindowScopeError {
+                let isSec = (error == .secureFieldForbidden)
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: isSec ? PresenceLabelSanitiser.secureFieldLabel : "Field unavailable",
+                    toolKind: MacToolName.setValue.rawValue,
+                    isSecureField: isSec
+                )
                 return (true, ["status": "refused", "error": error.rawValue, "message": "Element is not valid for set_value: \(error.rawValue)."])
             } catch {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Field unavailable",
+                    toolKind: MacToolName.setValue.rawValue
+                )
                 return (true, ["status": "refused", "error": "stale_element_ref", "message": "Element ref is invalid or expired."])
             }
 
+            // NEVER pass typed text or field value into presence labels.
+            let actionLabel = PresenceLabelSanitiser.label(
+                actionVerb: "Typing in",
+                role: initialTarget.node.role,
+                title: initialTarget.node.label,
+                appName: initialTarget.window.info.appName,
+                bundleIdentifier: initialTarget.window.identity.bundleIdentifier,
+                isSecureField: initialTarget.node.isSecure
+            )
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
@@ -267,7 +568,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 elementRole: initialTarget.node.role,
                 elementLabel: initialTarget.node.label,
                 operationLabel: "Set value",
-                exactText: text
+                exactText: text,
+                presencePoint: initialTarget.node.frame?.center,
+                presenceRect: initialTarget.node.frame,
+                presenceLabel: actionLabel,
+                toolKind: MacToolName.setValue.rawValue,
+                bundleIdentifier: initialTarget.window.identity.bundleIdentifier,
+                isSecureField: initialTarget.node.isSecure
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -276,22 +583,63 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             guard let finalTarget = try? scope.resolveElement(elementRef: elementRef, requireNonSecure: true) else {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Target changed",
+                    toolKind: MacToolName.setValue.rawValue,
+                    appName: initialTarget.window.info.appName,
+                    bundleIdentifier: initialTarget.window.identity.bundleIdentifier
+                )
                 return (true, ["status": "refused", "error": "stale_element_ref", "message": "Target changed or expired before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                point: finalTarget.node.frame?.center,
+                targetRect: finalTarget.node.frame,
+                label: actionLabel,
+                toolKind: MacToolName.setValue.rawValue,
+                appName: finalTarget.window.info.appName,
+                bundleIdentifier: finalTarget.window.identity.bundleIdentifier,
+                isSecureField: finalTarget.node.isSecure
+            )
             let outcome = scope.executeSetValue(target: finalTarget, text: text)
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                point: finalTarget.node.frame?.center,
+                targetRect: finalTarget.node.frame,
+                label: outcome.isError ? "Edit failed" : actionLabel,
+                toolKind: MacToolName.setValue.rawValue,
+                appName: finalTarget.window.info.appName,
+                bundleIdentifier: finalTarget.window.identity.bundleIdentifier,
+                isSecureField: finalTarget.node.isSecure
+            )
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
 
         case .openApp(let appName):
             if WindowScopeManager.isBlockedApp(bundleIdentifier: nil, appName: appName) {
+                let startGen = await generationProvider()
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: PresenceLabelSanitiser.protectedAppLabel,
+                    toolKind: MacToolName.openApp.rawValue,
+                    appName: appName
+                )
                 return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to open blocked password manager app."])
             }
             let startGen = await generationProvider()
+            let actionLabel = PresenceLabelSanitiser.label(actionVerb: "Opening", appName: appName)
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: appName,
                 windowTitle: "",
-                operationLabel: "Open app"
+                operationLabel: "Open app",
+                presenceLabel: actionLabel,
+                toolKind: MacToolName.openApp.rawValue
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -299,10 +647,26 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard await generationProvider() == startGen else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                label: actionLabel,
+                toolKind: MacToolName.openApp.rawValue,
+                appName: appName
+            )
             let outcome = guiDriver.openApp(name: appName)
-            if !outcome.isError { onVisualFeedback?(nil, "Open \(appName)") }
             let front = guiDriver.frontmostAppInfo()
+            let winRect = outcome.isError ? nil : frontmostPresenceRect()
             let hintApp = front.appName.isEmpty ? appName : front.appName
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                targetRect: winRect,
+                label: outcome.isError ? "Open failed" : PresenceLabelSanitiser.label(actionVerb: "Opened", appName: hintApp, bundleIdentifier: front.bundleIdentifier),
+                toolKind: MacToolName.openApp.rawValue,
+                appName: hintApp,
+                bundleIdentifier: front.bundleIdentifier
+            )
             return await attachDiscoveryHintIfNeeded(
                 to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
                 appName: hintApp,
@@ -314,16 +678,27 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "invalid_url", "message": "Invalid URL."])
             }
             if let appName, WindowScopeManager.isBlockedApp(bundleIdentifier: nil, appName: appName) {
+                let startGen = await generationProvider()
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: PresenceLabelSanitiser.protectedAppLabel,
+                    toolKind: MacToolName.openURL.rawValue,
+                    appName: appName
+                )
                 return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to open URL in blocked app."])
             }
             let startGen = await generationProvider()
+            let hostLabel = PresenceLabelSanitiser.label(actionVerb: "Opening", title: url.host ?? "URL", appName: appName)
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: appName ?? "Default Browser",
                 windowTitle: urlString,
                 operationLabel: "Open URL",
-                exactText: urlString
+                exactText: urlString,
+                presenceLabel: hostLabel,
+                toolKind: MacToolName.openURL.rawValue
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -331,21 +706,81 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard await generationProvider() == startGen else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                label: hostLabel,
+                toolKind: MacToolName.openURL.rawValue,
+                appName: appName
+            )
             let outcome = guiDriver.openURL(url, appName: appName)
-            if !outcome.isError { onVisualFeedback?(nil, "Open \(url.host ?? "URL")") }
+            let front = guiDriver.frontmostAppInfo()
+            let winRect = outcome.isError ? nil : frontmostPresenceRect()
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                targetRect: winRect,
+                label: outcome.isError ? "Open URL failed" : hostLabel,
+                toolKind: MacToolName.openURL.rawValue,
+                appName: front.appName.isEmpty ? appName : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
 
         case .captureScreen(let windowRef, let maxWidth):
+            let startGen = await generationProvider()
             var targetPID: pid_t? = nil
+            var targetRect: AgentPresenceRect? = nil
+            var resolvedAppName: String? = nil
+            var resolvedBundle: String? = nil
             if let windowRef {
                 guard let pid = scope.pidForScopedWindow(windowRef) else {
+                    await emitPresence(
+                        generation: startGen,
+                        phase: .failed,
+                        label: "Window unavailable",
+                        toolKind: MacToolName.captureScreen.rawValue
+                    )
                     return (true, ["status": "refused", "error": "window_not_in_scope", "message": "Window is not in scope."])
                 }
                 targetPID = pid
+                targetRect = scope.windowFrame(windowRef: windowRef)
+                if let resolved = try? scope.resolveWindow(windowRef: windowRef) {
+                    resolvedAppName = resolved.info.appName
+                    resolvedBundle = resolved.identity.bundleIdentifier
+                }
+            } else {
+                let front = guiDriver.frontmostAppInfo()
+                resolvedAppName = front.appName.isEmpty ? nil : front.appName
+                resolvedBundle = front.bundleIdentifier
+                targetRect = frontmostPresenceRect()
             }
+            let viewLabel = PresenceLabelSanitiser.label(
+                actionVerb: "Viewing",
+                appName: resolvedAppName,
+                bundleIdentifier: resolvedBundle
+            )
+            await emitPresence(
+                generation: startGen,
+                phase: .looking,
+                targetRect: targetRect,
+                label: viewLabel.isEmpty ? "Viewing screen" : viewLabel,
+                toolKind: MacToolName.captureScreen.rawValue,
+                appName: resolvedAppName,
+                bundleIdentifier: resolvedBundle
+            )
             switch await guiDriver.captureScreen(windowPID: targetPID, maxWidth: maxWidth) {
             case .success(let cap):
                 let front = guiDriver.frontmostAppInfo()
+                await emitPresence(
+                    generation: startGen,
+                    phase: .done,
+                    targetRect: targetRect,
+                    label: PresenceLabelSanitiser.label(actionVerb: "Viewed", appName: cap.frontmostApp, bundleIdentifier: front.bundleIdentifier),
+                    toolKind: MacToolName.captureScreen.rawValue,
+                    appName: cap.frontmostApp,
+                    bundleIdentifier: front.bundleIdentifier
+                )
                 return await attachDiscoveryHintIfNeeded(
                     to: (false, [
                         "status": "ok",
@@ -363,18 +798,38 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     bundleIdentifier: front.bundleIdentifier
                 )
             case .failure(let err):
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    targetRect: targetRect,
+                    label: "Capture failed",
+                    toolKind: MacToolName.captureScreen.rawValue,
+                    appName: resolvedAppName,
+                    bundleIdentifier: resolvedBundle
+                )
                 return (true, ["status": "refused", "error": err.rawValue, "message": "Screen capture failed: \(err.rawValue)."])
             }
 
         case .click(let x, let y, let button, let clicks):
             let startGen = await generationProvider()
             let front = guiDriver.frontmostAppInfo()
+            let pt = AgentPresencePoint(x: x, y: y)
+            let clickVerb = clicks == 2 ? "Double click" : (button == "right" ? "Right click" : "Click")
+            let actionLabel = PresenceLabelSanitiser.label(
+                actionVerb: clickVerb,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: front.appName.isEmpty ? "Screen" : front.appName,
                 windowTitle: front.windowTitle,
-                operationLabel: "Click \(button) (\(Int(x)), \(Int(y)))"
+                operationLabel: "Click \(button) (\(Int(x)), \(Int(y)))",
+                presencePoint: pt,
+                presenceLabel: actionLabel,
+                toolKind: MacToolName.click.rawValue,
+                bundleIdentifier: front.bundleIdentifier
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -382,8 +837,28 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard await generationProvider() == startGen else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                point: pt,
+                label: actionLabel,
+                toolKind: MacToolName.click.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
+            guard await leadBeforePointerActionIfNeeded(generation: startGen, isPointerTool: true) else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
             let outcome = guiDriver.click(x: x, y: y, button: button, clicks: clicks)
-            if !outcome.isError { onVisualFeedback?((x, y), clicks == 2 ? "Double click" : (button == "right" ? "Right click" : "Click")) }
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                point: pt,
+                label: outcome.isError ? "Click failed" : actionLabel,
+                toolKind: MacToolName.click.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             return await attachDiscoveryHintIfNeeded(
                 to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
                 appName: front.appName,
@@ -395,17 +870,36 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
             }
             let front = guiDriver.frontmostAppInfo()
+            let startGen = await generationProvider()
             if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: PresenceLabelSanitiser.protectedAppLabel,
+                    toolKind: MacToolName.typeText.rawValue,
+                    appName: front.appName,
+                    bundleIdentifier: front.bundleIdentifier
+                )
                 return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to type into blocked app."])
             }
-            let startGen = await generationProvider()
+            let winRect = frontmostPresenceRect()
+            // NEVER include `text` in presence labels.
+            let actionLabel = PresenceLabelSanitiser.label(
+                actionVerb: "Typing in",
+                appName: front.appName.isEmpty ? "field" : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: front.appName.isEmpty ? "Focused Field" : front.appName,
                 windowTitle: front.windowTitle,
                 operationLabel: submit ? "Type text and press Return" : "Type text",
-                exactText: text
+                exactText: text,
+                presenceRect: winRect,
+                presenceLabel: actionLabel,
+                toolKind: MacToolName.typeText.rawValue,
+                bundleIdentifier: front.bundleIdentifier
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -413,7 +907,25 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard await generationProvider() == startGen else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                targetRect: winRect,
+                label: actionLabel,
+                toolKind: MacToolName.typeText.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             let outcome = guiDriver.typeText(text, submit: submit)
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                targetRect: winRect,
+                label: outcome.isError ? "Type failed" : actionLabel,
+                toolKind: MacToolName.typeText.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             return await attachDiscoveryHintIfNeeded(
                 to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
                 appName: front.appName,
@@ -425,17 +937,36 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
             }
             let front = guiDriver.frontmostAppInfo()
+            let startGen = await generationProvider()
             if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: PresenceLabelSanitiser.protectedAppLabel,
+                    toolKind: MacToolName.pasteText.rawValue,
+                    appName: front.appName,
+                    bundleIdentifier: front.bundleIdentifier
+                )
                 return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to paste into blocked app."])
             }
-            let startGen = await generationProvider()
+            let winRect = frontmostPresenceRect()
+            // NEVER include pasted `text` in presence labels.
+            let actionLabel = PresenceLabelSanitiser.label(
+                actionVerb: "Pasting in",
+                appName: front.appName.isEmpty ? "field" : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: front.appName.isEmpty ? "Focused Field" : front.appName,
                 windowTitle: front.windowTitle,
                 operationLabel: submit ? "Paste text and press Return" : "Paste text",
-                exactText: text
+                exactText: text,
+                presenceRect: winRect,
+                presenceLabel: actionLabel,
+                toolKind: MacToolName.pasteText.rawValue,
+                bundleIdentifier: front.bundleIdentifier
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -443,7 +974,25 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard await generationProvider() == startGen else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                targetRect: winRect,
+                label: actionLabel,
+                toolKind: MacToolName.pasteText.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             let outcome = guiDriver.pasteText(text, submit: submit)
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                targetRect: winRect,
+                label: outcome.isError ? "Paste failed" : actionLabel,
+                toolKind: MacToolName.pasteText.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             return await attachDiscoveryHintIfNeeded(
                 to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
                 appName: front.appName,
@@ -452,16 +1001,35 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
 
         case .pressKey(let combo):
             let front = guiDriver.frontmostAppInfo()
+            let startGen = await generationProvider()
             if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: PresenceLabelSanitiser.protectedAppLabel,
+                    toolKind: MacToolName.pressKey.rawValue,
+                    appName: front.appName,
+                    bundleIdentifier: front.bundleIdentifier
+                )
                 return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to send key combo to blocked app."])
             }
-            let startGen = await generationProvider()
+            let winRect = frontmostPresenceRect()
+            let actionLabel = PresenceLabelSanitiser.label(
+                actionVerb: "Pressing",
+                title: combo,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: front.appName.isEmpty ? "Focused App" : front.appName,
                 windowTitle: front.windowTitle,
-                operationLabel: "Press key \(combo)"
+                operationLabel: "Press key \(combo)",
+                presenceRect: winRect,
+                presenceLabel: actionLabel,
+                toolKind: MacToolName.pressKey.rawValue,
+                bundleIdentifier: front.bundleIdentifier
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -469,7 +1037,25 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard await generationProvider() == startGen else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                targetRect: winRect,
+                label: actionLabel,
+                toolKind: MacToolName.pressKey.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             let outcome = guiDriver.pressKey(combo: combo)
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                targetRect: winRect,
+                label: outcome.isError ? "Key failed" : actionLabel,
+                toolKind: MacToolName.pressKey.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             return await attachDiscoveryHintIfNeeded(
                 to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
                 appName: front.appName,
@@ -479,12 +1065,22 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         case .scroll(let x, let y, let dx, let dy):
             let startGen = await generationProvider()
             let front = guiDriver.frontmostAppInfo()
+            let pt = AgentPresencePoint(x: x, y: y)
+            let actionLabel = PresenceLabelSanitiser.label(
+                actionVerb: "Scrolling",
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: front.appName.isEmpty ? "Screen" : front.appName,
                 windowTitle: front.windowTitle,
-                operationLabel: "Scroll (\(dx), \(dy))"
+                operationLabel: "Scroll (\(dx), \(dy))",
+                presencePoint: pt,
+                presenceLabel: actionLabel,
+                toolKind: MacToolName.scroll.rawValue,
+                bundleIdentifier: front.bundleIdentifier
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -492,8 +1088,28 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard await generationProvider() == startGen else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                point: pt,
+                label: actionLabel,
+                toolKind: MacToolName.scroll.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
+            guard await leadBeforePointerActionIfNeeded(generation: startGen, isPointerTool: true) else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
             let outcome = guiDriver.scroll(x: x, y: y, dx: dx, dy: dy)
-            if !outcome.isError { onVisualFeedback?((x, y), "Scroll") }
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                point: pt,
+                label: outcome.isError ? "Scroll failed" : actionLabel,
+                toolKind: MacToolName.scroll.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             return await attachDiscoveryHintIfNeeded(
                 to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
                 appName: front.appName,
@@ -503,12 +1119,23 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         case .drag(let x1, let y1, let x2, let y2):
             let startGen = await generationProvider()
             let front = guiDriver.frontmostAppInfo()
+            let startPt = AgentPresencePoint(x: x1, y: y1)
+            let endPt = AgentPresencePoint(x: x2, y: y2)
+            let actionLabel = PresenceLabelSanitiser.label(
+                actionVerb: "Dragging",
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: front.appName.isEmpty ? "Screen" : front.appName,
                 windowTitle: front.windowTitle,
-                operationLabel: "Drag (\(Int(x1)), \(Int(y1))) → (\(Int(x2)), \(Int(y2)))"
+                operationLabel: "Drag (\(Int(x1)), \(Int(y1))) → (\(Int(x2)), \(Int(y2)))",
+                presencePoint: startPt,
+                presenceLabel: actionLabel,
+                toolKind: MacToolName.drag.rawValue,
+                bundleIdentifier: front.bundleIdentifier
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -516,8 +1143,28 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard await generationProvider() == startGen else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                point: startPt,
+                label: actionLabel,
+                toolKind: MacToolName.drag.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
+            guard await leadBeforePointerActionIfNeeded(generation: startGen, isPointerTool: true) else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
             let outcome = guiDriver.drag(x1: x1, y1: y1, x2: x2, y2: y2)
-            if !outcome.isError { onVisualFeedback?((x2, y2), "Drag") }
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                point: endPt,
+                label: outcome.isError ? "Drag failed" : actionLabel,
+                toolKind: MacToolName.drag.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             return await attachDiscoveryHintIfNeeded(
                 to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
                 appName: front.appName,
@@ -527,12 +1174,22 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         case .moveMouse(let x, let y):
             let startGen = await generationProvider()
             let front = guiDriver.frontmostAppInfo()
+            let pt = AgentPresencePoint(x: x, y: y)
+            let actionLabel = PresenceLabelSanitiser.label(
+                actionVerb: "Moving pointer",
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: front.appName.isEmpty ? "Screen" : front.appName,
                 windowTitle: front.windowTitle,
-                operationLabel: "Move mouse (\(Int(x)), \(Int(y)))"
+                operationLabel: "Move mouse (\(Int(x)), \(Int(y)))",
+                presencePoint: pt,
+                presenceLabel: actionLabel,
+                toolKind: MacToolName.moveMouse.rawValue,
+                bundleIdentifier: front.bundleIdentifier
             )
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -540,8 +1197,28 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard await generationProvider() == startGen else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                point: pt,
+                label: actionLabel,
+                toolKind: MacToolName.moveMouse.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
+            guard await leadBeforePointerActionIfNeeded(generation: startGen, isPointerTool: true) else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
             let outcome = guiDriver.moveMouse(x: x, y: y)
-            if !outcome.isError { onVisualFeedback?((x, y), "Move") }
+            await emitPresence(
+                generation: startGen,
+                phase: outcome.isError ? .failed : .done,
+                point: pt,
+                label: outcome.isError ? "Move failed" : actionLabel,
+                toolKind: MacToolName.moveMouse.rawValue,
+                appName: front.appName.isEmpty ? nil : front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
             return await attachDiscoveryHintIfNeeded(
                 to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
                 appName: front.appName,
@@ -549,10 +1226,30 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             )
 
         case .memoryRecall(let query, let app):
+            let startGen = await generationProvider()
+            await emitPresence(
+                generation: startGen,
+                phase: .looking,
+                label: "Checking memory",
+                toolKind: MacToolName.memoryRecall.rawValue,
+                appName: app
+            )
             guard let memoryPreferences, memoryPreferences.isMemoryEnabled else {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Memory disabled",
+                    toolKind: MacToolName.memoryRecall.rawValue
+                )
                 return (true, ["status": "refused", "error": "memory_disabled", "message": "Shared memory is disabled in Settings → Memory."])
             }
             guard let memoryBuilder else {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Memory unavailable",
+                    toolKind: MacToolName.memoryRecall.rawValue
+                )
                 return (true, ["status": "refused", "error": "memory_unavailable", "message": "Shared memory is unavailable in this session."])
             }
             let front = guiDriver.frontmostAppInfo()
@@ -568,6 +1265,14 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 includeBuiltInSkill: targetApp != nil
             )
             let result = await memoryBuilder.build(request)
+            await emitPresence(
+                generation: startGen,
+                phase: .done,
+                label: "Checked memory",
+                toolKind: MacToolName.memoryRecall.rawValue,
+                appName: targetApp,
+                bundleIdentifier: targetBundle
+            )
             return (false, [
                 "status": "ok",
                 "memory": result?.text ?? "",
@@ -575,10 +1280,23 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             ])
 
         case .memoryRemember(let scopeStr, let kindStr, let text, let app):
+            let startGen = await generationProvider()
             guard let memoryPreferences, memoryPreferences.isMemoryEnabled else {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Memory disabled",
+                    toolKind: MacToolName.memoryRemember.rawValue
+                )
                 return (true, ["status": "refused", "error": "memory_disabled", "message": "Shared memory is disabled in Settings → Memory."])
             }
             guard let memoryGuard else {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Memory unavailable",
+                    toolKind: MacToolName.memoryRemember.rawValue
+                )
                 return (true, ["status": "refused", "error": "memory_unavailable", "message": "Shared memory is unavailable in this session."])
             }
             let memScope: MemoryScope = (scopeStr == "global") ? .global : .app
@@ -594,7 +1312,6 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 targetBundle = (app == nil) ? front.bundleIdentifier : nil
             }
 
-            // Evaluate via write guard BEFORE requesting approval or touching the database.
             let eval = memoryGuard.evaluate(
                 scope: memScope,
                 appName: targetAppName,
@@ -603,6 +1320,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 text: text
             )
             if let reason = eval.rejectionReason {
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Memory rejected",
+                    toolKind: MacToolName.memoryRemember.rawValue
+                )
                 return (true, [
                     "status": "refused",
                     "error": reason.rawValue,
@@ -610,9 +1333,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 ])
             }
 
-            let startGen = await generationProvider()
             if memScope == .global {
-                // Global facts proposed by an agent ALWAYS require explicit user approval.
+                await emitPresence(
+                    generation: startGen,
+                    phase: .awaitingApproval,
+                    label: "Save global memory",
+                    toolKind: MacToolName.memoryRemember.rawValue
+                )
                 let decision = await approvalGate.requestApproval(
                     generation: startGen,
                     call: call,
@@ -622,6 +1349,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     exactText: eval.sanitizedText
                 )
                 guard decision == .approved else {
+                    await emitPresence(
+                        generation: startGen,
+                        phase: .failed,
+                        label: "Denied",
+                        toolKind: MacToolName.memoryRemember.rawValue
+                    )
                     return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
                 }
             }
@@ -629,6 +1362,14 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before saving memory."])
             }
 
+            await emitPresence(
+                generation: startGen,
+                phase: .acting,
+                label: "Saving memory",
+                toolKind: MacToolName.memoryRemember.rawValue,
+                appName: targetAppName,
+                bundleIdentifier: targetBundle
+            )
             let writeOutcome = await memoryGuard.write(
                 scope: memScope,
                 appName: targetAppName,
@@ -640,17 +1381,41 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             )
             switch writeOutcome {
             case .saved(let entry):
+                await emitPresence(
+                    generation: startGen,
+                    phase: .done,
+                    label: "Saved memory",
+                    toolKind: MacToolName.memoryRemember.rawValue,
+                    appName: targetAppName,
+                    bundleIdentifier: targetBundle
+                )
                 return (false, ["status": "saved", "id": entry.id, "scope": entry.scope.rawValue, "message": "Saved memory entry."])
             case .duplicate(let entry):
+                await emitPresence(
+                    generation: startGen,
+                    phase: .done,
+                    label: "Memory exists",
+                    toolKind: MacToolName.memoryRemember.rawValue,
+                    appName: targetAppName,
+                    bundleIdentifier: targetBundle
+                )
                 return (false, ["status": "duplicate", "id": entry.id, "scope": entry.scope.rawValue, "message": "Memory entry already exists."])
             case .rejected(let reason):
+                await emitPresence(
+                    generation: startGen,
+                    phase: .failed,
+                    label: "Memory rejected",
+                    toolKind: MacToolName.memoryRemember.rawValue,
+                    appName: targetAppName,
+                    bundleIdentifier: targetBundle
+                )
                 return (true, ["status": "refused", "error": reason.rawValue, "message": "Memory entry rejected (\(reason.rawValue))."])
             }
         }
     }
 
     /// Executes a numbered actionable element command (`click #N`, `press #N`, `focus #N`, `type #N "text"`)
-    /// through the same Smart Auto-Approval / one-use ApprovalGate and visual feedback pipeline.
+    /// through the same Smart Auto-Approval / one-use ApprovalGate and typed presence pipeline.
     public func executeElementAction(
         id: Int,
         action: ElementActionKind,
@@ -662,36 +1427,67 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         let startGen = await generationProvider()
         let syntheticCall: ValidatedMacToolCall
         let opLabel: String
+        let verb: String
         let exactText: String?
+        let toolKind: String
         switch action {
         case .press:
             syntheticCall = .press(elementRef: "el_table_\(id)")
             opLabel = "Press #\(id) \(element.shortRole)"
+            verb = "Press"
             exactText = nil
+            toolKind = "element_press"
         case .focus:
             syntheticCall = .press(elementRef: "el_table_\(id)")
             opLabel = "Focus #\(id) \(element.shortRole)"
+            verb = "Focus"
             exactText = nil
+            toolKind = "element_focus"
         case .type(let text, let submit):
             if let danger = MacToolContractValidator.containsDangerousShellText(text) {
                 return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
             }
             syntheticCall = .typeText(text: text, submit: submit)
             opLabel = submit ? "Type into #\(id) and press Return" : "Type into #\(id)"
+            verb = "Typing in"
             exactText = text
+            toolKind = "element_type"
         case .paste(let text, let submit):
             if let danger = MacToolContractValidator.containsDangerousShellText(text) {
                 return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
             }
             syntheticCall = .pasteText(text: text, submit: submit)
             opLabel = submit ? "Paste into #\(id) and press Return" : "Paste into #\(id)"
+            verb = "Pasting in"
             exactText = text
+            toolKind = "element_paste"
         case .secondaryAction(let actionName):
             syntheticCall = .press(elementRef: "el_table_\(id)")
             opLabel = "Action \(actionName) on #\(id) \(element.shortRole)"
+            verb = "Acting on"
             exactText = nil
+            toolKind = "element_action"
         }
+
         let front = guiDriver.frontmostAppInfo()
+        let isSecure = element.role == "AXSecureTextField"
+        let elementRect = AgentPresenceRect(
+            x: element.centerX - element.width / 2.0,
+            y: element.centerY - element.height / 2.0,
+            width: max(1, element.width),
+            height: max(1, element.height)
+        ).clamped()
+        let pt = AgentPresencePoint(x: element.centerX, y: element.centerY)
+        // NEVER include typed/pasted text or element.value in presence labels.
+        let safeLabel = PresenceLabelSanitiser.label(
+            actionVerb: verb,
+            role: element.role,
+            title: element.label,
+            appName: front.appName.isEmpty ? nil : front.appName,
+            bundleIdentifier: front.bundleIdentifier,
+            isSecureField: isSecure
+        )
+
         let decision = await approveOrAutoApprove(
             generation: startGen,
             call: syntheticCall,
@@ -701,7 +1497,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             elementLabel: element.label,
             dialogContext: element.dialogContext,
             operationLabel: opLabel,
-            exactText: exactText
+            exactText: exactText,
+            presencePoint: pt,
+            presenceRect: elementRect,
+            presenceLabel: safeLabel,
+            toolKind: toolKind,
+            bundleIdentifier: front.bundleIdentifier,
+            isSecureField: isSecure
         )
         guard decision == .approved else {
             return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
@@ -709,11 +1511,33 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         guard await generationProvider() == startGen else {
             return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
         }
-        let outcome = guiDriver.actOnElement(id: id, action: action)
-        if !outcome.isError {
-            let short = element.label.isEmpty ? "#\(id)" : "#\(id) \(element.label.prefix(18))"
-            onVisualFeedback?((element.centerX, element.centerY), short)
+        await emitPresence(
+            generation: startGen,
+            phase: .acting,
+            point: pt,
+            targetRect: elementRect,
+            label: safeLabel,
+            toolKind: toolKind,
+            appName: front.appName.isEmpty ? nil : front.appName,
+            bundleIdentifier: front.bundleIdentifier,
+            isSecureField: isSecure
+        )
+        let isPointerLead = (toolKind == "element_press" || toolKind == "element_focus")
+        guard await leadBeforePointerActionIfNeeded(generation: startGen, isPointerTool: isPointerLead) else {
+            return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
         }
+        let outcome = guiDriver.actOnElement(id: id, action: action)
+        await emitPresence(
+            generation: startGen,
+            phase: outcome.isError ? .failed : .done,
+            point: pt,
+            targetRect: elementRect,
+            label: outcome.isError ? "Action failed" : safeLabel,
+            toolKind: toolKind,
+            appName: front.appName.isEmpty ? nil : front.appName,
+            bundleIdentifier: front.bundleIdentifier,
+            isSecureField: isSecure
+        )
         return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
     }
 

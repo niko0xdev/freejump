@@ -3,6 +3,23 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.5] - 2026-12-21
+
+Agent presence across every backend: virtual agent cursor with backend chip, component and window highlight frames, pending-approval pulse, per-display capture-hidden overlay renderer, sanitised plain-text labels, pointer-takeover fade, accessibility support, and rate-limited VoiceOver announcements.
+
+### Added
+- **Typed `AgentPresenceEvent` pipeline (`FreeJumpCore/Presence`)**: Introduced `AgentPresenceEvent`, `AgentPresencePhase` (`thinking`, `looking`, `acting`, `awaitingApproval`, `done`, and `failed`), `AgentPresenceBackend`, `AgentPresenceSink`, `RecordingAgentPresenceSink`, and `AgentPresenceGenerationFence` with zero UI framework imports in `FreeJumpCore`.
+- **`PresenceLabelSanitiser`**: Builds short, plain-text labels from action verb, role, and title only (never field values or typed text), strips control characters and Unicode bidi overrides, caps labels at 32 characters, redacts secret-shaped strings, and returns generic `Protected app` or `Secure field` labels while suppressing inner target rectangles for excluded apps and `AXSecureTextField` controls.
+- **Multi-display overlay renderer (`TargetOverlayController`)**: Maintains one click-through, capture-hidden (`sharingType = .none`) `OverlayPanel` per `NSScreen`, rebuilt on `NSApplication.didChangeScreenParametersNotification`, with pure `DisplayCoordinateMapper` Quartz-to-local mapping (verified across six layouts including negative origins, Retina scaling, and spanning windows). Guide annotations are stored in global Quartz coordinates so they stay on the display they belong to.
+- **Full presence emission**: Replaced `onVisualFeedback` with `AgentPresenceSink` in `VerifiedActionExecutor` (emitting ordered phases across all `17` `MacToolName` tools and Fast GUI `#N` element actions, plus `awaitingApproval` highlights tied to `ApprovalGate`), added turn-lifecycle events in `TurnCoordinator`, and added step-level `looking`, `thinking`, `hold_key`, and `release_key` events in `FastGUIBackend`.
+- **Virtual agent cursor and pointer takeover (`PointerTakeoverClassifier`)**: Distinct accent-coloured pointer with `FreeJump · <backend>` chip, 180 ms lead glide (or fade under Reduce Motion), click ripple, subtle trailing dots, dimmed thinking state, and automatic fade when non-injected user pointer input is detected.
+- **Component and window highlights**: Solid accent frames for `acting`, scan-sweep overlay for `looking`, pulsing amber frame for `awaitingApproval`, and red short-shake frame for `failed`, with clamped and top-edge-flipped safe labels.
+- **Settings, migration, and accessibility (`AgentPresencePreferences`, `PresenceVoiceOverAnnouncer`)**: Three modes (`Off`, `Highlight only`, and `Cursor & highlight`) in **Settings › General**, idempotent one-time migration from `io.github.niko0xdev.freejump.show-target-outline`, live Reduce Motion and Increase Contrast support, and a toggleable rate-limited, deduplicated VoiceOver announcer. Full English and Vietnamese strings (`344` keys).
+
+### Changed
+- Added optional bounded Quartz `frame` geometry to `AXSnapshotNode`, `RawAXElementEntry`, and `WindowScopeManager.windowFrame(windowRef:)` (always `nil` for secure fields).
+- Replaced the single boolean `show-target-outline` toggle in **Settings › Permissions** with the three-mode **Agent presence** picker and **VoiceOver announcements** toggle in **Settings › General**.
+
 ## [0.7.4] - 2026-12-21
 
 Shared SQLite memory across all five agent backends (Fast GUI, Claude Code, Codex, OpenCode, and Pi), write guard with secret redaction and prompt-injection rejection, bounded untrusted-data framing, new-app discovery hook, MCP memory tools (`17` total), explicit chat/voice remember/forget commands, **Settings › Memory** pane, and JSON export/import.

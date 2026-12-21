@@ -27,7 +27,8 @@ Whenever you click **Request** in **Settings → Permissions** (or **Doctor**), 
 Even after Accessibility is granted:
 
 - **Built-in secure app blocklist**: `1Password`, `Keychain Access`, `Passwords`, and `Bitwarden` are never listed or scoped.
-- **Password field exclusion**: `AXSecureTextField` values are never read or written.
+- **Password field exclusion**: `AXSecureTextField` values and inner element frames are never read, written, or displayed on the presence overlay.
+- **On-screen presence without extra permissions**: The virtual cursor and component highlight overlay uses non-activating, click-through `NSPanel` windows excluded from screen captures (`sharingType = .none`). It requires no additional macOS permission, never intercepts clicks, never reveals typed text or field values, shows generic labels (`Protected app` or `Secure field`) for excluded apps and password fields, and honours Reduce Motion, Increase Contrast, and VoiceOver settings. Three modes (`Off`, `Highlight only`, and `Cursor & highlight`) live in **Settings › General**.
 - **No silent actions**: Every mutating action blocks on a native confirmation card showing the target app, window title, element role/label, operation, and exact text. **Default is Deny**, expiry always denies, and pressing **Return** never approves.
 - **Honest verification**: After execution, FreeJump reads back AX state and reports `verified`, `refused`, or `uncertain` without auto-retrying.
 - **In-memory transcripts only**: Chat history is never written to disk and clears on **New chat** or quit. Short reusable tips, safe shortcuts, and user-stated facts are stored locally in `~/Library/Application Support/FreeJump/memory.sqlite` (`0600`, unencrypted at rest beyond FileVault) and can be inspected, exported, disabled, or erased in **Settings › Memory** (see [Memory & Privacy](MEMORY.md)).

@@ -40,7 +40,8 @@ struct SettingsView: View {
 
     @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
     @AppStorage("io.github.niko0xdev.freejump.approval-expiry") private var approvalExpiry: Int = 30
-    @AppStorage("io.github.niko0xdev.freejump.show-target-outline") private var showTargetOutline: Bool = true
+    @AppStorage(AgentPresencePreferences.modeKey) private var presenceModeRaw: String = AgentPresenceMode.cursorAndHighlight.rawValue
+    @AppStorage(AgentPresencePreferences.voiceOverKey) private var presenceVoiceOverEnabled: Bool = true
 
     @State private var openAtLogin: Bool = false
     @State private var loginItemError: String?
@@ -95,7 +96,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.7.4 · Apache-2.0")
+                Text("FreeJump 0.7.5 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -510,17 +511,6 @@ struct SettingsView: View {
                 .frame(width: 90)
             }
 
-            Toggle(isOn: $showTargetOutline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Localizer.string("settings.mac.outline_title"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(FJTheme.textPrimary)
-                    Text(Localizer.string("settings.mac.outline_desc"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(FJTheme.textSecondary)
-                }
-            }
-
             Divider()
 
             Text(Localizer.string("settings.mac.never_offered"))
@@ -700,6 +690,61 @@ struct SettingsView: View {
                 Text(Locale.current.language.languageCode?.identifier == "vi" ? "Tiếng Việt" : "English")
                     .font(.system(size: 12.5))
                     .foregroundStyle(FJTheme.textSecondary)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(Localizer.string("settings.presence.heading"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(FJTheme.textPrimary)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Localizer.string("settings.presence.mode_title"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(FJTheme.textPrimary)
+                        Text(Localizer.string("settings.presence.mode_desc"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(FJTheme.textSecondary)
+                    }
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { AgentPresenceMode(rawValue: presenceModeRaw) ?? .cursorAndHighlight },
+                        set: { newMode in
+                            presenceModeRaw = newMode.rawValue
+                            AgentPresencePreferences.shared.mode = newMode
+                            TargetOverlayController.shared.reloadSettings()
+                        }
+                    )) {
+                        Text(Localizer.string("settings.presence.mode_off")).tag(AgentPresenceMode.off)
+                        Text(Localizer.string("settings.presence.mode_highlight")).tag(AgentPresenceMode.highlightOnly)
+                        Text(Localizer.string("settings.presence.mode_cursor_highlight")).tag(AgentPresenceMode.cursorAndHighlight)
+                    }
+                    .labelsHidden()
+                    .frame(width: 190)
+                }
+
+                Toggle(isOn: Binding(
+                    get: { presenceVoiceOverEnabled },
+                    set: { newValue in
+                        presenceVoiceOverEnabled = newValue
+                        AgentPresencePreferences.shared.voiceOverAnnouncementsEnabled = newValue
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Localizer.string("settings.presence.voiceover_title"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(FJTheme.textPrimary)
+                        Text(Localizer.string("settings.presence.voiceover_desc"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(FJTheme.textSecondary)
+                    }
+                }
+
+                Text(Localizer.string("settings.presence.accessibility_note"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(FJTheme.textTertiary)
             }
 
             Divider()

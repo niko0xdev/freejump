@@ -5270,6 +5270,246 @@
           }
         }
       }
+    },
+    "settings.presence.heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent presence"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện diện của agent"
+          }
+        }
+      }
+    },
+    "settings.presence.mode_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-screen indicator"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ báo trên màn hình"
+          }
+        }
+      }
+    },
+    "settings.presence.mode_desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show a virtual cursor and highlight around the component or window the agent is using."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiển thị con trỏ ảo và khung nổi bật quanh thành phần hoặc cửa sổ agent đang thao tác."
+          }
+        }
+      }
+    },
+    "settings.presence.mode_off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tắt"
+          }
+        }
+      }
+    },
+    "settings.presence.mode_highlight": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Highlight only"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ khung nổi bật"
+          }
+        }
+      }
+    },
+    "settings.presence.mode_cursor_highlight": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cursor & highlight"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con trỏ & khung nổi bật"
+          }
+        }
+      }
+    },
+    "settings.presence.voiceover_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VoiceOver announcements"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thông báo VoiceOver"
+          }
+        }
+      }
+    },
+    "settings.presence.voiceover_desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speak concise, rate-limited updates when the agent reads, acts, asks approval, or finishes."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đọc thông báo ngắn gọn, giới hạn tần suất khi agent đọc, thao tác, xin phép hoặc hoàn tất."
+          }
+        }
+      }
+    },
+    "settings.presence.accessibility_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump automatically respects macOS Reduce Motion and Increase Contrast. The overlay is click-through and excluded from screen captures."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump tự động tuân theo Giảm chuyển động và Tăng độ tương phản của macOS. Lớp phủ cho phép bấm xuyên qua và không xuất hiện trong ảnh chụp màn hình."
+          }
+        }
+      }
+    },
+    "presence.vo.approval": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump needs approval: %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump cần xác nhận: %@."
+          }
+        }
+      }
+    },
+    "presence.vo.acting": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump: %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump: %@."
+          }
+        }
+      }
+    },
+    "presence.vo.looking": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump: %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump: %@."
+          }
+        }
+      }
+    },
+    "presence.vo.thinking": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump is thinking."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump đang suy nghĩ."
+          }
+        }
+      }
+    },
+    "presence.vo.done": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump completed: %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump đã xong: %@."
+          }
+        }
+      }
+    },
+    "presence.vo.failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump stopped: %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump đã dừng: %@."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

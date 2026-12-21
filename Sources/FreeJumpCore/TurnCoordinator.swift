@@ -108,8 +108,32 @@ public actor TurnCoordinator {
     private var lastDeltaNotifyAt: ContinuousClock.Instant?
     private var turnHasEmittedDelta = false
     private let deltaThrottleClock = ContinuousClock()
+    private var presenceSink: (any AgentPresenceSink)?
 
-    public init() {}
+    public init(presenceSink: (any AgentPresenceSink)? = nil) {
+        self.presenceSink = presenceSink
+    }
+
+    public func setPresenceSink(_ sink: (any AgentPresenceSink)?) {
+        self.presenceSink = sink
+    }
+
+    private func emitPresence(
+        phase: AgentPresencePhase,
+        label: String,
+        toolKind: String = "turn",
+        generation eventGeneration: UInt64
+    ) {
+        guard let presenceSink else { return }
+        let backend = activeBackend?.presenceBackend ?? .local
+        presenceSink.emit(AgentPresenceEvent(
+            generation: eventGeneration,
+            phase: phase,
+            label: PresenceLabelSanitiser.sanitizeRaw(label),
+            toolKind: toolKind,
+            backend: backend
+        ))
+    }
 
     public func addListener(_ listener: @escaping SnapshotListener) -> UUID {
         let id = UUID()
@@ -265,6 +289,7 @@ public actor TurnCoordinator {
         )
         transcript.append(assistantItem)
         activeAssistantItemID = assistantItem.id
+        emitPresence(phase: .thinking, label: "Thinking", toolKind: "turn", generation: turnGeneration)
         notify()
 
         if !sessionStarted {
@@ -319,6 +344,11 @@ public actor TurnCoordinator {
             transcript[idx].kind = .permissionRequest(current, decision: decision)
         }
         statusText = allow ? "Permission granted once." : "Permission denied."
+        if allow {
+            emitPresence(phase: .thinking, label: "Continuing", toolKind: "permission", generation: generation)
+        } else {
+            emitPresence(phase: .failed, label: "Permission denied", toolKind: "permission", generation: generation)
+        }
         notify()
         try? await backend.respondToPermission(requestID: requestID, allow: allow)
     }
@@ -351,6 +381,7 @@ public actor TurnCoordinator {
         if let wasRunningTurnID, !terminalSeenForTurn.contains(wasRunningTurnID) {
             terminalSeenForTurn.insert(wasRunningTurnID)
             lastTerminal = TerminalEvent(turnID: wasRunningTurnID, outcome: .cancelled)
+            emitPresence(phase: .failed, label: "Stopped", toolKind: "turn", generation: generation)
         }
 
         statusText = "Stopping..."
@@ -433,6 +464,8 @@ public actor TurnCoordinator {
             pendingPermission = request
             transcript.append(TranscriptItem(turnID: turnID, kind: .permissionRequest(request, decision: nil)))
             statusText = "Waiting for permission: \(request.toolName)"
+            let label = PresenceLabelSanitiser.label(actionVerb: "Approve", title: request.toolName)
+            emitPresence(phase: .awaitingApproval, label: label, toolKind: request.toolName, generation: eventGeneration)
             notify()
 
         case .usage:
@@ -458,21 +491,25 @@ public actor TurnCoordinator {
                     }
                 }
                 statusText = "Completed."
+                emitPresence(phase: .done, label: "Done", toolKind: "turn", generation: eventGeneration)
             case .failure(_, let message):
                 updateActiveAssistant { text, thinking, _, _ in
                     (text, thinking, true, "Incomplete: \(message)")
                 }
                 statusText = message
+                emitPresence(phase: .failed, label: "Failed", toolKind: "turn", generation: eventGeneration)
             case .cancelled:
                 updateActiveAssistant { text, thinking, _, _ in
                     (text, thinking, true, "Stopped before completion.")
                 }
                 statusText = "Stopped."
+                emitPresence(phase: .failed, label: "Stopped", toolKind: "turn", generation: eventGeneration)
             case .uncertain(let message):
                 updateActiveAssistant { text, thinking, _, _ in
                     (text, thinking, true, "Uncertain: \(message)")
                 }
                 statusText = message
+                emitPresence(phase: .failed, label: "Uncertain", toolKind: "turn", generation: eventGeneration)
             }
 
             activeTurnID = nil

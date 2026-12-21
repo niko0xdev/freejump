@@ -3,21 +3,29 @@ import CoreGraphics
 import FreeJumpCore
 import SwiftUI
 
-/// Click-through, screenshot-invisible (`sharingType = .none`) visual feedback & Guide-mode overlay
-/// inspired by Skydive & FreeFall. Renders:
-/// - Animated target rings + labels for actions (`actionPulse`),
-/// - Glowing outline boxes (`box`),
-/// - Curved Bezier arrows with arrowheads (`arrow`),
-/// - Numbered step badges (`step`),
-/// - Glass callout tags (`label`),
-/// with accurate multi-display Quartz-to-screen mapping via `CGDisplayBounds`.
+/// Adapter forwarding `AgentPresenceEvent`s into `@MainActor TargetOverlayController`.
+struct TargetOverlayPresenceSink: AgentPresenceSink {
+    func emit(_ event: AgentPresenceEvent) {
+        Task { @MainActor in
+            TargetOverlayController.shared.handle(event)
+        }
+    }
+}
+
+/// Click-through, screenshot-invisible (`sharingType = .none`) multi-display overlay controller.
+/// Maintains one `OverlayPanel` per `NSScreen`, projects all coordinates through
+/// `DisplayCoordinateMapper`, renders the virtual agent cursor, component/window highlights,
+/// approval pulse, and Guide-mode annotations, and orders out all panels with zero idle work.
 @MainActor
 final class TargetOverlayController {
     static let shared = TargetOverlayController()
-    static let showOutlineDefaultsKey = "io.github.niko0xdev.freejump.show-target-outline"
+    static let showOutlineDefaultsKey = AgentPresencePreferences.legacyOutlineKey
 
     private final class OverlayPanel: NSPanel {
-        init(screen: NSScreen) {
+        let displayID: CGDirectDisplayID
+
+        init(screen: NSScreen, displayID: CGDirectDisplayID) {
+            self.displayID = displayID
             super.init(
                 contentRect: screen.frame,
                 styleMask: [.borderless, .nonactivatingPanel],
@@ -35,48 +43,77 @@ final class TargetOverlayController {
             sharingType = .none
             setFrame(screen.frame, display: false)
         }
+
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
     }
 
     @MainActor
-    private final class OverlayState: ObservableObject {
-        struct ActionPulse: Identifiable {
-            let id = UUID()
-            let point: CGPoint?
+    private final class ScreenOverlayState: ObservableObject {
+        struct LocalHighlight: Equatable {
+            let id: UInt64
+            let rect: CGRect
+            let phase: AgentPresencePhase
             let label: String
+            let labelOrigin: CGPoint
         }
+
+        struct LocalCursor: Equatable {
+            let point: CGPoint
+            let trail: [CGPoint]
+            let phase: AgentPresencePhase
+            let chipText: String
+            let rippleID: UInt64?
+            let dimmed: Bool
+        }
+
         struct GuideBox: Identifiable {
             let id = UUID()
             let rect: CGRect
             let label: String?
         }
+
         struct GuideArrow: Identifiable {
             let id = UUID()
             let from: CGPoint
             let to: CGPoint
             let label: String?
         }
+
         struct GuideStep: Identifiable {
             let id = UUID()
             let number: Int
             let point: CGPoint
             let label: String?
         }
+
         struct GuideLabel: Identifiable {
             let id = UUID()
             let point: CGPoint
             let text: String
         }
 
-        @Published var pulse: ActionPulse?
+        @Published var screenSize: CGSize
+        @Published var highlight: LocalHighlight?
+        @Published var cursor: LocalCursor?
+        @Published var reduceMotion: Bool = false
+        @Published var increaseContrast: Bool = false
         @Published var boxes: [GuideBox] = []
         @Published var arrows: [GuideArrow] = []
         @Published var steps: [GuideStep] = []
         @Published var labels: [GuideLabel] = []
 
-        var hasAnyGuideAnnotation: Bool {
-            !boxes.isEmpty || !arrows.isEmpty || !steps.isEmpty || !labels.isEmpty
+        init(screenSize: CGSize) {
+            self.screenSize = screenSize
+        }
+
+        var hasContent: Bool {
+            highlight != nil || cursor != nil || !boxes.isEmpty || !arrows.isEmpty || !steps.isEmpty || !labels.isEmpty
+        }
+
+        func clearPresence() {
+            highlight = nil
+            cursor = nil
         }
 
         func clearGuide() {
@@ -84,6 +121,26 @@ final class TargetOverlayController {
             arrows.removeAll()
             steps.removeAll()
             labels.removeAll()
+        }
+    }
+
+    // Stored in global Quartz coordinates so annotations survive display moves/reconnects.
+    private enum StoredGuideAnnotation {
+        case box(x: Double, y: Double, width: Double, height: Double, label: String?)
+        case arrow(x1: Double, y1: Double, x2: Double, y2: Double, label: String?)
+        case step(number: Int, x: Double, y: Double, label: String?)
+        case label(x: Double, y: Double, text: String)
+    }
+
+    private struct AgentPointerShape: Shape {
+        func path(in rect: CGRect) -> Path {
+            var p = Path()
+            p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.minX + rect.width * 0.88, y: rect.minY + rect.height * 0.42))
+            p.addLine(to: CGPoint(x: rect.minX + rect.width * 0.48, y: rect.minY + rect.height * 0.56))
+            p.addLine(to: CGPoint(x: rect.minX + rect.width * 0.30, y: rect.maxY))
+            p.closeSubpath()
+            return p
         }
     }
 
@@ -118,9 +175,7 @@ final class TargetOverlayController {
             let dist = max(1, hypot(dx, dy))
             let curveOffset = min(42, dist * 0.18)
             let ctrl = CGPoint(x: mid.x + (-dy / dist) * curveOffset, y: mid.y + (dx / dist) * curveOffset)
-            let tx = to.x - ctrl.x
-            let ty = to.y - ctrl.y
-            let angle = atan2(ty, tx)
+            let angle = atan2(to.y - ctrl.y, to.x - ctrl.x)
             let headLen: CGFloat = 13
             let spread: CGFloat = 0.45
 
@@ -133,10 +188,189 @@ final class TargetOverlayController {
         }
     }
 
-    private struct OverlayCanvasView: View {
-        @ObservedObject var state: OverlayState
-        let screenSize: CGSize
-        @State private var expanded = false
+    private struct HighlightFrameView: View {
+        let highlight: ScreenOverlayState.LocalHighlight
+        let reduceMotion: Bool
+        let increaseContrast: Bool
+
+        @State private var pulseHigh = false
+        @State private var sweepProgress: CGFloat = -0.35
+        @State private var shakeOffset: CGFloat = 0
+
+        private var accentColor: Color {
+            switch highlight.phase {
+            case .awaitingApproval:
+                return Color(red: 0.96, green: 0.62, blue: 0.04) // Amber
+            case .failed:
+                return Color(red: 0.94, green: 0.27, blue: 0.27) // Red
+            case .looking:
+                return Color(red: 0.22, green: 0.74, blue: 0.97) // Sky
+            case .acting, .done, .thinking:
+                return Color(red: 0.878, green: 0.706, blue: 0.353) // Gold accent
+            }
+        }
+
+        private var lineWidth: CGFloat {
+            let base: CGFloat = highlight.phase == .awaitingApproval ? 3.0 : 2.5
+            return increaseContrast ? base + 1.5 : base
+        }
+
+        private var pillBackground: Color {
+            increaseContrast ? Color.black.opacity(0.95) : Color.black.opacity(0.82)
+        }
+
+        var body: some View {
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(accentColor.opacity(highlight.phase == .looking ? 0.06 : 0.09))
+                    .overlay {
+                        if highlight.phase == .looking && !reduceMotion {
+                            GeometryReader { geo in
+                                LinearGradient(
+                                    colors: [.clear, accentColor.opacity(0.28), .clear],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                                .frame(width: max(36, geo.size.width * 0.35))
+                                .offset(x: geo.size.width * sweepProgress)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(accentColor, lineWidth: lineWidth)
+                    )
+                    .shadow(color: accentColor.opacity(increaseContrast ? 0.65 : 0.4), radius: highlight.phase == .awaitingApproval ? (pulseHigh ? 12 : 4) : 6)
+                    .opacity(highlight.phase == .awaitingApproval && !reduceMotion ? (pulseHigh ? 1.0 : 0.52) : 1.0)
+                    .frame(width: max(12, highlight.rect.width), height: max(12, highlight.rect.height))
+                    .position(x: highlight.rect.midX + shakeOffset, y: highlight.rect.midY)
+
+                if !highlight.label.isEmpty {
+                    Text(verbatim: highlight.label)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(pillBackground, in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(
+                                increaseContrast ? Color.white.opacity(0.9) : accentColor.opacity(0.75),
+                                lineWidth: increaseContrast ? 1.5 : 1
+                            )
+                        )
+                        .offset(x: highlight.labelOrigin.x + shakeOffset, y: highlight.labelOrigin.y)
+                }
+            }
+            .id("\(highlight.id)-\(highlight.phase.rawValue)")
+            .onAppear {
+                if highlight.phase == .awaitingApproval && !reduceMotion {
+                    withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
+                        pulseHigh = true
+                    }
+                } else if highlight.phase == .looking && !reduceMotion {
+                    sweepProgress = -0.35
+                    withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
+                        sweepProgress = 1.15
+                    }
+                } else if highlight.phase == .failed && !reduceMotion {
+                    Task { @MainActor in
+                        let offsets: [CGFloat] = [-6, 6, -4, 4, 0]
+                        for off in offsets {
+                            withAnimation(.linear(duration: 0.04)) {
+                                shakeOffset = off
+                            }
+                            try? await Task.sleep(for: .milliseconds(45))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private struct VirtualCursorView: View {
+        let cursor: ScreenOverlayState.LocalCursor
+        let reduceMotion: Bool
+        let increaseContrast: Bool
+
+        @State private var rippleExpanded = false
+
+        private var accentColor: Color {
+            switch cursor.phase {
+            case .awaitingApproval:
+                return Color(red: 0.96, green: 0.62, blue: 0.04)
+            case .failed:
+                return Color(red: 0.94, green: 0.27, blue: 0.27)
+            case .looking:
+                return Color(red: 0.22, green: 0.74, blue: 0.97)
+            case .acting, .done, .thinking:
+                return Color(red: 0.878, green: 0.706, blue: 0.353)
+            }
+        }
+
+        var body: some View {
+            ZStack(alignment: .topLeading) {
+                if !reduceMotion {
+                    ForEach(Array(cursor.trail.enumerated()), id: \.offset) { idx, pt in
+                        let fraction = Double(idx + 1) / Double(max(1, cursor.trail.count + 1))
+                        Circle()
+                            .fill(accentColor.opacity(0.28 * fraction))
+                            .frame(width: 6 + CGFloat(fraction) * 4, height: 6 + CGFloat(fraction) * 4)
+                            .position(pt)
+                    }
+                }
+
+                if let rippleID = cursor.rippleID, !reduceMotion {
+                    Circle()
+                        .stroke(accentColor, lineWidth: 2.5)
+                        .frame(width: rippleExpanded ? 54 : 18, height: rippleExpanded ? 54 : 18)
+                        .opacity(rippleExpanded ? 0.0 : 0.95)
+                        .position(cursor.point)
+                        .id(rippleID)
+                        .onAppear {
+                            rippleExpanded = false
+                            withAnimation(.easeOut(duration: 0.45)) {
+                                rippleExpanded = true
+                            }
+                        }
+                }
+
+                HStack(alignment: .top, spacing: 2) {
+                    AgentPointerShape()
+                        .fill(accentColor)
+                        .overlay(
+                            AgentPointerShape()
+                                .stroke(increaseContrast ? Color.white : Color.black.opacity(0.8), lineWidth: increaseContrast ? 2 : 1.4)
+                        )
+                        .frame(width: 18, height: 22)
+                        .shadow(color: .black.opacity(0.35), radius: 3, x: 0, y: 1)
+
+                    Text(verbatim: cursor.chipText)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(increaseContrast ? Color.black.opacity(0.96) : Color.black.opacity(0.82), in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(
+                                increaseContrast ? Color.white.opacity(0.9) : accentColor.opacity(0.75),
+                                lineWidth: increaseContrast ? 1.5 : 1
+                            )
+                        )
+                        .offset(x: 2, y: 12)
+                }
+                .opacity(cursor.dimmed ? 0.55 : 1.0)
+                .offset(x: cursor.point.x, y: cursor.point.y)
+                .animation(reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.18), value: cursor.point)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private struct ScreenOverlayView: View {
+        @ObservedObject var state: ScreenOverlayState
 
         private let gold = Color(red: 0.878, green: 0.706, blue: 0.353)
 
@@ -147,21 +381,21 @@ final class TargetOverlayController {
                 ForEach(state.boxes) { box in
                     ZStack(alignment: .topLeading) {
                         RoundedRectangle(cornerRadius: 8)
-                            .stroke(gold, lineWidth: 2.5)
+                            .stroke(gold, lineWidth: state.increaseContrast ? 3.5 : 2.5)
                             .background(gold.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                             .shadow(color: gold.opacity(0.45), radius: 8)
                             .frame(width: max(14, box.rect.width), height: max(14, box.rect.height))
                             .position(x: box.rect.midX, y: box.rect.midY)
                         if let label = box.label, !label.isEmpty {
-                            Text(label)
+                            Text(verbatim: label)
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(Color.black.opacity(0.84), in: Capsule())
-                                .overlay(Capsule().stroke(gold.opacity(0.65), lineWidth: 1))
+                                .background(Color.black.opacity(state.increaseContrast ? 0.95 : 0.84), in: Capsule())
+                                .overlay(Capsule().stroke(gold.opacity(0.75), lineWidth: 1))
                                 .position(
-                                    x: max(56, min(box.rect.midX, screenSize.width - 56)),
+                                    x: max(56, min(box.rect.midX, state.screenSize.width - 56)),
                                     y: max(18, box.rect.minY - 16)
                                 )
                         }
@@ -176,15 +410,15 @@ final class TargetOverlayController {
                         ArrowHeadShape(from: arrow.from, to: arrow.to)
                             .stroke(gold, style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round))
                         if let label = arrow.label, !label.isEmpty {
-                            Text(label)
+                            Text(verbatim: label)
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(Color.black.opacity(0.84), in: Capsule())
                                 .position(
-                                    x: max(56, min((arrow.from.x + arrow.to.x) / 2, screenSize.width - 56)),
-                                    y: max(20, min((arrow.from.y + arrow.to.y) / 2 - 18, screenSize.height - 20))
+                                    x: max(56, min((arrow.from.x + arrow.to.x) / 2, state.screenSize.width - 56)),
+                                    y: max(20, min((arrow.from.y + arrow.to.y) / 2 - 18, state.screenSize.height - 20))
                                 )
                         }
                     }
@@ -192,14 +426,14 @@ final class TargetOverlayController {
 
                 ForEach(state.steps) { step in
                     HStack(spacing: 6) {
-                        Text("\(step.number)")
+                        Text(verbatim: "\(step.number)")
                             .font(.system(size: 12.5, weight: .bold))
                             .foregroundStyle(.black)
                             .frame(width: 24, height: 24)
                             .background(gold, in: Circle())
                             .shadow(color: gold.opacity(0.55), radius: 6)
                         if let label = step.label, !label.isEmpty {
-                            Text(label)
+                            Text(verbatim: label)
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8)
@@ -208,206 +442,513 @@ final class TargetOverlayController {
                         }
                     }
                     .position(
-                        x: max(54, min(step.point.x, screenSize.width - 80)),
-                        y: max(22, min(step.point.y, screenSize.height - 22))
+                        x: max(54, min(step.point.x, state.screenSize.width - 80)),
+                        y: max(22, min(step.point.y, state.screenSize.height - 22))
                     )
                 }
 
                 ForEach(state.labels) { tag in
-                    Text(tag.text)
+                    Text(verbatim: tag.text)
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.82), in: Capsule())
+                        .background(Color.black.opacity(0.84), in: Capsule())
                         .overlay(Capsule().stroke(gold.opacity(0.5), lineWidth: 1))
                         .position(
-                            x: max(60, min(tag.point.x, screenSize.width - 60)),
-                            y: max(22, min(tag.point.y, screenSize.height - 22))
+                            x: max(60, min(tag.point.x, state.screenSize.width - 60)),
+                            y: max(22, min(tag.point.y, state.screenSize.height - 22))
                         )
                 }
 
-                if let pulse = state.pulse {
-                    if let pt = pulse.point {
-                        ZStack {
-                            Circle()
-                                .stroke(gold, lineWidth: 2.5)
-                                .frame(width: expanded ? 56 : 22, height: expanded ? 56 : 22)
-                                .opacity(expanded ? 0.0 : 0.95)
-                            Circle()
-                                .fill(gold.opacity(0.18))
-                                .stroke(gold, lineWidth: 2)
-                                .frame(width: 24, height: 24)
-                            Text(pulse.label)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.black.opacity(0.78), in: Capsule())
-                                .offset(y: 26)
-                        }
-                        .position(x: max(40, min(pt.x, screenSize.width - 40)), y: max(30, min(pt.y, screenSize.height - 40)))
-                        .id(pulse.id)
-                        .onAppear {
-                            expanded = false
-                            withAnimation(.easeOut(duration: 0.65)) {
-                                expanded = true
-                            }
-                        }
-                    } else {
-                        Text(pulse.label)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(Color.black.opacity(0.76), in: Capsule())
-                            .position(x: screenSize.width / 2, y: 76)
-                            .id(pulse.id)
-                    }
+                if let highlight = state.highlight {
+                    HighlightFrameView(
+                        highlight: highlight,
+                        reduceMotion: state.reduceMotion,
+                        increaseContrast: state.increaseContrast
+                    )
+                }
+
+                if let cursor = state.cursor {
+                    VirtualCursorView(
+                        cursor: cursor,
+                        reduceMotion: state.reduceMotion,
+                        increaseContrast: state.increaseContrast
+                    )
                 }
             }
+            .frame(width: state.screenSize.width, height: state.screenSize.height, alignment: .topLeading)
             .allowsHitTesting(false)
         }
     }
 
-    private var panel: OverlayPanel?
-    private let state = OverlayState()
-    private var pulseDismissTask: Task<Void, Never>?
+    private let preferences = AgentPresencePreferences.shared
+    private var panelsByDisplayID: [CGDirectDisplayID: (panel: OverlayPanel, state: ScreenOverlayState)] = [:]
+    private var screenObserver: NSObjectProtocol?
+    private var accessibilityObserver: NSObjectProtocol?
+    private var globalPointerMonitor: Any?
+    private var localPointerMonitor: Any?
+
+    private var fence = AgentPresenceGenerationFence()
+    private var activeEvent: AgentPresenceEvent?
+    private var lastCursorQuartzPoint: AgentPresencePoint?
+    private var cursorTrailQuartzPoints: [AgentPresencePoint] = []
+    private var lastMouseEventPoint: CGPoint?
+    private var userTookOverPointer = false
+    private var guideAnnotations: [StoredGuideAnnotation] = []
+    private var clearPresenceTask: Task<Void, Never>?
     private var guideDismissTask: Task<Void, Never>?
 
-    private var isEnabled: Bool {
-        if UserDefaults.standard.object(forKey: Self.showOutlineDefaultsKey) == nil {
-            return true
+    private init() {
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.rebuildPanels()
+            }
         }
-        return UserDefaults.standard.bool(forKey: Self.showOutlineDefaultsKey)
+        accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.reloadSettings()
+            }
+        }
+    }
+
+    deinit {
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let accessibilityObserver { NotificationCenter.default.removeObserver(accessibilityObserver) }
+        if let globalPointerMonitor { NSEvent.removeMonitor(globalPointerMonitor) }
+        if let localPointerMonitor { NSEvent.removeMonitor(localPointerMonitor) }
+    }
+
+    func reloadSettings() {
+        let mode = preferences.mode
+        if mode == .off {
+            clearPresenceTask?.cancel()
+            activeEvent = nil
+            stopPointerTakeoverMonitors()
+            for entry in panelsByDisplayID.values {
+                entry.state.clearPresence()
+            }
+            orderOutEmptyPanels()
+            return
+        }
+        if mode != .cursorAndHighlight {
+            stopPointerTakeoverMonitors()
+        }
+        reprojectAll()
+    }
+
+    func clearImmediately() {
+        clearPresenceTask?.cancel()
+        clearPresenceTask = nil
+        guideDismissTask?.cancel()
+        guideDismissTask = nil
+        activeEvent = nil
+        userTookOverPointer = false
+        cursorTrailQuartzPoints.removeAll()
+        guideAnnotations.removeAll()
+        stopPointerTakeoverMonitors()
+        for entry in panelsByDisplayID.values {
+            entry.state.clearPresence()
+            entry.state.clearGuide()
+            entry.panel.orderOut(nil)
+        }
     }
 
     func showAction(quartzPoint: (Double, Double)?, label: String) {
-        if let qpt = quartzPoint {
-            apply(.actionPulse(x: qpt.0, y: qpt.1, label: label))
-        } else {
-            apply(.actionPulse(x: nil, y: nil, label: label))
+        let pt = quartzPoint.map { AgentPresencePoint(x: $0.0, y: $0.1) }
+        handle(AgentPresenceEvent(
+            generation: max(1, fence.highestGeneration),
+            phase: .acting,
+            point: pt,
+            label: PresenceLabelSanitiser.sanitizeRaw(label),
+            backend: .local
+        ))
+    }
+
+    func handle(_ event: AgentPresenceEvent) {
+        guard fence.shouldAccept(event) else { return }
+
+        let mode = preferences.mode
+        guard mode != .off else {
+            clearPresenceStateOnly()
+            return
+        }
+
+        clearPresenceTask?.cancel()
+        clearPresenceTask = nil
+
+        if event.phase == .acting {
+            userTookOverPointer = false
+        }
+
+        if let pt = event.point, pt.isFinite {
+            if let prev = lastCursorQuartzPoint, prev != pt {
+                cursorTrailQuartzPoints.append(prev)
+                if cursorTrailQuartzPoints.count > 3 {
+                    cursorTrailQuartzPoints.removeFirst(cursorTrailQuartzPoints.count - 3)
+                }
+            }
+            lastCursorQuartzPoint = pt
+        } else if let rect = event.targetRect, rect.isValid {
+            if let prev = lastCursorQuartzPoint, prev != rect.center {
+                cursorTrailQuartzPoints.append(prev)
+                if cursorTrailQuartzPoints.count > 3 {
+                    cursorTrailQuartzPoints.removeFirst(cursorTrailQuartzPoints.count - 3)
+                }
+            }
+            lastCursorQuartzPoint = rect.center
+        }
+
+        activeEvent = event
+        syncPanels()
+        reprojectAll()
+
+        switch event.phase {
+        case .thinking, .looking, .acting, .awaitingApproval:
+            if mode == .cursorAndHighlight {
+                startPointerTakeoverMonitorsIfNeeded()
+            } else {
+                stopPointerTakeoverMonitors()
+            }
+
+        case .done, .failed:
+            stopPointerTakeoverMonitors()
+            // Clear overlay well within 1 second on normal completion or failure.
+            let delayMS: Int = (event.phase == .failed) ? 650 : 450
+            clearPresenceTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(delayMS))
+                guard !Task.isCancelled, let self else { return }
+                self.clearPresenceStateOnly()
+            }
         }
     }
 
     func apply(_ command: OverlayAnnotationCommand) {
         if case .clear = command {
-            pulseDismissTask?.cancel()
-            guideDismissTask?.cancel()
-            state.pulse = nil
-            state.clearGuide()
-            panel?.orderOut(nil)
+            clearImmediately()
             return
         }
-        guard isEnabled else { return }
-
-        let anchorPoint: CGPoint?
-        switch command {
-        case .actionPulse(let x, let y, _):
-            anchorPoint = (x != nil && y != nil) ? CGPoint(x: x!, y: y!) : nil
-        case .box(let x, let y, let w, let h, _):
-            anchorPoint = CGPoint(x: x + w / 2, y: y + h / 2)
-        case .arrow(let x1, let y1, _, _, _):
-            anchorPoint = CGPoint(x: x1, y: y1)
-        case .step(_, let x, let y, _):
-            anchorPoint = CGPoint(x: x, y: y)
-        case .label(let x, let y, _):
-            anchorPoint = CGPoint(x: x, y: y)
-        case .clear:
-            return
-        }
-
-        guard let target = resolveScreenAndBounds(forQuartzPoint: anchorPoint) else { return }
-        ensurePanel(for: target.screen)
-
-        func toLocal(_ qx: Double, _ qy: Double) -> CGPoint {
-            CGPoint(x: qx - Double(target.quartzBounds.minX), y: qy - Double(target.quartzBounds.minY))
-        }
+        guard preferences.mode != .off else { return }
 
         switch command {
         case .actionPulse(let x, let y, let label):
-            let localPt = (x != nil && y != nil) ? toLocal(x!, y!) : nil
-            state.pulse = OverlayState.ActionPulse(point: localPt, label: label)
-            panel?.orderFrontRegardless()
-            pulseDismissTask?.cancel()
-            pulseDismissTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(850))
-                guard !Task.isCancelled, let self else { return }
-                self.state.pulse = nil
-                if !self.state.hasAnyGuideAnnotation {
-                    self.panel?.orderOut(nil)
-                }
-            }
+            let pt = (x != nil && y != nil) ? AgentPresencePoint(x: x!, y: y!) : nil
+            handle(AgentPresenceEvent(
+                generation: max(1, fence.highestGeneration),
+                phase: .acting,
+                point: pt,
+                label: PresenceLabelSanitiser.sanitizeRaw(label),
+                backend: .fastGUI
+            ))
+            return
 
         case .box(let x, let y, let w, let h, let label):
-            let origin = toLocal(x, y)
-            state.boxes.append(OverlayState.GuideBox(rect: CGRect(x: origin.x, y: origin.y, width: w, height: h), label: label))
-            if state.boxes.count > 8 { state.boxes.removeFirst() }
-            scheduleGuideDismiss()
+            let safe = label.map { PresenceLabelSanitiser.sanitizeRaw($0) }
+            guideAnnotations.append(.box(x: x, y: y, width: w, height: h, label: safe))
+            if guideAnnotations.count > 18 { guideAnnotations.removeFirst() }
 
         case .arrow(let x1, let y1, let x2, let y2, let label):
-            state.arrows.append(OverlayState.GuideArrow(from: toLocal(x1, y1), to: toLocal(x2, y2), label: label))
-            if state.arrows.count > 8 { state.arrows.removeFirst() }
-            scheduleGuideDismiss()
+            let safe = label.map { PresenceLabelSanitiser.sanitizeRaw($0) }
+            guideAnnotations.append(.arrow(x1: x1, y1: y1, x2: x2, y2: y2, label: safe))
+            if guideAnnotations.count > 18 { guideAnnotations.removeFirst() }
 
         case .step(let number, let x, let y, let label):
-            state.steps.append(OverlayState.GuideStep(number: number, point: toLocal(x, y), label: label))
-            if state.steps.count > 12 { state.steps.removeFirst() }
-            scheduleGuideDismiss()
+            let safe = label.map { PresenceLabelSanitiser.sanitizeRaw($0) }
+            guideAnnotations.append(.step(number: number, x: x, y: y, label: safe))
+            if guideAnnotations.count > 24 { guideAnnotations.removeFirst() }
 
         case .label(let x, let y, let text):
-            state.labels.append(OverlayState.GuideLabel(point: toLocal(x, y), text: text))
-            if state.labels.count > 8 { state.labels.removeFirst() }
-            scheduleGuideDismiss()
+            guideAnnotations.append(.label(x: x, y: y, text: PresenceLabelSanitiser.sanitizeRaw(text)))
+            if guideAnnotations.count > 18 { guideAnnotations.removeFirst() }
 
         case .clear:
-            break
+            return
         }
+
+        syncPanels()
+        reprojectAll()
+        scheduleGuideDismiss()
+    }
+
+    private func clearPresenceStateOnly() {
+        clearPresenceTask?.cancel()
+        clearPresenceTask = nil
+        activeEvent = nil
+        userTookOverPointer = false
+        cursorTrailQuartzPoints.removeAll()
+        stopPointerTakeoverMonitors()
+        for entry in panelsByDisplayID.values {
+            entry.state.clearPresence()
+        }
+        orderOutEmptyPanels()
     }
 
     private func scheduleGuideDismiss() {
-        panel?.orderFrontRegardless()
         guideDismissTask?.cancel()
         guideDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(12))
             guard !Task.isCancelled, let self else { return }
-            self.state.clearGuide()
-            if self.state.pulse == nil {
-                self.panel?.orderOut(nil)
+            self.guideAnnotations.removeAll()
+            for entry in self.panelsByDisplayID.values {
+                entry.state.clearGuide()
+            }
+            self.orderOutEmptyPanels()
+        }
+    }
+
+    private func startPointerTakeoverMonitorsIfNeeded() {
+        guard globalPointerMonitor == nil && localPointerMonitor == nil else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown]
+        globalPointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.handlePointerEvent(event)
+        }
+        localPointerMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.handlePointerEvent(event)
+            return event
+        }
+    }
+
+    private func stopPointerTakeoverMonitors() {
+        if let globalPointerMonitor {
+            NSEvent.removeMonitor(globalPointerMonitor)
+            self.globalPointerMonitor = nil
+        }
+        if let localPointerMonitor {
+            NSEvent.removeMonitor(localPointerMonitor)
+            self.localPointerMonitor = nil
+        }
+        lastMouseEventPoint = nil
+    }
+
+    private func handlePointerEvent(_ event: NSEvent) {
+        let loc = NSEvent.mouseLocation
+        let dist: Double
+        if let prev = lastMouseEventPoint {
+            dist = hypot(Double(loc.x - prev.x), Double(loc.y - prev.y))
+        } else {
+            dist = 0
+        }
+        lastMouseEventPoint = loc
+
+        let isDown = (event.type == .leftMouseDown || event.type == .rightMouseDown)
+        let injected = InjectedInputTracker.isInjected(event.cgEvent)
+        let posting = InjectedInputTracker.shared.isPosting
+        if PointerTakeoverClassifier.isUserPointerTakeover(
+            isMouseDown: isDown,
+            isInjectedEvent: injected,
+            isTrackerPosting: posting,
+            movementDistance: dist
+        ) {
+            if !userTookOverPointer {
+                userTookOverPointer = true
+                reprojectAll()
             }
         }
     }
 
-    private func resolveScreenAndBounds(forQuartzPoint qpt: CGPoint?) -> (screen: NSScreen, quartzBounds: CGRect)? {
-        if let qpt {
-            for screen in NSScreen.screens {
-                if let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
-                    let bounds = CGDisplayBounds(CGDirectDisplayID(num.uint32Value))
-                    if bounds.contains(qpt) {
-                        return (screen, bounds)
-                    }
+    private func currentDisplays() -> [(display: DisplayDescriptor, screen: NSScreen)] {
+        var result: [(DisplayDescriptor, NSScreen)] = []
+        let primaryID = CGMainDisplayID()
+        for screen in NSScreen.screens {
+            guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                continue
+            }
+            let id = CGDirectDisplayID(num.uint32Value)
+            let b = CGDisplayBounds(id)
+            let rect = AgentPresenceRect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+            guard rect.isValid else { continue }
+            let desc = DisplayDescriptor(
+                id: id,
+                quartzBounds: rect,
+                scaleFactor: Double(screen.backingScaleFactor),
+                isPrimary: id == primaryID
+            )
+            result.append((desc, screen))
+        }
+        return result
+    }
+
+    private func syncPanels() {
+        let activeScreens = currentDisplays()
+        let activeIDs = Set(activeScreens.map(\.display.id))
+
+        for (id, entry) in panelsByDisplayID where !activeIDs.contains(id) {
+            entry.panel.orderOut(nil)
+            panelsByDisplayID.removeValue(forKey: id)
+        }
+
+        for item in activeScreens {
+            let id = item.display.id
+            if let existing = panelsByDisplayID[id] {
+                if existing.panel.frame != item.screen.frame {
+                    existing.panel.setFrame(item.screen.frame, display: false)
+                    existing.state.screenSize = item.screen.frame.size
+                }
+            } else {
+                let panel = OverlayPanel(screen: item.screen, displayID: id)
+                let state = ScreenOverlayState(screenSize: item.screen.frame.size)
+                panel.contentViewController = NSHostingController(rootView: ScreenOverlayView(state: state))
+                panelsByDisplayID[id] = (panel, state)
+            }
+        }
+    }
+
+    private func rebuildPanels() {
+        syncPanels()
+        reprojectAll()
+    }
+
+    private func reprojectAll() {
+        let activeScreens = currentDisplays()
+        let descriptors = activeScreens.map(\.display)
+        let mode = preferences.mode
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+
+        for entry in panelsByDisplayID.values {
+            entry.state.reduceMotion = reduceMotion
+            entry.state.increaseContrast = increaseContrast
+            entry.state.clearPresence()
+            entry.state.clearGuide()
+        }
+
+        guard mode != .off, !descriptors.isEmpty else {
+            orderOutEmptyPanels()
+            return
+        }
+
+        // 1. Project Guide annotations stored in global Quartz coordinates.
+        for ann in guideAnnotations {
+            switch ann {
+            case .box(let x, let y, let w, let h, let label):
+                let qRect = AgentPresenceRect(x: x, y: y, width: w, height: h)
+                for mapped in DisplayCoordinateMapper.mapRect(qRect, displays: descriptors) {
+                    guard let st = panelsByDisplayID[mapped.displayID]?.state else { continue }
+                    let r = mapped.localRect
+                    st.boxes.append(ScreenOverlayState.GuideBox(
+                        rect: CGRect(x: r.x, y: r.y, width: r.width, height: r.height),
+                        label: label
+                    ))
+                }
+            case .arrow(let x1, let y1, let x2, let y2, let label):
+                let p1 = AgentPresencePoint(x: x1, y: y1)
+                let p2 = AgentPresencePoint(x: x2, y: y2)
+                if let m1 = DisplayCoordinateMapper.mapPoint(p1, displays: descriptors),
+                   let desc = descriptors.first(where: { $0.id == m1.displayID }),
+                   let st = panelsByDisplayID[m1.displayID]?.state {
+                    let localEnd = CGPoint(x: p2.x - desc.quartzBounds.x, y: p2.y - desc.quartzBounds.y)
+                    st.arrows.append(ScreenOverlayState.GuideArrow(
+                        from: CGPoint(x: m1.localPoint.x, y: m1.localPoint.y),
+                        to: localEnd,
+                        label: label
+                    ))
+                }
+            case .step(let number, let x, let y, let label):
+                if let m = DisplayCoordinateMapper.mapPoint(AgentPresencePoint(x: x, y: y), displays: descriptors),
+                   let st = panelsByDisplayID[m.displayID]?.state {
+                    st.steps.append(ScreenOverlayState.GuideStep(
+                        number: number,
+                        point: CGPoint(x: m.localPoint.x, y: m.localPoint.y),
+                        label: label
+                    ))
+                }
+            case .label(let x, let y, let text):
+                if let m = DisplayCoordinateMapper.mapPoint(AgentPresencePoint(x: x, y: y), displays: descriptors),
+                   let st = panelsByDisplayID[m.displayID]?.state {
+                    st.labels.append(ScreenOverlayState.GuideLabel(
+                        point: CGPoint(x: m.localPoint.x, y: m.localPoint.y),
+                        text: text
+                    ))
                 }
             }
         }
-        guard let fallback = NSScreen.main ?? NSScreen.screens.first else { return nil }
-        if let num = fallback.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
-            return (fallback, CGDisplayBounds(CGDirectDisplayID(num.uint32Value)))
+
+        // 2. Project active presence highlight & virtual cursor.
+        if let event = activeEvent {
+            // Component or window highlight frame.
+            if let rect = event.targetRect, rect.isValid {
+                for mapped in DisplayCoordinateMapper.mapRect(rect, displays: descriptors) {
+                    guard let entry = panelsByDisplayID[mapped.displayID] else { continue }
+                    let r = mapped.localRect
+                    let approxWidth = max(68.0, min(280.0, Double(event.label.count) * 7.2 + 22.0))
+                    let placement = DisplayCoordinateMapper.clampLabel(
+                        for: r,
+                        labelSize: (width: approxWidth, height: 24.0),
+                        displaySize: (width: Double(entry.state.screenSize.width), height: Double(entry.state.screenSize.height))
+                    )
+                    entry.state.highlight = ScreenOverlayState.LocalHighlight(
+                        id: event.sequence,
+                        rect: CGRect(x: r.x, y: r.y, width: r.width, height: r.height),
+                        phase: event.phase,
+                        label: event.label,
+                        labelOrigin: CGPoint(x: placement.origin.x, y: placement.origin.y)
+                    )
+                }
+            }
+
+            // Virtual agent cursor (only in `.cursorAndHighlight` mode and not hidden by human pointer takeover).
+            if mode == .cursorAndHighlight && !userTookOverPointer {
+                let targetQuartzPoint: AgentPresencePoint?
+                if let pt = event.point, pt.isFinite {
+                    targetQuartzPoint = pt
+                } else if let rect = event.targetRect, rect.isValid {
+                    targetQuartzPoint = rect.center
+                } else if let last = lastCursorQuartzPoint {
+                    targetQuartzPoint = last
+                } else if event.phase == .thinking,
+                          let primary = descriptors.first(where: { $0.isPrimary }) ?? descriptors.first {
+                    targetQuartzPoint = AgentPresencePoint(
+                        x: primary.quartzBounds.x + primary.quartzBounds.width / 2.0,
+                        y: primary.quartzBounds.y + primary.quartzBounds.height - 130.0
+                    )
+                } else {
+                    targetQuartzPoint = nil
+                }
+
+                if let qpt = targetQuartzPoint,
+                   let mapped = DisplayCoordinateMapper.mapPoint(qpt, displays: descriptors),
+                   let desc = descriptors.first(where: { $0.id == mapped.displayID }),
+                   let entry = panelsByDisplayID[mapped.displayID] {
+                    let localTrail: [CGPoint] = cursorTrailQuartzPoints.compactMap { tpt in
+                        guard desc.quartzBounds.contains(tpt) else { return nil }
+                        return CGPoint(x: tpt.x - desc.quartzBounds.x, y: tpt.y - desc.quartzBounds.y)
+                    }
+                    let isClickLike = (event.phase == .acting) && (
+                        event.toolKind == MacToolName.click.rawValue
+                        || event.toolKind == MacToolName.press.rawValue
+                        || event.toolKind == "element_press"
+                    )
+                    let chip = "FreeJump · \(event.backend.displayName)"
+                    entry.state.cursor = ScreenOverlayState.LocalCursor(
+                        point: CGPoint(x: mapped.localPoint.x, y: mapped.localPoint.y),
+                        trail: localTrail,
+                        phase: event.phase,
+                        chipText: chip,
+                        rippleID: isClickLike ? event.sequence : nil,
+                        dimmed: (event.phase == .thinking)
+                    )
+                }
+            }
         }
-        return (fallback, fallback.frame)
+
+        orderOutEmptyPanels()
     }
 
-    private func ensurePanel(for targetScreen: NSScreen) {
-        if let existing = panel {
-            if existing.frame != targetScreen.frame {
-                existing.setFrame(targetScreen.frame, display: false)
-                let root = OverlayCanvasView(state: state, screenSize: targetScreen.frame.size)
-                existing.contentViewController = NSHostingController(rootView: root)
+    private func orderOutEmptyPanels() {
+        for entry in panelsByDisplayID.values {
+            if entry.state.hasContent {
+                entry.panel.orderFrontRegardless()
+            } else {
+                entry.panel.orderOut(nil)
             }
-        } else {
-            let win = OverlayPanel(screen: targetScreen)
-            let root = OverlayCanvasView(state: state, screenSize: targetScreen.frame.size)
-            win.contentViewController = NSHostingController(rootView: root)
-            panel = win
         }
     }
 }

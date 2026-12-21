@@ -63,6 +63,7 @@ public actor FastGUIBackend: AgentBackend {
     public static let sentinelExecutablePath = "freejump://fast-gui"
 
     public nonisolated let kind: AgentKind = .claudeCode
+    public nonisolated var presenceBackend: AgentPresenceBackend { .fastGUI }
     public nonisolated let capabilities: AgentCapabilities = AgentCapabilities(
         streaming: true,
         mcp: true,
@@ -80,6 +81,7 @@ public actor FastGUIBackend: AgentBackend {
     private let maxSteps: Int
     private let actionSettleOverride: ((FastGUICommand) -> UInt64)?
     private let onOverlayCommand: (@Sendable (OverlayAnnotationCommand) -> Void)?
+    private let presenceSink: (any AgentPresenceSink)?
     private let memoryStore: SharedMemoryStore
     private let memoryGuard: MemoryWriteGuard
     private let memoryBuilder: MemoryContextBuilder
@@ -235,6 +237,7 @@ public actor FastGUIBackend: AgentBackend {
         maxSteps: Int = 10,
         actionSettleOverride: ((FastGUICommand) -> UInt64)? = nil,
         onOverlayCommand: (@Sendable (OverlayAnnotationCommand) -> Void)? = nil,
+        presenceSink: (any AgentPresenceSink)? = nil,
         memoryStore: SharedMemoryStore = .shared,
         memoryGuard: MemoryWriteGuard? = nil,
         memoryBuilder: MemoryContextBuilder? = nil,
@@ -250,6 +253,7 @@ public actor FastGUIBackend: AgentBackend {
         self.maxSteps = max(1, min(maxSteps, 16))
         self.actionSettleOverride = actionSettleOverride
         self.onOverlayCommand = onOverlayCommand
+        self.presenceSink = presenceSink
         self.memoryStore = memoryStore
         self.memoryGuard = memoryGuard ?? MemoryWriteGuard(store: memoryStore, preferences: memoryPreferences)
         self.memoryBuilder = memoryBuilder ?? MemoryContextBuilder(store: memoryStore, preferences: memoryPreferences)
@@ -403,6 +407,13 @@ public actor FastGUIBackend: AgentBackend {
             )
             forceScreenshotNextStep = false
             let screenContext = await captureContextIfAvailable(step: step, needScreenshot: needVisual, userPrompt: turn.prompt)
+            emitPresence(
+                phase: .thinking,
+                label: "Thinking",
+                toolKind: "fast_gui_step",
+                appName: stepStartFrontApp.appName.isEmpty ? nil : stepStartFrontApp.appName,
+                bundleIdentifier: stepStartFrontApp.bundleIdentifier
+            )
             let preActionSignature = uiStateSignature()
             var userSections: [String] = ["Step \(step)/\(maxSteps)", screenContext.textSummary]
             if !notes.isEmpty {
@@ -799,6 +810,7 @@ public actor FastGUIBackend: AgentBackend {
         switch cmd {
         case .say(let text):
             let safe = SecretRedactor.redact(text, secret: secret)
+            emitPresence(phase: .thinking, label: "Thinking", toolKind: "say")
             continuation.yield(.textDelta(safe + "\n"))
             return CommandExecutionOutcome(observation: "Said: \(safe)", doneText: nil, waitMS: 0, isError: false)
 
@@ -880,6 +892,7 @@ public actor FastGUIBackend: AgentBackend {
                   let cropped = guiDriver.cropInspectRegion(imagePath: path, x: x, y: y, w: w, h: h) else {
                 return CommandExecutionOutcome(observation: "inspect: no screenshot available to zoom", doneText: nil, waitMS: 0, isError: true)
             }
+            emitPresence(phase: .looking, label: "Inspecting region", toolKind: "inspect")
             pendingInspectJPEG = cropped
             return CommandExecutionOutcome(observation: "inspect: zoomed region (\(x), \(y), \(w)×\(h)) attached for next step", doneText: nil, waitMS: 0, isError: false)
 
@@ -892,6 +905,7 @@ public actor FastGUIBackend: AgentBackend {
                     isError: false
                 )
             }
+            emitPresence(phase: .looking, label: "Viewing screen", toolKind: "look")
             forceScreenshotNextStep = true
             return CommandExecutionOutcome(observation: "Captured screenshot for next step.", doneText: nil, waitMS: 0, isError: false)
 
@@ -982,13 +996,17 @@ public actor FastGUIBackend: AgentBackend {
             return await runTool(name: "press_key", args: ["combo": combo], summary: combo, secret: secret, waitMS: 350)
 
         case .holdKey(let key):
+            emitPresence(phase: .acting, label: "Holding \(key)", toolKind: "hold_key")
             let out = guiDriver.holdKey(key)
             if !out.isError { heldKeyNames.insert(key) }
+            emitPresence(phase: out.isError ? .failed : .done, label: out.isError ? "Hold failed" : "Held \(key)", toolKind: "hold_key")
             return CommandExecutionOutcome(observation: "hold \(key): \(out.message)", doneText: nil, waitMS: 0, isError: out.isError)
 
         case .releaseKey(let key):
+            emitPresence(phase: .acting, label: "Releasing \(key)", toolKind: "release_key")
             let out = guiDriver.releaseKey(key)
             if key == "all" { heldKeyNames.removeAll() } else { heldKeyNames.remove(key) }
+            emitPresence(phase: out.isError ? .failed : .done, label: out.isError ? "Release failed" : "Released \(key)", toolKind: "release_key")
             return CommandExecutionOutcome(observation: "release \(key): \(out.message)", doneText: nil, waitMS: 0, isError: out.isError)
 
         case .scroll(let x, let y, let dx, let dy):
@@ -1152,11 +1170,60 @@ public actor FastGUIBackend: AgentBackend {
         return visualTerms.contains { lower.contains($0) }
     }
 
+    private func emitPresence(
+        phase: AgentPresencePhase,
+        label: String,
+        toolKind: String,
+        targetRect: AgentPresenceRect? = nil,
+        appName: String? = nil,
+        bundleIdentifier: String? = nil
+    ) {
+        guard let presenceSink else { return }
+        let suppressed = PresenceLabelSanitiser.shouldSuppressTargetRect(
+            bundleIdentifier: bundleIdentifier,
+            appName: appName,
+            isSecureField: false
+        )
+        let safeLabel: String
+        if suppressed {
+            safeLabel = PresenceLabelSanitiser.protectedAppLabel
+        } else {
+            safeLabel = PresenceLabelSanitiser.sanitizeRaw(label)
+        }
+        let rect = suppressed ? nil : targetRect?.clamped()
+        presenceSink.emit(AgentPresenceEvent(
+            generation: session?.generation ?? 0,
+            phase: phase,
+            point: rect?.center,
+            targetRect: rect,
+            label: safeLabel,
+            toolKind: toolKind,
+            backend: .fastGUI,
+            appName: appName
+        ))
+    }
+
     private func captureContextIfAvailable(step: Int, needScreenshot: Bool, userPrompt: String = "") async -> (textSummary: String, jpegBase64: String?) {
         let driver = self.guiDriver
         let isAXOnly = (perceptionMode == .axOnly)
         let front = driver.frontmostAppInfo()
         self.stepStartFrontApp = (appName: front.appName, bundleIdentifier: front.bundleIdentifier)
+        let frontRect = driver.frontmostWindowFrame().map {
+            AgentPresenceRect(x: Double($0.origin.x), y: Double($0.origin.y), width: Double($0.size.width), height: Double($0.size.height))
+        }
+        let lookLabel = PresenceLabelSanitiser.label(
+            actionVerb: "Reading",
+            appName: front.appName.isEmpty ? nil : front.appName,
+            bundleIdentifier: front.bundleIdentifier
+        )
+        emitPresence(
+            phase: .looking,
+            label: lookLabel.isEmpty ? "Reading screen" : lookLabel,
+            toolKind: "capture_context",
+            targetRect: frontRect,
+            appName: front.appName.isEmpty ? nil : front.appName,
+            bundleIdentifier: front.bundleIdentifier
+        )
         let windowText = driver.frontmostWindowText(maxChars: isAXOnly ? 3600 : 2400)
         let elements = driver.frontmostElementTable(limit: isAXOnly ? 75 : 55)
         let previousSnapshot = self.previousElementTable
@@ -1320,7 +1387,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.4", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.5", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:

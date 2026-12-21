@@ -206,8 +206,25 @@ final class ChatWindowModel: ObservableObject {
         !(useFastGUIEngine && fastGUIPerceptionMode == .axOnly)
     }
 
+    private final class ActivePresenceBackendBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current: AgentPresenceBackend = .local
+        func set(_ value: AgentPresenceBackend) {
+            lock.withLock { current = value }
+        }
+        func get() -> AgentPresenceBackend {
+            lock.withLock { current }
+        }
+    }
+
+    private let activePresenceBackend = ActivePresenceBackendBox()
+    let presencePreferences = AgentPresencePreferences.shared
+    let presenceSink: CompositeAgentPresenceSink = CompositeAgentPresenceSink([
+        TargetOverlayPresenceSink(),
+        PresenceVoiceOverAnnouncer.shared
+    ])
     let registry = AgentRegistry()
-    let coordinator = TurnCoordinator()
+    let coordinator: TurnCoordinator
     let windowScope = WindowScopeManager()
     let approvalGate = ApprovalGate(timeoutSeconds: 30)
     let guiDriver = LiveMacGUIDriver()
@@ -223,6 +240,8 @@ final class ChatWindowModel: ObservableObject {
     nonisolated(unsafe) private var axDistributedObserver: NSObjectProtocol?
 
     init() {
+        presencePreferences.migrateIfNeeded()
+        self.coordinator = TurnCoordinator(presenceSink: presenceSink)
         self.memoryWriteGuard = MemoryWriteGuard(store: memoryStore, preferences: memoryPreferences)
         self.memoryContextBuilder = MemoryContextBuilder(store: memoryStore, preferences: memoryPreferences)
         self.discoveryHook = AppDiscoveryHook(store: memoryStore, preferences: memoryPreferences)
@@ -255,6 +274,7 @@ final class ChatWindowModel: ObservableObject {
             workspaceURL = FileManager.default.homeDirectoryForCurrentUser
         }
         if let ws = workspaceURL { recentWorkspaces = [ws] }
+        syncActivePresenceBackend()
 
         actionExecutor = VerifiedActionExecutor(
             scope: windowScope,
@@ -270,10 +290,17 @@ final class ChatWindowModel: ObservableObject {
                     self.defaultPermissionMode == .auto
                 }
             },
-            onVisualFeedback: { point, label in
-                Task { @MainActor in
-                    TargetOverlayController.shared.showAction(quartzPoint: point, label: label)
+            presenceSink: presenceSink,
+            backendProvider: { [box = activePresenceBackend] in
+                box.get()
+            },
+            preActionLeadDelayProvider: { isPointerTool in
+                guard isPointerTool,
+                      AgentPresencePreferences.shared.mode == .cursorAndHighlight,
+                      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+                    return 0
                 }
+                return 180_000_000 // 180ms lead glide before real CGEvent pointer move
             },
             memoryStore: memoryStore,
             memoryGuard: memoryWriteGuard,
@@ -424,12 +451,17 @@ final class ChatWindowModel: ObservableObject {
         return (Localizer.string("status.ready"), .neutral, false)
     }
 
+    private func syncActivePresenceBackend() {
+        activePresenceBackend.set(useFastGUIEngine ? .fastGUI : AgentPresenceBackend(agentKind: selectedAgentKind))
+    }
+
     func refreshAgents() async {
         fastGUIProvider = LocalProviderDiscovery.discover()
         if fastGUIProvider != nil,
            (UserDefaults.standard.object(forKey: Self.useFastGUIKey) as? Bool) == true {
             useFastGUIEngine = true
         }
+        syncActivePresenceBackend()
         agents = await registry.discoverAll()
     }
 
@@ -482,6 +514,7 @@ final class ChatWindowModel: ObservableObject {
         guard fastGUIProvider != nil else { return }
         useFastGUIEngine = true
         UserDefaults.standard.set(true, forKey: Self.useFastGUIKey)
+        syncActivePresenceBackend()
         activeBackend = nil
         if busy || stopping || pendingApproval != nil {
             Task { await coordinator.stop(clearTranscript: false) }
@@ -503,6 +536,7 @@ final class ChatWindowModel: ObservableObject {
         UserDefaults.standard.set(false, forKey: Self.useFastGUIKey)
         selectedAgentKind = kind
         UserDefaults.standard.set(kind.rawValue, forKey: RouterProfileStore.selectedAgentKey)
+        syncActivePresenceBackend()
         activeBackend = nil
         if busy || stopping || pendingApproval != nil {
             Task { await coordinator.stop(clearTranscript: false) }
@@ -709,6 +743,7 @@ final class ChatWindowModel: ObservableObject {
                                 TargetOverlayController.shared.apply(cmd)
                             }
                         },
+                        presenceSink: presenceSink,
                         memoryStore: memoryStore,
                         memoryGuard: memoryWriteGuard,
                         memoryBuilder: memoryContextBuilder,
@@ -791,7 +826,7 @@ final class ChatWindowModel: ObservableObject {
 
     func stop(clear: Bool = false) {
         guiDriver.releaseAllHeldInput()
-        TargetOverlayController.shared.apply(.clear)
+        TargetOverlayController.shared.clearImmediately()
         if clear {
             lastMemoryConfirmation = nil
             Task { await discoveryHook.resetSession() }

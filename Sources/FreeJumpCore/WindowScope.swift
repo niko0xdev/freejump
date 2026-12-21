@@ -77,6 +77,7 @@ public struct AXSnapshotNode: Codable, Equatable, Sendable {
     public let isSettable: Bool
     public let actions: [String]
     public let depth: Int
+    public let frame: AgentPresenceRect?
 
     public init(
         elementRef: String,
@@ -88,7 +89,8 @@ public struct AXSnapshotNode: Codable, Equatable, Sendable {
         isSecure: Bool,
         isSettable: Bool,
         actions: [String],
-        depth: Int
+        depth: Int,
+        frame: AgentPresenceRect? = nil
     ) {
         self.elementRef = elementRef
         self.role = role
@@ -100,6 +102,7 @@ public struct AXSnapshotNode: Codable, Equatable, Sendable {
         self.isSettable = isSettable
         self.actions = actions
         self.depth = depth
+        self.frame = frame
     }
 }
 
@@ -141,6 +144,7 @@ public struct RawAXElementEntry: Sendable {
     public let isSettable: Bool
     public let actions: [String]
     public let depth: Int
+    public let frame: AgentPresenceRect?
 
     public init(
         localHandle: UUID = UUID(),
@@ -152,7 +156,8 @@ public struct RawAXElementEntry: Sendable {
         isSecure: Bool = false,
         isSettable: Bool = false,
         actions: [String] = [],
-        depth: Int = 0
+        depth: Int = 0,
+        frame: AgentPresenceRect? = nil
     ) {
         self.localHandle = localHandle
         self.role = role
@@ -164,6 +169,7 @@ public struct RawAXElementEntry: Sendable {
         self.isSettable = isSettable
         self.actions = actions
         self.depth = depth
+        self.frame = frame
     }
 }
 
@@ -173,9 +179,14 @@ public protocol WindowScopeDriver: AnyObject {
     func availableWindows() -> [(token: UUID, identity: NativeWindowIdentity)]
     func isWindowValid(_ token: UUID, matching identity: NativeWindowIdentity) -> Bool
     func snapshotWindow(_ token: UUID, matching identity: NativeWindowIdentity, limits: AXSnapshotLimits) -> (nodes: [RawAXElementEntry], truncated: Bool)?
+    func windowFrame(_ token: UUID, matching identity: NativeWindowIdentity) -> AgentPresenceRect?
     func performPress(windowToken: UUID, elementHandle: UUID) -> VerifiedActionOutcome
     func performSetValue(windowToken: UUID, elementHandle: UUID, text: String) -> VerifiedActionOutcome
     func performFocusWindow(windowToken: UUID, matching identity: NativeWindowIdentity) -> VerifiedActionOutcome
+}
+
+public extension WindowScopeDriver {
+    func windowFrame(_ token: UUID, matching identity: NativeWindowIdentity) -> AgentPresenceRect? { nil }
 }
 
 /// Manages session-scoped windows for any macOS app via Accessibility.
@@ -401,7 +412,8 @@ public final class WindowScopeManager: @unchecked Sendable {
                 isSecure: isSecure,
                 isSettable: isSecure ? false : item.isSettable,
                 actions: isSecure ? [] : item.actions,
-                depth: min(item.depth, limits.maxDepth)
+                depth: min(item.depth, limits.maxDepth),
+                frame: isSecure ? nil : item.frame?.clamped()
             )
             nodes.append(node)
             map[node.elementRef] = (handle: item.localHandle, node: node)
@@ -430,6 +442,21 @@ public final class WindowScopeManager: @unchecked Sendable {
         public let token: UUID
         public let identity: NativeWindowIdentity
         public let info: ScopedWindowInfo
+        public let windowFrame: AgentPresenceRect?
+
+        public init(
+            windowRef: String,
+            token: UUID,
+            identity: NativeWindowIdentity,
+            info: ScopedWindowInfo,
+            windowFrame: AgentPresenceRect? = nil
+        ) {
+            self.windowRef = windowRef
+            self.token = token
+            self.identity = identity
+            self.info = info
+            self.windowFrame = windowFrame
+        }
     }
 
     public struct ResolvedElementTarget: Sendable {
@@ -437,6 +464,18 @@ public final class WindowScopeManager: @unchecked Sendable {
         public let elementRef: String
         public let elementHandle: UUID
         public let node: AXSnapshotNode
+    }
+
+    public func windowFrame(windowRef: String) -> AgentPresenceRect? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard driver.isTrusted, selectedRefs.contains(windowRef), let entry = listedByRef[windowRef] else {
+            return nil
+        }
+        guard driver.isWindowValid(entry.token, matching: entry.identity) else {
+            return nil
+        }
+        return driver.windowFrame(entry.token, matching: entry.identity)?.clamped()
     }
 
     public func resolveWindow(windowRef: String) throws -> ResolvedWindowTarget {
@@ -450,7 +489,8 @@ public final class WindowScopeManager: @unchecked Sendable {
             selectedRefs.removeAll { $0 == windowRef }
             throw WindowScopeError.windowClosedOrChanged
         }
-        return ResolvedWindowTarget(windowRef: windowRef, token: entry.token, identity: entry.identity, info: entry.info)
+        let frame = driver.windowFrame(entry.token, matching: entry.identity)?.clamped()
+        return ResolvedWindowTarget(windowRef: windowRef, token: entry.token, identity: entry.identity, info: entry.info, windowFrame: frame)
     }
 
     public func resolveElement(elementRef: String, requireNonSecure: Bool = true) throws -> ResolvedElementTarget {
@@ -473,8 +513,9 @@ public final class WindowScopeManager: @unchecked Sendable {
             selectedRefs.removeAll { $0 == windowRef }
             throw WindowScopeError.windowClosedOrChanged
         }
+        let winFrame = driver.windowFrame(winEntry.token, matching: winEntry.identity)?.clamped()
         return ResolvedElementTarget(
-            window: ResolvedWindowTarget(windowRef: windowRef, token: winEntry.token, identity: winEntry.identity, info: winEntry.info),
+            window: ResolvedWindowTarget(windowRef: windowRef, token: winEntry.token, identity: winEntry.identity, info: winEntry.info, windowFrame: winFrame),
             elementRef: elementRef,
             elementHandle: elEntry.handle,
             node: elEntry.node
@@ -614,6 +655,8 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
             kAXTitleAttribute,
             kAXDescriptionAttribute,
             kAXEnabledAttribute,
+            kAXPositionAttribute,
+            kAXSizeAttribute,
             kAXChildrenAttribute
         ]
 
@@ -656,6 +699,16 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
                 }
             }
 
+            let parsedFrame: AgentPresenceRect?
+            if isSecure {
+                parsedFrame = nil
+            } else if let posObj = attrs[kAXPositionAttribute],
+                      let sizeObj = attrs[kAXSizeAttribute] {
+                parsedFrame = Self.extractPresenceRect(posObj: posObj, sizeObj: sizeObj)
+            } else {
+                parsedFrame = nil
+            }
+
             let handle = UUID()
             elementHandles[handle] = el
             nodes.append(RawAXElementEntry(
@@ -668,7 +721,8 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
                 isSecure: isSecure,
                 isSettable: isSettable,
                 actions: actions,
-                depth: depth
+                depth: depth,
+                frame: parsedFrame
             ))
 
             if depth < limits.maxDepth,
@@ -679,6 +733,35 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
             }
         }
         return (nodes, truncated)
+    }
+
+    public func windowFrame(_ token: UUID, matching identity: NativeWindowIdentity) -> AgentPresenceRect? {
+        guard isTrusted,
+              let win = windowElements[token] else {
+            return nil
+        }
+        let attrs = copyMultipleAttrs(win, [kAXPositionAttribute, kAXSizeAttribute])
+        guard let posObj = attrs[kAXPositionAttribute],
+              let sizeObj = attrs[kAXSizeAttribute] else {
+            return nil
+        }
+        return Self.extractPresenceRect(posObj: posObj, sizeObj: sizeObj)
+    }
+
+    private static func extractPresenceRect(posObj: CFTypeRef, sizeObj: CFTypeRef) -> AgentPresenceRect? {
+        guard CFGetTypeID(posObj) == AXValueGetTypeID(),
+              CFGetTypeID(sizeObj) == AXValueGetTypeID() else {
+            return nil
+        }
+        var pt = CGPoint.zero
+        var sz = CGSize.zero
+        guard AXValueGetValue(posObj as! AXValue, .cgPoint, &pt),
+              AXValueGetValue(sizeObj as! AXValue, .cgSize, &sz) else {
+            return nil
+        }
+        let rect = AgentPresenceRect(x: Double(pt.x), y: Double(pt.y), width: Double(sz.width), height: Double(sz.height))
+        guard rect.width >= 1, rect.height >= 1 else { return nil }
+        return rect.clamped()
     }
 
     public func performPress(windowToken: UUID, elementHandle: UUID) -> VerifiedActionOutcome {
