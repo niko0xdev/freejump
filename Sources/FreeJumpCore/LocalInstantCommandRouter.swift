@@ -133,8 +133,15 @@ public enum LocalInstantCommandRouter {
         #"\band\b"#, #"\bthen\b"#, #"\binto\b"#, #"\bwith\b"#, #"\bfor\b"#,
         #"\bcheck\b"#, #"\bsearch\b"#, #"\bfind\b"#, #"\blook\b"#, #"\bread\b"#,
         #"\bprice\b"#, #"\babout\b"#, #"\bto\b"#, #"\bon\b"#, #"\bin\b"#,
+        #"\bsend\b"#, #"\breply\b"#, #"\bcreate\b"#, #"\bwrite\b"#, #"\bdelete\b"#,
+        #"\bsave\b"#, #"\bdownload\b"#, #"\blogin\b"#, #"\bplay\b"#, #"\bmessage\b"#,
+        #"\bemail\b"#, #"\bnote\b"#, #"\bremind\b"#, #"\bsummarize\b"#,
         #"\bvà\b"#, #"\brồi\b"#, #"\bsau đó\b"#, #"\bkiểm tra\b"#, #"\bxem\b"#,
         #"\btìm\b"#, #"\bđọc\b"#, #"\bgiá\b"#, #"\bcho\b"#, #"\btrên\b"#,
+        #"\bnhắn\b"#, #"\bgửi\b"#, #"\btrả lời\b"#, #"\btạo\b"#, #"\bviết\b"#,
+        #"\bsửa\b"#, #"\bxóa\b"#, #"\bxoá\b"#, #"\blưu\b"#, #"\btải\b"#,
+        #"\bđăng\b"#, #"\bđặt\b"#, #"\bmua\b"#, #"\bchụp\b"#, #"\btóm tắt\b"#,
+        #"\bhỏi\b"#, #"\bmuốn\b"#, #"\bđể\b"#,
         #"[,;?!]"#
     ]
 

@@ -235,9 +235,9 @@ final class ChatWindowModel: ObservableObject {
     @Published var agents: [AgentDescriptor] = []
     @Published var selectedAgentKind: AgentKind = .claudeCode
     @Published var useFastGUIEngine: Bool = false
-    @Published var fastGUIPerceptionMode: FastGUIPerceptionMode = .axOnly
+    @Published var fastGUIPerceptionMode: FastGUIPerceptionMode = .axFirstVisionOnDemand
     @Published var fastGUIProvider: DiscoveredAPIProvider?
-    @Published var defaultPermissionMode: PermissionMode = .ask
+    @Published var defaultPermissionMode: PermissionMode = .auto
     @Published var workspaceURL: URL?
     @Published var recentWorkspaces: [URL] = []
 
@@ -344,6 +344,8 @@ final class ChatWindowModel: ObservableObject {
         if let savedPerm = UserDefaults.standard.string(forKey: Self.defaultPermissionModeKey),
            let mode = PermissionMode(rawValue: savedPerm) {
             defaultPermissionMode = mode
+        } else {
+            defaultPermissionMode = .auto
         }
         fastGUIProvider = LocalProviderDiscovery.discover()
         if UserDefaults.standard.object(forKey: Self.useFastGUIKey) != nil {
@@ -355,7 +357,7 @@ final class ChatWindowModel: ObservableObject {
            let mode = FastGUIPerceptionMode(rawValue: savedPerception) {
             fastGUIPerceptionMode = mode
         } else {
-            fastGUIPerceptionMode = .axOnly
+            fastGUIPerceptionMode = .axFirstVisionOnDemand
         }
         if let savedWS = UserDefaults.standard.string(forKey: RouterProfileStore.selectedWorkspaceKey),
            FileManager.default.fileExists(atPath: savedWS) {
@@ -1122,16 +1124,20 @@ final class ChatWindowModel: ObservableObject {
                     return
                 }
                 fastGUIProvider = provider
+                let configuredMaxSteps = UserDefaultsUsageBudgetPreferences.shared.config.maxSteps
+                let resolvedMaxSteps = configuredMaxSteps > 0 ? configuredMaxSteps : 24
                 let backend: FastGUIBackend
                 if let existing = fastGUIBackend {
                     await existing.updateProvider(provider)
                     await existing.updatePerceptionMode(fastGUIPerceptionMode)
+                    await existing.updateMaxSteps(resolvedMaxSteps)
                     backend = existing
                 } else {
                     let created = FastGUIBackend(
                         executor: executor,
                         guiDriver: guiDriver,
                         provider: provider,
+                        maxSteps: resolvedMaxSteps,
                         onOverlayCommand: { cmd in
                             Task { @MainActor in
                                 TargetOverlayController.shared.apply(cmd)
