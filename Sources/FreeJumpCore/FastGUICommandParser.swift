@@ -23,6 +23,18 @@ public enum FastGUICommand: Equatable, Sendable {
     case elementAction(id: Int, actionName: String)
     case note(String)
     case remember(String)
+    case plan([String])
+    case stepDone(index: Int?, label: String?)
+    case ask(String)
+    case listWindows
+    case focusWindow(ref: String)
+    case readWindow(ref: String)
+    case runAppleScript(templateID: String, path: String?)
+    case safariRead(action: String, tabHandle: String?)
+    case safariNavigate(url: String)
+    case browserRead(port: Int?)
+    case browserNavigate(url: String, port: Int?)
+    case recall(query: String, app: String?)
     case drawBox(x: Double, y: Double, w: Double, h: Double, label: String?)
     case drawElementBox(id: Int, label: String?)
     case drawArrow(x1: Double, y1: Double, x2: Double, y2: Double, label: String?)
@@ -40,10 +52,37 @@ public enum FastGUICommand: Equatable, Sendable {
         switch self {
         case .openApp, .openURL, .move, .click, .drag, .typeText, .paste,
              .pressKey, .holdKey, .releaseKey, .scroll, .scrollWindow,
-             .elementPress, .elementFocus, .elementType, .elementPaste, .elementScroll, .elementAction:
+             .elementPress, .elementFocus, .elementType, .elementPaste, .elementScroll, .elementAction,
+             .focusWindow, .runAppleScript, .safariNavigate, .browserNavigate:
             return true
-        case .inspect, .look, .note, .remember, .delegate, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
+        case .inspect, .look, .note, .remember, .plan, .stepDone, .ask,
+             .listWindows, .readWindow, .safariRead, .browserRead, .recall,
+             .delegate, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
              .wait, .say, .done:
+            return false
+        }
+    }
+
+    public func continuesAutonomousLoop(isAXOnly: Bool) -> Bool {
+        if isMutating { return true }
+        switch self {
+        case .wait, .listWindows, .readWindow, .safariRead, .browserRead, .recall, .delegate:
+            return true
+        case .look, .inspect:
+            return !isAXOnly
+        case .done, .ask, .say, .note, .remember, .plan, .stepDone,
+             .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings:
+            return false
+        default:
+            return false
+        }
+    }
+
+    public var isPlanningOrMeta: Bool {
+        switch self {
+        case .plan, .stepDone, .note, .remember, .say:
+            return true
+        default:
             return false
         }
     }
@@ -95,6 +134,7 @@ public struct FastGUICommandParser: Sendable {
             || trimmedStart.hasPrefix("say ") || trimmedStart.hasPrefix("say\"")
             || trimmedStart.hasPrefix("finish ") || trimmedStart.hasPrefix("finish\"")
             || trimmedStart.hasPrefix("answer ") || trimmedStart.hasPrefix("answer\"")
+            || trimmedStart.hasPrefix("ask ") || trimmedStart.hasPrefix("ask\"")
             || trimmedStart.hasPrefix("paste ") || trimmedStart.hasPrefix("paste\"")
 
         var i = text.startIndex
@@ -376,6 +416,108 @@ public struct FastGUICommandParser: Sendable {
             let text = parseQuotedStrings(rest).first ?? rest
             let cleaned = ElementTextHygiene.clean(text, maxLength: 140)
             return cleaned.isEmpty ? nil : .remember(cleaned)
+
+        case "plan":
+            let quoted = parseQuotedStrings(rest)
+            let rawSteps: [String]
+            if quoted.count >= 2 {
+                rawSteps = quoted
+            } else if let first = quoted.first {
+                let sep: Character = first.contains("|") ? "|" : ";"
+                rawSteps = first.split(separator: sep).map(String.init)
+            } else if !rest.isEmpty {
+                let sep: Character = rest.contains("|") ? "|" : ";"
+                rawSteps = rest.split(separator: sep).map(String.init)
+            } else {
+                rawSteps = []
+            }
+            let cleanedSteps = rawSteps
+                .map { ElementTextHygiene.clean($0, maxLength: 140) }
+                .filter { !$0.isEmpty }
+            return cleanedSteps.isEmpty ? nil : .plan(cleanedSteps)
+
+        case "step_done", "stepdone":
+            let trimmedRest = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedRest.isEmpty {
+                return .stepDone(index: nil, label: nil)
+            }
+            let leadingDigits = trimmedRest.prefix(while: { $0.isNumber })
+            if !leadingDigits.isEmpty, let n = Int(leadingDigits), n >= 1, n <= 99 {
+                let after = trimmedRest.dropFirst(leadingDigits.count).trimmingCharacters(in: .whitespacesAndNewlines)
+                let labelRaw = parseQuotedStrings(after).first ?? (after.isEmpty ? nil : after)
+                let cleanedLabel = labelRaw.flatMap {
+                    let c = ElementTextHygiene.clean($0, maxLength: 140)
+                    return c.isEmpty ? nil : c
+                }
+                return .stepDone(index: n, label: cleanedLabel)
+            }
+            let rawLabel = parseQuotedStrings(trimmedRest).first ?? trimmedRest
+            let cleanedLabel = ElementTextHygiene.clean(rawLabel, maxLength: 140)
+            return .stepDone(index: nil, label: cleanedLabel.isEmpty ? nil : cleanedLabel)
+
+        case "ask":
+            let payload = parseOuterQuotedPayload(rest) ?? rest
+            let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : .ask(trimmed)
+
+        case "windows", "list_windows":
+            return .listWindows
+
+        case "focus_window", "focuswindow":
+            let ref = parseQuotedStrings(rest).first ?? rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
+            let cleaned = ref.trimmingCharacters(in: .whitespacesAndNewlines)
+            return cleaned.isEmpty ? nil : .focusWindow(ref: cleaned)
+
+        case "read_window", "readwindow":
+            let ref = parseQuotedStrings(rest).first ?? rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
+            let cleaned = ref.trimmingCharacters(in: .whitespacesAndNewlines)
+            return cleaned.isEmpty ? nil : .readWindow(ref: cleaned)
+
+        case "applescript", "run_applescript":
+            let strings = parseQuotedStrings(rest)
+            let templateID = strings.first ?? rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
+            let cleanedTemplate = templateID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanedTemplate.isEmpty else { return nil }
+            let path = strings.count >= 2 ? strings[1].trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            return .runAppleScript(templateID: cleanedTemplate, path: (path?.isEmpty == false) ? path : nil)
+
+        case "safari_read":
+            let strings = parseQuotedStrings(rest)
+            let actionRaw = strings.first ?? rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? "get_page_content"
+            let action = actionRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tabHandle = strings.count >= 2 ? strings[1].trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            return .safariRead(action: action.isEmpty ? "get_page_content" : action, tabHandle: (tabHandle?.isEmpty == false) ? tabHandle : nil)
+
+        case "safari_nav", "safari_navigate":
+            let strings = parseQuotedStrings(rest)
+            guard let url = strings.first ?? rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init),
+                  !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return .safariNavigate(url: url.trimmingCharacters(in: .whitespacesAndNewlines))
+
+        case "browser_read", "chromium_read":
+            let nums = parseNumbers(rest)
+            let port = nums.first.map { Int($0.rounded()) }
+            return .browserRead(port: port)
+
+        case "browser_nav", "chromium_nav":
+            let strings = parseQuotedStrings(rest)
+            guard let url = strings.first ?? rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init),
+                  !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            let nums = parseNumbers(stripQuotedStrings(rest))
+            let port = nums.first.map { Int($0.rounded()) }
+            return .browserNavigate(url: url.trimmingCharacters(in: .whitespacesAndNewlines), port: port)
+
+        case "recall", "memory_recall":
+            let strings = parseQuotedStrings(rest)
+            let rawQuery = strings.first ?? rest
+            let query = ElementTextHygiene.clean(rawQuery, maxLength: 200)
+            guard !query.isEmpty else { return nil }
+            let app = strings.count >= 2 ? ElementTextHygiene.clean(strings[1], maxLength: 120) : nil
+            return .recall(query: query, app: (app?.isEmpty == false) ? app : nil)
 
         case "box", "highlight":
             let label = parseQuotedStrings(rest).first
