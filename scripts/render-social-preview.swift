@@ -342,7 +342,7 @@ let html = """
         <img class="app-icon" src="\(iconURI)" alt="FreeJump" />
         <div>
           <div class="wordmark">FreeJump</div>
-          <div class="version-pill">v0.6.0 · macOS 14+ · Apple Silicon &amp; Intel</div>
+          <div class="version-pill">v0.7.0 · macOS 14+ · Apple Silicon &amp; Intel</div>
         </div>
       </div>
 

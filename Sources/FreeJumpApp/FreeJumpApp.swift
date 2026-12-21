@@ -521,7 +521,16 @@ final class ChatWindowModel: ObservableObject {
                     await existing.updateProvider(provider)
                     backend = existing
                 } else {
-                    let created = FastGUIBackend(executor: executor, guiDriver: guiDriver, provider: provider)
+                    let created = FastGUIBackend(
+                        executor: executor,
+                        guiDriver: guiDriver,
+                        provider: provider,
+                        onOverlayCommand: { cmd in
+                            Task { @MainActor in
+                                TargetOverlayController.shared.apply(cmd)
+                            }
+                        }
+                    )
                     fastGUIBackend = created
                     backend = created
                 }
@@ -596,6 +605,8 @@ final class ChatWindowModel: ObservableObject {
     }
 
     func stop(clear: Bool = false) {
+        guiDriver.releaseAllHeldInput()
+        TargetOverlayController.shared.apply(.clear)
         Task {
             await coordinator.stop(clearTranscript: clear)
         }

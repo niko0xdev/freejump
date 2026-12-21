@@ -219,19 +219,34 @@ public final class WindowScopeManager: @unchecked Sendable {
         "com.agilebits.onepassword7",
         "com.apple.keychainaccess",
         "com.apple.Passwords",
-        "com.bitwarden.desktop"
+        "com.bitwarden.desktop",
+        "com.apple.securityagent",
+        "com.apple.SecurityAgent",
+        "com.apple.coreservicesuiagent",
+        "com.apple.coreservices.uiagent",
+        "com.apple.CoreServicesUIAgent",
+        "com.apple.localauthentication.uiagent",
+        "com.apple.LocalAuthentication.UIAgent",
+        "com.apple.usernotificationcenter",
+        "com.apple.UserNotificationCenter"
     ]
 
     public static let defaultBlockedAppNames: [String] = [
         "1Password",
         "Keychain Access",
         "Passwords",
-        "Bitwarden"
+        "Bitwarden",
+        "SecurityAgent",
+        "CoreServicesUIAgent",
+        "LocalAuthenticationUIAgent",
+        "Notification Center"
     ]
 
     public static func isBlockedApp(bundleIdentifier: String?, appName: String) -> Bool {
-        if let bid = bundleIdentifier, defaultBlockedBundleIDs.contains(bid) {
-            return true
+        if let bid = bundleIdentifier {
+            if defaultBlockedBundleIDs.contains(bid) || defaultBlockedBundleIDs.contains(bid.lowercased()) {
+                return true
+            }
         }
         return defaultBlockedAppNames.contains { $0.caseInsensitiveCompare(appName) == .orderedSame }
     }

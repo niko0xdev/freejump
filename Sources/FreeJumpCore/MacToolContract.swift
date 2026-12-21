@@ -11,6 +11,7 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
     case captureScreen = "capture_screen"
     case click = "click"
     case typeText = "type_text"
+    case pasteText = "paste_text"
     case pressKey = "press_key"
     case scroll = "scroll"
     case drag = "drag"
@@ -20,7 +21,7 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
         switch self {
         case .listScopedWindows, .readWindow, .captureScreen:
             return false
-        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pressKey, .scroll, .drag, .moveMouse:
+        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse:
             return true
         }
     }
@@ -154,7 +155,7 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
                 ],
                 "required": ["x", "y"]
             ]
-        case .typeText:
+        case .typeText, .pasteText:
             return [
                 "type": "object",
                 "additionalProperties": false,
@@ -258,6 +259,8 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
             return "Click at logical screen coordinates (x, y) via native macOS pointer events."
         case .typeText:
             return "Type Unicode text into the currently focused non-secure field, optionally pressing Return."
+        case .pasteText:
+            return "Paste multiline or non-ASCII text into the currently focused non-secure field using the clipboard, then restore the user's previous clipboard."
         case .pressKey:
             return "Press a keyboard shortcut or key combo (e.g. cmd+l, cmd+t, return, escape, cmd+shift+t)."
         case .scroll:
@@ -281,6 +284,7 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
     case captureScreen(windowRef: String?, maxWidth: Int)
     case click(x: Double, y: Double, button: String, clicks: Int)
     case typeText(text: String, submit: Bool)
+    case pasteText(text: String, submit: Bool)
     case pressKey(combo: String)
     case scroll(x: Double, y: Double, dx: Int, dy: Int)
     case drag(x1: Double, y1: Double, x2: Double, y2: Double)
@@ -298,6 +302,7 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .captureScreen: return .captureScreen
         case .click: return .click
         case .typeText: return .typeText
+        case .pasteText: return .pasteText
         case .pressKey: return .pressKey
         case .scroll: return .scroll
         case .drag: return .drag
@@ -319,6 +324,7 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .captureScreen(let windowRef, let maxWidth): return "window_ref=\(windowRef ?? "")|max_width=\(maxWidth)"
         case .click(let x, let y, let button, let clicks): return "x=\(x)|y=\(y)|button=\(button)|clicks=\(clicks)"
         case .typeText(let text, let submit): return "text=\(text)|submit=\(submit)"
+        case .pasteText(let text, let submit): return "paste=\(text)|submit=\(submit)"
         case .pressKey(let combo): return "combo=\(combo)"
         case .scroll(let x, let y, let dx, let dy): return "x=\(x)|y=\(y)|dx=\(dx)|dy=\(dy)"
         case .drag(let x1, let y1, let x2, let y2): return "x1=\(x1)|y1=\(y1)|x2=\(x2)|y2=\(y2)"
@@ -369,9 +375,12 @@ public enum MacToolContractValidator {
     }()
 
     private static let destructiveCombos: Set<String> = [
-        "cmd+q", "cmd+backspace", "cmd+delete", "shift+delete", "shift+backspace",
-        "cmd+shift+backspace", "cmd+shift+delete", "cmd+opt+esc", "cmd+opt+escape",
-        "cmd+option+esc", "cmd+option+escape", "cmd+alt+esc", "cmd+alt+escape"
+        "cmd+q", "cmd+w", "opt+cmd+w", "shift+cmd+q", "ctrl+cmd+q",
+        "opt+shift+cmd+q", "cmd+backspace", "cmd+delete", "shift+delete", "shift+backspace",
+        "shift+cmd+backspace", "shift+cmd+delete", "opt+cmd+escape", "opt+shift+cmd+escape",
+        "cmd+shift+q", "cmd+opt+w", "cmd+opt+esc", "cmd+opt+escape",
+        "cmd+option+esc", "cmd+option+escape", "cmd+alt+esc", "cmd+alt+escape",
+        "cmd+shift+backspace", "cmd+shift+delete"
     ]
 
     private static let sensitiveLabelKeywords: [String] = [
@@ -380,6 +389,43 @@ public enum MacToolContractValidator {
         "pay", "buy", "send",
         "thanh toán", "xóa", "mua", "gửi"
     ]
+
+    private static let backOutKeywords: [String] = [
+        "cancel", "close", "dismiss", "back", "never mind", "keep",
+        "hủy", "đóng", "không", "quay lại"
+    ]
+
+    private static let dangerousShellPatterns: [(pattern: String, reason: String)] = [
+        (#"rm\s+-[a-z]*r[a-z]*f"#, "destructive recursive delete (rm -rf)"),
+        (#"rm\s+-[a-z]*f[a-z]*r"#, "destructive recursive delete (rm -fr)"),
+        (#"\bsudo\b"#, "privileged sudo command"),
+        (#"\bmkfs\b"#, "filesystem format command (mkfs)"),
+        (#"\bdd\s+if="#, "raw disk write command (dd)"),
+        (#":\(\)\s*\{"#, "shell fork bomb"),
+        (#"\b(?:curl|wget)\b[^\r\n]*\|\s*(?:sudo\s+|env\s+[^\r\n]*\s+)?(?:(?:/[a-zA-Z0-9._-]+)*/)?(?:ba|z|da|k|a|c|tc|mk|ya)?sh\b"#, "remote script piped to shell"),
+        (#"\b(?:curl|wget)\b[^\r\n]*\|\s*(?:sudo\s+)?(?:(?:/[a-zA-Z0-9._-]+)*/)?(?:python[0-9.]*|perl[0-9.]*|ruby|node(?:js)?|osascript)\b"#, "remote script piped to interpreter"),
+        (#"\b(?:ba|z|da|k|a)?sh\s+-c\s+["']?[^"']*\$\([^)]*\b(?:curl|wget)\b"#, "remote script executed via subshell"),
+        (#"\bdiskutil\s+erase"#, "disk erase command (diskutil erase)"),
+        (#"\bcsrutil\s+disable"#, "SIP disable command (csrutil disable)")
+    ]
+
+    /// Hard-deny check for destructive shell commands even when PermissionMode is `.auto`.
+    /// Strips invisible Unicode format characters (`Cf`) and backslash line continuations before matching.
+    public static func containsDangerousShellText(_ text: String) -> String? {
+        guard !text.isEmpty else { return nil }
+        let stripped = ElementTextHygiene.clean(text, maxLength: maxTextBytes)
+            .replacingOccurrences(of: "\\\n", with: "")
+        let rawNoCont = text.replacingOccurrences(of: "\\\n", with: "")
+        let candidates = [stripped, rawNoCont]
+        for rule in dangerousShellPatterns {
+            for candidate in candidates {
+                if candidate.range(of: rule.pattern, options: [.regularExpression, .caseInsensitive]) != nil {
+                    return rule.reason
+                }
+            }
+        }
+        return nil
+    }
 
     public static func validate(toolName: String, arguments: [String: Any]) throws -> ValidatedMacToolCall {
         guard let tool = MacToolName(rawValue: toolName) else {
@@ -515,7 +561,7 @@ public enum MacToolContractValidator {
             }
             return .click(x: x, y: y, button: button, clicks: clicks)
 
-        case .typeText:
+        case .typeText, .pasteText:
             let allowed = Set(["text", "submit"])
             if !Set(arguments.keys).isSubset(of: allowed) {
                 throw MacToolContractError.unexpectedField
@@ -531,7 +577,7 @@ public enum MacToolContractValidator {
                 }
                 submit = flag
             }
-            return .typeText(text: text, submit: submit)
+            return tool == .typeText ? .typeText(text: text, submit: submit) : .pasteText(text: text, submit: submit)
 
         case .pressKey:
             let allowed = Set(["combo"])
@@ -600,22 +646,56 @@ public enum MacToolContractValidator {
         }
     }
 
-    public static func isSensitiveAction(call: ValidatedMacToolCall, elementLabel: String? = nil) -> Bool {
-        if case .pressKey(let combo) = call {
+    public static func isSensitiveAction(
+        call: ValidatedMacToolCall,
+        elementLabel: String? = nil,
+        dialogContext: String? = nil
+    ) -> Bool {
+        switch call {
+        case .pressKey(let combo):
             let normalized = normalizeComboForSafety(combo)
             if destructiveCombos.contains(normalized) {
                 return true
             }
+        case .typeText(let text, let submit), .pasteText(let text, let submit):
+            if containsDangerousShellText(text) != nil {
+                return true
+            }
+            if submit && text.contains("\n") {
+                return true
+            }
+        case .setValue(_, let text):
+            if containsDangerousShellText(text) != nil {
+                return true
+            }
+        default:
+            break
         }
-        if let label = elementLabel?.lowercased(), !label.isEmpty {
-            for keyword in sensitiveLabelKeywords {
-                if keyword.contains(" ") || keyword.contains("ó") || keyword.contains("á") || keyword.contains("ử") {
-                    if label.contains(keyword) { return true }
-                } else {
-                    let pattern = #"\b"# + NSRegularExpression.escapedPattern(for: keyword) + #"\b"#
-                    if label.range(of: pattern, options: .regularExpression) != nil {
-                        return true
-                    }
+
+        let cleanedLabel = ElementTextHygiene.clean(elementLabel, maxLength: 200).lowercased()
+        if !cleanedLabel.isEmpty && matchesSensitiveKeyword(cleanedLabel) {
+            return true
+        }
+
+        let cleanedDialog = ElementTextHygiene.clean(dialogContext, maxLength: 240).lowercased()
+        if !cleanedDialog.isEmpty && matchesSensitiveKeyword(cleanedDialog) {
+            // Backing out of a risky dialog (Cancel / Close / Hủy / Đóng) stays safe.
+            if !cleanedLabel.isEmpty && backOutKeywords.contains(where: { cleanedLabel == $0 || cleanedLabel.contains($0) }) {
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
+    private static func matchesSensitiveKeyword(_ loweredText: String) -> Bool {
+        for keyword in sensitiveLabelKeywords {
+            if keyword.contains(" ") || keyword.unicodeScalars.contains(where: { $0.value > 0x7F }) {
+                if loweredText.contains(keyword) { return true }
+            } else {
+                let pattern = #"\b"# + NSRegularExpression.escapedPattern(for: keyword) + #"\b"#
+                if loweredText.range(of: pattern, options: .regularExpression) != nil {
+                    return true
                 }
             }
         }

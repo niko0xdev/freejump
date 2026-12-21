@@ -3,6 +3,28 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-21
+
+Major clean-room GUI agent architecture upgrade synthesizing REA static findings from **Skydive** (`26.1217.1002610`) and **Freefall** (`0.3.0`) — see [`docs/GUI_AGENT_DESIGN.md`](docs/GUI_AGENT_DESIGN.md).
+
+### Added
+- **Overlay-layer `#N` AX perception & token-saving AX diffing (`ActionableElementTable`)**: Scans open `menu`, `popover`, `sheet`, and `dialog` layers first so top-most controls receive the lowest `#N` IDs; includes `placeholder`, `help`, `dialogContext`, `isFocused`, and secondary AX actions (`AXShowMenu`, etc.); enables both `AXEnhancedUserInterface` and `AXManualAccessibility`; emits compact `@oai/cua`-style **AX diffs** (`+` / `~` / `-` or `AX elements unchanged`) on subsequent turns in the same window.
+- **Stale-target re-verification (`stale_target`)**: Before dispatching `press`, `focus`, `type`, `paste`, or `action` on `#N`, `LiveMacGUIDriver` re-reads live AX role, label, position, size, and subrole and refuses if the element moved, changed, disappeared, or became secure.
+- **Password field pixel redaction (`SecureFieldMasker`)**: Maps visible `AXSecureTextField` rectangles into screenshot pixel space and paints opaque dark redaction blocks before JPEG encoding so password dots never leave the Mac.
+- **Multi-display exact capture & overlay mapping**: Selects the active `SCDisplay` containing the frontmost window (or cursor), uses exact `CGDisplayBounds(display.displayID)` origins (including negative coordinates for left/above monitors), and maps window-scoped captures from `targetWindow.frame`.
+- **Dynamic keyboard layout resolver (`KeyboardLayoutResolver`)**: Probes the active macOS layout (without posting events) and caches by layout fingerprint; sets `localEventsSuppressionInterval = 0.0` on every `CGEventSource`.
+- **Clipboard-backed `paste_text` (`15` MCP tools + `contracts/paste_text.schema.json`)**: Saves and restores `NSPasteboard` contents when unchanged; `typeText` automatically routes multiline, long (`>48` chars), and non-ASCII (Vietnamese/CJK) strings through paste-and-restore so IMEs never mangle text.
+- **Hard shell deny-list, `Cf` hygiene, and auth UI agent blocklist**:
+  - `ElementTextHygiene.clean` strips invisible Unicode format chars (`Cf`) before safety matching (`"Se\u{200B}nd"` reads as `"Send"`).
+  - `MacToolContractValidator.containsDangerousShellText` unconditionally denies `rm -rf`, `sudo`, `mkfs`, `dd if=`, fork bombs, `curl|wget | sh/python/node/osascript`, `diskutil erase`, and `csrutil disable` even in `Auto` mode.
+  - Expands `destructiveCombos` (`cmd+w`, `cmd+opt+w`, `cmd+shift+q`, `ctrl+cmd+q`, `cmd+opt+shift+esc`) and adds `dialogContext` sensitivity (with Cancel/Close/Hủy/Đóng back-out exception).
+  - Blocks `com.apple.SecurityAgent`, `com.apple.CoreServicesUIAgent`, `com.apple.LocalAuthentication.UIAgent`, and `com.apple.UserNotificationCenter` in `WindowScopeManager`.
+- **StreamGuard, stop-on-refused-line, stuck guard, held-input safety, and transient retry**:
+  - `StreamGuard` prevents duplicate execution across reconnects/retries and detects divergent restarts.
+  - Aborts remaining queued mutating lines in the same turn after a refusal while still letting `release` through.
+  - Tracks repeated no-op action streaks (warning at 2, clean stop at 3), persists `note "..."` across steps, retries transient HTTP `429`/`502`/`503`/`504` and `URLError` (only before any mutating command ran), and always calls `releaseAllHeldInput()` on stop/cancel/completion.
+- **Guide Mode (Read-Only) & Skydive-style visual overlays (`OverlayAnnotationCommand` + `TargetOverlayController`)**: In `Read-Only` mode, `FastGUIBackend` refuses all mutating commands and draws click-through, `sharingType = .none` gold `box`, curved Bezier `arrow`, numbered `step` badges, and `label` callouts directly over the target display.
+
 ## [0.6.0] - 2026-12-21
 
 Major Skydive & FreeFall-grade native macOS GUI agent upgrade: exact HiDPI/ultrawide coordinate mapping, numbered actionable AX element table (`#1`..`#60`), drag/hover/inspect zoom, click-through visual action overlay, injected-event self-click immunity, human-takeover interrupt, smart screen-change settle, and Hardened Runtime entitlements.

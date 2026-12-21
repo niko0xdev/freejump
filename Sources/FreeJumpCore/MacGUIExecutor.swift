@@ -69,6 +69,13 @@ public protocol MacGUIDriver: AnyObject, Sendable {
     func frontmostElementTable(limit: Int) -> ActionableElementSnapshot
     func actOnElement(id: Int, action: ElementActionKind) -> VerifiedActionOutcome
     func cropInspectRegion(imagePath: String, x: Int, y: Int, w: Int, h: Int) -> String?
+    func pasteText(_ text: String, submit: Bool) -> VerifiedActionOutcome
+    func holdKey(_ key: String) -> VerifiedActionOutcome
+    func releaseKey(_ key: String) -> VerifiedActionOutcome
+    func releaseAllHeldInput()
+    func cursorLocation() -> (x: Double, y: Double)?
+    func focusedElementSummary() -> String?
+    func openWindowSummaries(limit: Int) -> [String]
 }
 
 public extension MacGUIDriver {
@@ -79,13 +86,26 @@ public extension MacGUIDriver {
         .refused(reason: "Move mouse not supported by driver.")
     }
     func frontmostWindowText(maxChars: Int = 2400) -> String { "" }
-    func frontmostElementTable(limit: Int = 60) -> ActionableElementSnapshot {
+    func frontmostElementTable(limit: Int = 120) -> ActionableElementSnapshot {
         ActionableElementSnapshot(appName: "", windowTitle: "", elements: [], truncated: false)
     }
     func actOnElement(id: Int, action: ElementActionKind) -> VerifiedActionOutcome {
         .refused(reason: "Element actions not supported by driver.")
     }
     func cropInspectRegion(imagePath: String, x: Int, y: Int, w: Int, h: Int) -> String? { nil }
+    func pasteText(_ text: String, submit: Bool) -> VerifiedActionOutcome {
+        typeText(text, submit: submit)
+    }
+    func holdKey(_ key: String) -> VerifiedActionOutcome {
+        .refused(reason: "Hold key not supported by driver.")
+    }
+    func releaseKey(_ key: String) -> VerifiedActionOutcome {
+        .refused(reason: "Release key not supported by driver.")
+    }
+    func releaseAllHeldInput() {}
+    func cursorLocation() -> (x: Double, y: Double)? { nil }
+    func focusedElementSummary() -> String? { nil }
+    func openWindowSummaries(limit: Int = 6) -> [String] { [] }
 }
 
 /// Native macOS GUI driver using NSWorkspace, ScreenCaptureKit, and CGEvent.
@@ -134,10 +154,46 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         "left": 123, "right": 124, "down": 125, "up": 126
     ]
 
+    private static let modifierKeyCodes: [String: (code: CGKeyCode, flag: CGEventFlags)] = [
+        "cmd": (55, .maskCommand),
+        "command": (55, .maskCommand),
+        "shift": (56, .maskShift),
+        "opt": (58, .maskAlternate),
+        "option": (58, .maskAlternate),
+        "alt": (58, .maskAlternate),
+        "ctrl": (59, .maskControl),
+        "control": (59, .maskControl)
+    ]
+
     private let elementLock = NSLock()
     private var cachedElements: [Int: (element: AXUIElement, snapshot: ActionableElement, appName: String, bundleID: String?)] = [:]
 
+    private let heldLock = NSLock()
+    private var heldKeys: [String: (code: CGKeyCode, flag: CGEventFlags)] = [:]
+    private var heldMouseButton: (button: CGMouseButton, downAt: CGPoint)?
+
     public init() {}
+
+    private func makeEventSource() -> CGEventSource? {
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return nil }
+        source.localEventsSuppressionInterval = 0.0
+        return source
+    }
+
+    private func currentHeldFlags() -> CGEventFlags {
+        heldLock.lock()
+        defer { heldLock.unlock() }
+        var flags = CGEventFlags()
+        for entry in heldKeys.values {
+            flags.insert(entry.flag)
+        }
+        return flags
+    }
+
+    private func enableWebAccessibility(for root: AXUIElement) {
+        _ = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
 
     public var isAccessibilityTrusted: Bool {
         AXIsProcessTrusted()
@@ -320,6 +376,8 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             }
 
             let filter: SCContentFilter
+            let originX: Double
+            let originY: Double
             let logicalWidth: Double
             let logicalHeight: Double
 
@@ -332,17 +390,22 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                    $0.frame.height > 50
                }) {
                 filter = SCContentFilter(desktopIndependentWindow: targetWindow)
+                originX = Double(targetWindow.frame.minX)
+                originY = Double(targetWindow.frame.minY)
                 logicalWidth = Double(targetWindow.frame.width)
                 logicalHeight = Double(targetWindow.frame.height)
             } else {
-                guard let display = content.displays.first else {
+                guard let display = Self.selectDisplay(from: content.displays, windows: content.windows, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier, cursor: cursorLocation()) else {
                     return .failure(.captureFailed)
                 }
                 filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
                 // If excludingApplications left an empty exclusion for blocked windows, rely on SCContentFilter's exclusion list.
                 _ = excludedWindows
-                logicalWidth = Double(display.width)
-                logicalHeight = Double(display.height)
+                let bounds = CGDisplayBounds(display.displayID)
+                originX = Double(bounds.minX)
+                originY = Double(bounds.minY)
+                logicalWidth = Double(bounds.width > 0 ? bounds.width : CGFloat(display.width))
+                logicalHeight = Double(bounds.height > 0 ? bounds.height : CGFloat(display.height))
             }
 
             let clampedMax = max(320, min(maxWidth, 1920))
@@ -356,7 +419,18 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             config.showsCursor = false
             config.captureResolution = .best
 
-            let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let rawImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let mapping = ScreenMapping(
+                shotWidth: rawImage.width,
+                shotHeight: rawImage.height,
+                displayOriginX: originX,
+                displayOriginY: originY,
+                displayWidthPt: logicalWidth,
+                displayHeightPt: logicalHeight
+            )
+            // Mask visible AXSecureTextField areas so password characters/dots never leave this Mac.
+            let secureRects = Self.visibleSecureFieldRects(isTrusted: isAccessibilityTrusted)
+            let cgImage = SecureFieldMasker.redact(cgImage: rawImage, secureRectsGlobal: secureRects, mapping: mapping)
             let rep = NSBitmapImageRep(cgImage: cgImage)
             guard let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
                 return .failure(.captureFailed)
@@ -367,23 +441,12 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             try jpegData.write(to: url, options: .atomic)
             _ = chmod(imagePath, 0o600)
 
-            let screenSize = NSScreen.main?.frame.size ?? CGSize(width: logicalWidth, height: logicalHeight)
-            let displayWidth = Double(windowPID == nil ? screenSize.width : logicalWidth)
-            let displayHeight = Double(windowPID == nil ? screenSize.height : logicalHeight)
-            let mapping = ScreenMapping(
-                shotWidth: outWidth,
-                shotHeight: outHeight,
-                displayOriginX: 0,
-                displayOriginY: 0,
-                displayWidthPt: displayWidth,
-                displayHeightPt: displayHeight
-            )
             return .success(ScreenCaptureResult(
                 jpegBase64: jpegData.base64EncodedString(),
-                width: outWidth,
-                height: outHeight,
-                screenWidth: displayWidth,
-                screenHeight: displayHeight,
+                width: cgImage.width,
+                height: cgImage.height,
+                screenWidth: logicalWidth,
+                screenHeight: logicalHeight,
                 frontmostApp: front.appName,
                 frontmostTitle: front.windowTitle,
                 imagePath: imagePath,
@@ -409,22 +472,26 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         let mouseButton: CGMouseButton = isRight ? .right : .left
         let clickCount = max(1, min(clicks, 2))
 
-        guard let source = CGEventSource(stateID: .hidSystemState),
+        guard let source = makeEventSource(),
               let moveEvent = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: mouseButton) else {
             return .refused(reason: "Could not create macOS pointer event.")
         }
+        let heldFlags = currentHeldFlags()
         InjectedInputTracker.shared.begin()
         defer { InjectedInputTracker.shared.end() }
 
+        moveEvent.flags = heldFlags
         InjectedInputTracker.tag(moveEvent)
         moveEvent.post(tap: .cghidEventTap)
-        usleep(12_000)
+        usleep(15_000)
 
         for state in 1...clickCount {
             guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: mouseButton),
                   let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: mouseButton) else {
                 return .uncertain(reason: "Failed to post mouse click event \(state).")
             }
+            down.flags = heldFlags
+            up.flags = heldFlags
             down.setIntegerValueField(.mouseEventClickState, value: Int64(state))
             up.setIntegerValueField(.mouseEventClickState, value: Int64(state))
             InjectedInputTracker.tag(down)
@@ -450,7 +517,15 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         if isFocusedElementSecure() {
             return .refused(reason: "Refused to type into a secure password field.")
         }
-        guard let source = CGEventSource(stateID: .hidSystemState) else {
+
+        // Route multiline, long, or non-ASCII (e.g. Vietnamese diacritics / CJK) text
+        // through clipboard-backed paste-and-restore so IMEs (OpenKey/EVKey) never mangle characters.
+        let needsPaste = text.contains("\n") || text.count > 48 || text.unicodeScalars.contains(where: { $0.value > 0x7F })
+        if needsPaste {
+            return pasteText(text, submit: submit)
+        }
+
+        guard let source = makeEventSource() else {
             return .refused(reason: "Could not create macOS keyboard event source.")
         }
 
@@ -507,11 +582,21 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return .refused(reason: "Invalid key combo: \(combo).")
         }
         let parts = normalized.split(separator: "+").map(String.init)
-        guard let keyName = parts.last, let keyCode = Self.virtualKeyCodes[keyName] else {
+        guard let keyName = parts.last else {
+            return .refused(reason: "Unsupported key in combo: \(combo).")
+        }
+        let source = makeEventSource()
+        let keyCode: CGKeyCode
+        var flags = CGEventFlags()
+        if let mapped = Self.virtualKeyCodes[keyName] {
+            keyCode = mapped
+        } else if keyName.count == 1, let stroke = KeyboardLayoutResolver.shared.resolve(character: keyName, source: source) {
+            keyCode = stroke.keyCode
+            flags.insert(stroke.extraFlags)
+        } else {
             return .refused(reason: "Unsupported key in combo: \(combo).")
         }
 
-        var flags = CGEventFlags()
         for mod in parts.dropLast() {
             switch mod {
             case "cmd": flags.insert(.maskCommand)
@@ -522,7 +607,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             }
         }
 
-        guard let source = CGEventSource(stateID: .hidSystemState),
+        guard let source,
               let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
             return .refused(reason: "Could not create keyboard events.")
@@ -552,8 +637,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
 
         let root = AXUIElementCreateApplication(app.processIdentifier)
         _ = AXUIElementSetMessagingTimeout(root, 0.2)
-        // Enables Chrome / Electron web AX trees on demand.
-        _ = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        enableWebAccessibility(for: root)
 
         var targetWindow: AXUIElement?
         var focusedRef: CFTypeRef?
@@ -658,7 +742,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         if let blocker = windowOwnerBlocking(at: point, allowOwnWindow: true) {
             return .refused(reason: blocker)
         }
-        guard let source = CGEventSource(stateID: .hidSystemState),
+        guard let source = makeEventSource(),
               let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left),
               let scrollEv = CGEvent(
                 scrollWheelEvent2Source: source,
@@ -689,7 +773,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         if let blocker = windowOwnerBlocking(at: start) ?? windowOwnerBlocking(at: end) {
             return .refused(reason: blocker)
         }
-        guard let source = CGEventSource(stateID: .hidSystemState),
+        guard let source = makeEventSource(),
               let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: .left),
               let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: start, mouseButton: .left),
               let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left) else {
@@ -699,10 +783,19 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         InjectedInputTracker.shared.begin()
         defer { InjectedInputTracker.shared.end() }
 
+        heldLock.lock()
+        heldMouseButton = (.left, start)
+        heldLock.unlock()
+        defer {
+            heldLock.lock()
+            heldMouseButton = nil
+            heldLock.unlock()
+        }
+
         InjectedInputTracker.tag(move)
         InjectedInputTracker.tag(down)
         move.post(tap: .cghidEventTap)
-        usleep(12_000)
+        usleep(15_000)
         down.post(tap: .cghidEventTap)
         usleep(18_000)
 
@@ -730,7 +823,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         if let blocker = windowOwnerBlocking(at: point, allowOwnWindow: true) {
             return .refused(reason: blocker)
         }
-        guard let source = CGEventSource(stateID: .hidSystemState),
+        guard let source = makeEventSource(),
               let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else {
             return .refused(reason: "Could not create move event.")
         }
@@ -741,7 +834,238 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         return .verified(detail: "Moved mouse to (\(Int(x)), \(Int(y))).")
     }
 
-    public func frontmostElementTable(limit: Int = 60) -> ActionableElementSnapshot {
+    public func pasteText(_ text: String, submit: Bool) -> VerifiedActionOutcome {
+        guard isAccessibilityTrusted else {
+            return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
+        }
+        let front = frontmostAppInfo()
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
+            return .refused(reason: "Refused to paste into blocked password manager app: \(front.appName).")
+        }
+        if isFocusedElementSecure() {
+            return .refused(reason: "Refused to paste into a secure password field.")
+        }
+        guard let source = makeEventSource(),
+              let vDown = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
+              let vUp = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else {
+            return .refused(reason: "Could not create paste keyboard event.")
+        }
+
+        // Snapshot current pasteboard items so the user's clipboard is restored cleanly afterward.
+        let pasteboard = NSPasteboard.general
+        let savedItems: [[(NSPasteboard.PasteboardType, Data)]] = (pasteboard.pasteboardItems ?? []).map { item in
+            item.types.compactMap { type in
+                guard let data = item.data(forType: type) else { return nil }
+                return (type, data)
+            }
+        }
+
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        let ourChangeCount = pasteboard.changeCount
+
+        InjectedInputTracker.shared.begin()
+        defer { InjectedInputTracker.shared.end() }
+
+        vDown.flags = .maskCommand
+        vUp.flags = .maskCommand
+        InjectedInputTracker.tag(vDown)
+        InjectedInputTracker.tag(vUp)
+        vDown.post(tap: .cghidEventTap)
+        usleep(12_000)
+        vUp.post(tap: .cghidEventTap)
+        usleep(90_000)
+
+        if submit {
+            if let enterDown = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true),
+               let enterUp = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false) {
+                InjectedInputTracker.tag(enterDown)
+                InjectedInputTracker.tag(enterUp)
+                enterDown.post(tap: .cghidEventTap)
+                usleep(10_000)
+                enterUp.post(tap: .cghidEventTap)
+            }
+        }
+
+        // Restore previous clipboard only if nothing else modified it in the meantime.
+        if pasteboard.changeCount == ourChangeCount {
+            pasteboard.clearContents()
+            if !savedItems.isEmpty {
+                let restoredObjects: [NSPasteboardItem] = savedItems.compactMap { pairs in
+                    guard !pairs.isEmpty else { return nil }
+                    let item = NSPasteboardItem()
+                    for (type, data) in pairs {
+                        item.setData(data, forType: type)
+                    }
+                    return item
+                }
+                if !restoredObjects.isEmpty {
+                    pasteboard.writeObjects(restoredObjects)
+                }
+            }
+        }
+
+        return .verified(detail: "Pasted \(text.count) characters\(submit ? " and pressed Return" : "") (clipboard restored).")
+    }
+
+    public func holdKey(_ key: String) -> VerifiedActionOutcome {
+        guard isAccessibilityTrusted else {
+            return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
+        }
+        let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let spec = Self.modifierKeyCodes[lower] else {
+            return .refused(reason: "Only modifier keys (cmd, shift, opt, ctrl) may be held.")
+        }
+        guard let source = makeEventSource(),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: spec.code, keyDown: true) else {
+            return .refused(reason: "Could not create key-down event for \(lower).")
+        }
+        let canonical = lower == "command" ? "cmd" : (lower == "option" || lower == "alt" ? "opt" : (lower == "control" ? "ctrl" : lower))
+        heldLock.lock()
+        heldKeys[canonical] = spec
+        var flags = CGEventFlags()
+        for entry in heldKeys.values { flags.insert(entry.flag) }
+        heldLock.unlock()
+
+        InjectedInputTracker.shared.begin()
+        defer { InjectedInputTracker.shared.end() }
+        down.flags = flags
+        InjectedInputTracker.tag(down)
+        down.post(tap: .cghidEventTap)
+        return .verified(detail: "Holding \(canonical).")
+    }
+
+    public func releaseKey(_ key: String) -> VerifiedActionOutcome {
+        let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower == "all" {
+            releaseAllHeldInput()
+            return .verified(detail: "Released all held keys and buttons.")
+        }
+        let canonical = lower == "command" ? "cmd" : (lower == "option" || lower == "alt" ? "opt" : (lower == "control" ? "ctrl" : lower))
+        heldLock.lock()
+        let spec = heldKeys.removeValue(forKey: canonical) ?? Self.modifierKeyCodes[lower]
+        var remainingFlags = CGEventFlags()
+        for entry in heldKeys.values { remainingFlags.insert(entry.flag) }
+        heldLock.unlock()
+
+        guard let spec,
+              let source = makeEventSource(),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: spec.code, keyDown: false) else {
+            return .verified(detail: "No held key to release for \(canonical).")
+        }
+        InjectedInputTracker.shared.begin()
+        defer { InjectedInputTracker.shared.end() }
+        up.flags = remainingFlags
+        InjectedInputTracker.tag(up)
+        up.post(tap: .cghidEventTap)
+        return .verified(detail: "Released \(canonical).")
+    }
+
+    public func releaseAllHeldInput() {
+        heldLock.lock()
+        let keysToRelease = Array(heldKeys.values)
+        heldKeys.removeAll()
+        let mouseToRelease = heldMouseButton
+        heldMouseButton = nil
+        heldLock.unlock()
+
+        guard !keysToRelease.isEmpty || mouseToRelease != nil else { return }
+        guard let source = makeEventSource() else { return }
+
+        InjectedInputTracker.shared.begin()
+        defer { InjectedInputTracker.shared.end() }
+
+        // Return held mouse to press-down origin before releasing so it doesn't accidentally fire a button.
+        if let mouse = mouseToRelease {
+            let upType: CGEventType = mouse.button == .right ? .rightMouseUp : .leftMouseUp
+            let dragType: CGEventType = mouse.button == .right ? .rightMouseDragged : .leftMouseDragged
+            if let dragEv = CGEvent(mouseEventSource: source, mouseType: dragType, mouseCursorPosition: mouse.downAt, mouseButton: mouse.button) {
+                InjectedInputTracker.tag(dragEv)
+                dragEv.post(tap: .cghidEventTap)
+            }
+            if let upEv = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: mouse.downAt, mouseButton: mouse.button) {
+                InjectedInputTracker.tag(upEv)
+                upEv.post(tap: .cghidEventTap)
+            }
+        }
+        for spec in keysToRelease {
+            if let up = CGEvent(keyboardEventSource: source, virtualKey: spec.code, keyDown: false) {
+                up.flags = []
+                InjectedInputTracker.tag(up)
+                up.post(tap: .cghidEventTap)
+            }
+        }
+    }
+
+    public func cursorLocation() -> (x: Double, y: Double)? {
+        guard let ev = CGEvent(source: nil) else { return nil }
+        let p = ev.location
+        return (Double(p.x), Double(p.y))
+    }
+
+    public func focusedElementSummary() -> String? {
+        guard isAccessibilityTrusted else { return nil }
+        let system = AXUIElementCreateSystemWide()
+        _ = AXUIElementSetMessagingTimeout(system, 0.1)
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let focused = focusedRef,
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        let el = focused as! AXUIElement
+        var pid: pid_t = 0
+        AXUIElementGetPid(el, &pid)
+        if pid == ProcessInfo.processInfo.processIdentifier { return nil }
+        if pid > 0, let app = NSRunningApplication(processIdentifier: pid) {
+            if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: app.localizedName ?? "") {
+                return nil
+            }
+        }
+        var valsRef: CFArray?
+        let attrs = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute] as CFArray
+        guard AXUIElementCopyMultipleAttributeValues(el, attrs, [], &valsRef) == .success,
+              let arr = valsRef as? [AnyObject], arr.count == 4 else {
+            return nil
+        }
+        let role = (arr[0] as? String) ?? ""
+        let subrole = (arr[1] as? String) ?? ""
+        if subrole == kAXSecureTextFieldSubrole { return "secure_field" }
+        let title = ElementTextHygiene.clean(arr[2] as? String, maxLength: 48)
+        let desc = ElementTextHygiene.clean(arr[3] as? String, maxLength: 48)
+        let label = title.isEmpty ? desc : title
+        return label.isEmpty ? role : "\(role) \"\(label)\""
+    }
+
+    public func openWindowSummaries(limit: Int = 6) -> [String] {
+        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        var seen: Set<String> = []
+        var result: [String] = []
+        for row in rows {
+            guard result.count < limit else { break }
+            let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            if layer != 0 { continue }
+            if let alpha = (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha <= 0 { continue }
+            let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? -1
+            if pid == ownPID { continue }
+            let owner = (row[kCGWindowOwnerName as String] as? String) ?? ""
+            let bundleID = pid > 0 ? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier : nil
+            if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleID, appName: owner) { continue }
+            guard let bounds = row[kCGWindowBounds as String] as? [String: CGFloat],
+                  let bw = bounds["Width"], let bh = bounds["Height"], bw >= 80, bh >= 60 else { continue }
+            let title = ElementTextHygiene.clean(row[kCGWindowName as String] as? String, maxLength: 48)
+            let entry = title.isEmpty ? owner : "\(owner): \"\(title)\""
+            if !entry.isEmpty && seen.insert(entry).inserted {
+                result.append(entry)
+            }
+        }
+        return result
+    }
+
+    public func frontmostElementTable(limit: Int = 120) -> ActionableElementSnapshot {
         guard isAccessibilityTrusted, limit > 0 else {
             clearElementCache()
             return ActionableElementSnapshot(appName: "", windowTitle: "", elements: [], truncated: false)
@@ -758,8 +1082,8 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         }
 
         let root = AXUIElementCreateApplication(app.processIdentifier)
-        _ = AXUIElementSetMessagingTimeout(root, 0.2)
-        _ = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        _ = AXUIElementSetMessagingTimeout(root, 0.25)
+        enableWebAccessibility(for: root)
 
         var targetWindow: AXUIElement?
         var focusedRef: CFTypeRef?
@@ -778,7 +1102,10 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return ActionableElementSnapshot(appName: appName, windowTitle: "", elements: [], truncated: false)
         }
         var titleRef: CFTypeRef?
-        let windowTitle = (AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &titleRef) == .success ? (titleRef as? String) : nil) ?? ""
+        let windowTitle = ElementTextHygiene.clean(
+            AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &titleRef) == .success ? (titleRef as? String) : nil,
+            maxLength: 120
+        )
 
         let attrs = [
             kAXRoleAttribute,
@@ -789,22 +1116,65 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             kAXEnabledAttribute,
             kAXPositionAttribute,
             kAXSizeAttribute,
-            kAXChildrenAttribute
+            kAXChildrenAttribute,
+            kAXPlaceholderValueAttribute,
+            kAXHelpAttribute,
+            kAXFocusedAttribute
         ] as CFArray
 
-        var queue: [AXUIElement] = [window]
+        let ignoredStandardActions: Set<String> = [
+            kAXPressAction as String,
+            "AXShowAlternateUI",
+            "AXScrollToVisible"
+        ]
+
+        // Discover top-most overlay layers first (open menu, popover, sheet, dialog) so they receive
+        // the lowest #N IDs and are never hidden behind background controls with matching labels.
+        var queue: [(el: AXUIElement, layer: ElementOverlayLayer?, dialogContext: String?)] = []
+        var visitedHashes = Set<UInt>()
+
+        if let winsRef = Self.copyArrayAttribute(root, attribute: kAXWindowsAttribute as CFString) {
+            for w in winsRef where !CFEqual(w, window) {
+                var subRef: CFTypeRef?
+                var roleRef: CFTypeRef?
+                _ = AXUIElementCopyAttributeValue(w, kAXRoleAttribute as CFString, &roleRef)
+                _ = AXUIElementCopyAttributeValue(w, kAXSubroleAttribute as CFString, &subRef)
+                let wr = (roleRef as? String) ?? ""
+                let ws = (subRef as? String) ?? ""
+                if wr == "AXMenu" {
+                    queue.append((w, .menu, nil))
+                } else if ws == "AXDialog" || ws == "AXSystemDialog" {
+                    var dtRef: CFTypeRef?
+                    let dTitle = ElementTextHygiene.clean(
+                        AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &dtRef) == .success ? (dtRef as? String) : nil,
+                        maxLength: 80
+                    )
+                    queue.append((w, .dialog, dTitle.isEmpty ? nil : dTitle))
+                } else if wr == "AXSheet" {
+                    queue.append((w, .sheet, nil))
+                }
+            }
+        }
+        queue.append((window, nil, nil))
+
         var seen = 0
         var items: [ActionableElement] = []
-        var nextCache: [Int: (element: AXUIElement, snapshot: ActionableElement, appName: String, bundleID: String?)] = [:]
+        var overlayItems: [ActionableElement] = []
+        var overlayElements: [(element: AXUIElement, snapshot: ActionableElement)] = []
+        var baseElements: [(element: AXUIElement, snapshot: ActionableElement)] = []
         var truncated = false
-        let maxVisited = 650
+        var focusedSummary: String? = nil
+        let maxVisited = 1200
 
         while !queue.isEmpty && seen < maxVisited {
-            let el = queue.removeFirst()
+            let entry = queue.removeFirst()
+            let el = entry.el
+            let hash = CFHash(el)
+            if !visitedHashes.insert(hash).inserted { continue }
             seen += 1
             var valsRef: CFArray?
             guard AXUIElementCopyMultipleAttributeValues(el, attrs, [], &valsRef) == .success,
-                  let arr = valsRef as? [AnyObject], arr.count == 9 else {
+                  let arr = valsRef as? [AnyObject], arr.count == 12 else {
                 continue
             }
             let role = (arr[0] as? String) ?? ""
@@ -814,26 +1184,50 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 continue
             }
 
+            var currentLayer = entry.layer
+            var currentDialog = entry.dialogContext
+            if role == "AXMenu" {
+                currentLayer = .menu
+            } else if role == "AXPopover" {
+                currentLayer = .popover
+            } else if role == "AXSheet" {
+                currentLayer = .sheet
+                let sTitle = ElementTextHygiene.clean(arr[2] as? String, maxLength: 80)
+                if !sTitle.isEmpty { currentDialog = sTitle }
+            } else if subrole == "AXDialog" || subrole == "AXSystemDialog" {
+                currentLayer = .dialog
+                let dTitle = ElementTextHygiene.clean(arr[2] as? String, maxLength: 80)
+                if !dTitle.isEmpty { currentDialog = dTitle }
+            }
+
+            let isFocused = (arr[11] as? Bool) ?? false
+
             if ActionableElementSnapshot.actionableRoles.contains(role),
                let frame = extractRect(posObj: arr[6], sizeObj: arr[7]),
                frame.width >= 6, frame.height >= 6 {
-                let title = (arr[2] as? String) ?? ""
-                let desc = (arr[3] as? String) ?? ""
-                let label = (title.isEmpty ? desc : title)
-                    .components(separatedBy: .whitespacesAndNewlines)
-                    .filter { !$0.isEmpty }
-                    .joined(separator: " ")
-                let valStr = (arr[4] as? String)?
-                    .components(separatedBy: .whitespacesAndNewlines)
-                    .filter { !$0.isEmpty }
-                    .joined(separator: " ")
+                let title = ElementTextHygiene.clean(arr[2] as? String, maxLength: 120)
+                let desc = ElementTextHygiene.clean(arr[3] as? String, maxLength: 120)
+                let label = title.isEmpty ? desc : title
+                let valClean = ElementTextHygiene.clean(arr[4] as? String, maxLength: 120)
+                let valStr = valClean.isEmpty ? nil : valClean
+                let placeholderClean = ElementTextHygiene.clean(arr[9] as? String, maxLength: 80)
+                let placeholder = placeholderClean.isEmpty ? nil : placeholderClean
+                let helpClean = ElementTextHygiene.clean(arr[10] as? String, maxLength: 80)
+                let help = helpClean.isEmpty ? nil : helpClean
                 let isEnabled = (arr[5] as? Bool) ?? true
 
-                // Skip anonymous layout rows/cells with no label or value.
-                if !label.isEmpty || (valStr?.isEmpty == false) || role == "AXTextField" || role == "AXSearchField" || role == "AXTextArea" {
-                    let nextID = items.count + 1
+                if !label.isEmpty || valStr != nil || placeholder != nil || role == "AXTextField" || role == "AXSearchField" || role == "AXTextArea" {
+                    var secondary: [String] = []
+                    if items.count + overlayItems.count < limit {
+                        var namesRef: CFArray?
+                        if AXUIElementCopyActionNames(el, &namesRef) == .success,
+                           let names = namesRef as? [String] {
+                            secondary = names.filter { !ignoredStandardActions.contains($0) }.prefix(4).map { $0 }
+                        }
+                    }
+
                     let item = ActionableElement(
-                        id: nextID,
+                        id: 0,
                         role: role,
                         label: label,
                         value: valStr,
@@ -841,11 +1235,25 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                         centerY: Double(frame.midY),
                         width: Double(frame.width),
                         height: Double(frame.height),
-                        enabled: isEnabled
+                        enabled: isEnabled,
+                        layer: currentLayer,
+                        placeholder: placeholder,
+                        help: help,
+                        dialogContext: currentDialog,
+                        isFocused: isFocused,
+                        secondaryActions: secondary
                     )
-                    items.append(item)
-                    nextCache[nextID] = (element: el, snapshot: item, appName: appName, bundleID: bundleID)
-                    if items.count >= limit {
+                    if isFocused && focusedSummary == nil {
+                        focusedSummary = label.isEmpty ? item.shortRole : "\(item.shortRole) \"\(label)\""
+                    }
+                    if currentLayer != nil {
+                        overlayItems.append(item)
+                        overlayElements.append((element: el, snapshot: item))
+                    } else {
+                        items.append(item)
+                        baseElements.append((element: el, snapshot: item))
+                    }
+                    if overlayItems.count + items.count >= limit {
                         truncated = !queue.isEmpty
                         break
                     }
@@ -854,19 +1262,54 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
 
             if let children = arr[8] as? [AXUIElement] {
                 for child in children {
-                    queue.append(child)
+                    queue.append((child, currentLayer, currentDialog))
                 }
             }
         }
-        if !queue.isEmpty && items.count < limit {
+        if !queue.isEmpty && (overlayItems.count + items.count) < limit {
             truncated = true
+        }
+
+        // Renumber with overlay-layer items first (#1, #2, ...) followed by background window controls.
+        let orderedPairs = overlayElements + baseElements
+        var numberedItems: [ActionableElement] = []
+        var nextCache: [Int: (element: AXUIElement, snapshot: ActionableElement, appName: String, bundleID: String?)] = [:]
+        numberedItems.reserveCapacity(orderedPairs.count)
+        for (idx, pair) in orderedPairs.enumerated() {
+            let newID = idx + 1
+            let s = pair.snapshot
+            let numbered = ActionableElement(
+                id: newID,
+                role: s.role,
+                label: s.label,
+                value: s.value,
+                centerX: s.centerX,
+                centerY: s.centerY,
+                width: s.width,
+                height: s.height,
+                enabled: s.enabled,
+                layer: s.layer,
+                placeholder: s.placeholder,
+                help: s.help,
+                dialogContext: s.dialogContext,
+                isFocused: s.isFocused,
+                secondaryActions: s.secondaryActions
+            )
+            numberedItems.append(numbered)
+            nextCache[newID] = (element: pair.element, snapshot: numbered, appName: appName, bundleID: bundleID)
         }
 
         elementLock.lock()
         cachedElements = nextCache
         elementLock.unlock()
 
-        return ActionableElementSnapshot(appName: appName, windowTitle: windowTitle, elements: items, truncated: truncated)
+        return ActionableElementSnapshot(
+            appName: appName,
+            windowTitle: windowTitle,
+            elements: numberedItems,
+            truncated: truncated,
+            focusedElementSummary: focusedSummary
+        )
     }
 
     public func actOnElement(id: Int, action: ElementActionKind) -> VerifiedActionOutcome {
@@ -877,15 +1320,37 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         let entry = cachedElements[id]
         elementLock.unlock()
         guard let entry else {
-            return .refused(reason: "Element #\(id) is missing or expired from the latest table.")
+            return .refused(reason: "stale_target: Element #\(id) is missing or expired from the latest table.")
         }
         if WindowScopeManager.isBlockedApp(bundleIdentifier: entry.bundleID, appName: entry.appName) {
             return .refused(reason: "Refused to interact with blocked password manager app: \(entry.appName).")
         }
-        var subroleRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(entry.element, kAXSubroleAttribute as CFString, &subroleRef) == .success,
-           (subroleRef as? String) == kAXSecureTextFieldSubrole {
+
+        // Re-read live AX properties right before acting (`stale_target` protection).
+        let liveAttrs = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXPositionAttribute, kAXSizeAttribute] as CFArray
+        var liveValsRef: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(entry.element, liveAttrs, [], &liveValsRef) == .success,
+              let liveArr = liveValsRef as? [AnyObject], liveArr.count == 6 else {
+            return .refused(reason: "stale_target: Element #\(id) no longer exists in the UI.")
+        }
+        let liveRole = (liveArr[0] as? String) ?? ""
+        let liveSubrole = (liveArr[1] as? String) ?? ""
+        if liveSubrole == kAXSecureTextFieldSubrole || liveRole == kAXSecureTextFieldSubrole {
             return .refused(reason: "Refused to interact with a secure text field.")
+        }
+        let liveTitle = ElementTextHygiene.clean(liveArr[2] as? String, maxLength: 120)
+        let liveDesc = ElementTextHygiene.clean(liveArr[3] as? String, maxLength: 120)
+        let liveLabel = liveTitle.isEmpty ? liveDesc : liveTitle
+        if let liveRect = extractRect(posObj: liveArr[4], sizeObj: liveArr[5]),
+           !entry.snapshot.matchesLive(
+               role: liveRole,
+               label: liveLabel,
+               centerX: Double(liveRect.midX),
+               centerY: Double(liveRect.midY),
+               width: Double(liveRect.width),
+               height: Double(liveRect.height)
+           ) {
+            return .refused(reason: "stale_target: Element #\(id) changed role, label, or position since the table was captured.")
         }
 
         switch action {
@@ -912,6 +1377,28 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             }
             usleep(60_000)
             return typeText(text, submit: submit)
+
+        case .paste(let text, let submit):
+            _ = AXUIElementSetAttributeValue(entry.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            let focusClick = click(x: entry.snapshot.centerX, y: entry.snapshot.centerY, button: "left", clicks: 1)
+            if case .refused = focusClick {
+                return focusClick
+            }
+            usleep(60_000)
+            return pasteText(text, submit: submit)
+
+        case .secondaryAction(let actionName):
+            var namesRef: CFArray?
+            guard AXUIElementCopyActionNames(entry.element, &namesRef) == .success,
+                  let available = namesRef as? [String],
+                  available.contains(actionName) else {
+                return .refused(reason: "Element #\(id) does not expose secondary action '\(actionName)'.")
+            }
+            let err = AXUIElementPerformAction(entry.element, actionName as CFString)
+            if err == .success {
+                return .verified(detail: "Performed \(actionName) on #\(id) (\(entry.snapshot.shortRole) \"\(entry.snapshot.label)\").")
+            }
+            return .refused(reason: "Accessibility action '\(actionName)' failed on #\(id) (error \(err.rawValue)).")
         }
     }
 
@@ -954,6 +1441,94 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return nil
         }
         return jpeg.base64EncodedString()
+    }
+
+    private static func copyArrayAttribute(_ element: AXUIElement, attribute: CFString) -> [AXUIElement]? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &ref) == .success,
+              let arr = ref as? [AXUIElement] else {
+            return nil
+        }
+        return arr
+    }
+
+    private static func selectDisplay(
+        from displays: [SCDisplay],
+        windows: [SCWindow],
+        frontmostPID: pid_t?,
+        cursor: (x: Double, y: Double)?
+    ) -> SCDisplay? {
+        guard !displays.isEmpty else { return nil }
+        if displays.count == 1 { return displays[0] }
+        if let frontmostPID,
+           let frontWin = windows.first(where: {
+               $0.owningApplication?.processID == frontmostPID &&
+               $0.isOnScreen && $0.windowLayer == 0 &&
+               $0.frame.width > 50 && $0.frame.height > 50
+           }) {
+            let center = CGPoint(x: frontWin.frame.midX, y: frontWin.frame.midY)
+            if let match = displays.first(where: { CGDisplayBounds($0.displayID).contains(center) }) {
+                return match
+            }
+        }
+        if let cursor {
+            let pt = CGPoint(x: cursor.x, y: cursor.y)
+            if let match = displays.first(where: { CGDisplayBounds($0.displayID).contains(pt) }) {
+                return match
+            }
+        }
+        return displays.first
+    }
+
+    private static func visibleSecureFieldRects(isTrusted: Bool) -> [CGRect] {
+        guard isTrusted, let app = NSWorkspace.shared.frontmostApplication else { return [] }
+        let appName = app.localizedName ?? app.bundleIdentifier ?? ""
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+            return []
+        }
+        if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            return []
+        }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        _ = AXUIElementSetMessagingTimeout(root, 0.12)
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
+              let focused = focusedRef,
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else {
+            return []
+        }
+        let window = focused as! AXUIElement
+        let attrs = [kAXRoleAttribute, kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute] as CFArray
+        var queue: [AXUIElement] = [window]
+        var seen = 0
+        var rects: [CGRect] = []
+        while !queue.isEmpty && seen < 350 {
+            let el = queue.removeFirst()
+            seen += 1
+            var valsRef: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(el, attrs, [], &valsRef) == .success,
+                  let arr = valsRef as? [AnyObject], arr.count == 5 else {
+                continue
+            }
+            let role = (arr[0] as? String) ?? ""
+            let subrole = (arr[1] as? String) ?? ""
+            if subrole == kAXSecureTextFieldSubrole || role == kAXSecureTextFieldSubrole {
+                if CFGetTypeID(arr[2]) == AXValueGetTypeID(), CFGetTypeID(arr[3]) == AXValueGetTypeID() {
+                    var pt = CGPoint.zero
+                    var sz = CGSize.zero
+                    if AXValueGetValue(arr[2] as! AXValue, .cgPoint, &pt),
+                       AXValueGetValue(arr[3] as! AXValue, .cgSize, &sz),
+                       sz.width > 4, sz.height > 4 {
+                        rects.append(CGRect(origin: pt, size: sz))
+                    }
+                }
+                continue
+            }
+            if let children = arr[4] as? [AXUIElement] {
+                queue.append(contentsOf: children)
+            }
+        }
+        return rects
     }
 
     private func clearElementCache() {

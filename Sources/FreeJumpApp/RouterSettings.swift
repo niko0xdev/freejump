@@ -91,7 +91,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.6.0 · Apache-2.0")
+                Text("FreeJump 0.7.0 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)

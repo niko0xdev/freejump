@@ -7,15 +7,56 @@ public enum FastGUICommand: Equatable, Sendable {
     case click(x: Double, y: Double, button: String, clicks: Int)
     case drag(x1: Double, y1: Double, x2: Double, y2: Double)
     case typeText(text: String, submit: Bool)
+    case paste(text: String, submit: Bool)
     case pressKey(String)
+    case holdKey(String)
+    case releaseKey(String)
     case scroll(x: Double, y: Double, dx: Int, dy: Int)
     case inspect(x: Int, y: Int, w: Int, h: Int)
     case elementPress(id: Int)
     case elementFocus(id: Int)
     case elementType(id: Int, text: String, submit: Bool)
+    case elementPaste(id: Int, text: String, submit: Bool)
+    case elementScroll(id: Int, dx: Int, dy: Int)
+    case elementAction(id: Int, actionName: String)
+    case note(String)
+    case drawBox(x: Double, y: Double, w: Double, h: Double, label: String?)
+    case drawElementBox(id: Int, label: String?)
+    case drawArrow(x1: Double, y1: Double, x2: Double, y2: Double, label: String?)
+    case drawStep(number: Int, x: Double, y: Double, label: String?)
+    case drawElementStep(number: Int, id: Int, label: String?)
+    case drawLabel(x: Double, y: Double, text: String)
+    case clearDrawings
     case wait(milliseconds: Int)
     case say(String)
     case done(String)
+
+    /// True for commands that mutate live OS input/window state.
+    public var isMutating: Bool {
+        switch self {
+        case .openApp, .openURL, .move, .click, .drag, .typeText, .paste,
+             .pressKey, .holdKey, .releaseKey, .scroll,
+             .elementPress, .elementFocus, .elementType, .elementPaste, .elementScroll, .elementAction:
+            return true
+        case .inspect, .note, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
+             .wait, .say, .done:
+            return false
+        }
+    }
+
+    public var isRelease: Bool {
+        if case .releaseKey = self { return true }
+        return false
+    }
+
+    public var isOverlayAnnotation: Bool {
+        switch self {
+        case .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 /// FreeFall-style incremental line-command parser.
@@ -40,8 +81,8 @@ public struct FastGUICommandParser: Sendable {
         return emitted
     }
 
-    /// Finds the next newline that is NOT inside an unclosed quoted string of a `done`/`say` line,
-    /// so multiline Markdown answers inside `done "..."` stay intact instead of truncating at line 1.
+    /// Finds the next newline that is NOT inside an unclosed quoted string of a `done`/`say`/`answer`/`paste` line,
+    /// so multiline Markdown answers and pasted text stay intact instead of truncating at line 1.
     private func findCompleteLineEnd(in text: String) -> String.Index? {
         var inQuote = false
         var escaped = false
@@ -49,6 +90,8 @@ public struct FastGUICommandParser: Sendable {
         let allowMultiline = trimmedStart.hasPrefix("done ") || trimmedStart.hasPrefix("done\"")
             || trimmedStart.hasPrefix("say ") || trimmedStart.hasPrefix("say\"")
             || trimmedStart.hasPrefix("finish ") || trimmedStart.hasPrefix("finish\"")
+            || trimmedStart.hasPrefix("answer ") || trimmedStart.hasPrefix("answer\"")
+            || trimmedStart.hasPrefix("paste ") || trimmedStart.hasPrefix("paste\"")
 
         var i = text.startIndex
         while i < text.endIndex {
@@ -185,6 +228,15 @@ public struct FastGUICommandParser: Sendable {
             proseLines.append(rawLine)
             return nil
 
+        case "action":
+            guard let elID = parseLeadingElementID(rest),
+                  let actionName = parseQuotedStrings(rest).first,
+                  !actionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .elementAction(id: elID, actionName: actionName.trimmingCharacters(in: .whitespacesAndNewlines))
+
         case "inspect":
             let nums = parseNumbers(rest)
             guard nums.count >= 4 else {
@@ -216,6 +268,24 @@ public struct FastGUICommandParser: Sendable {
             guard !text.isEmpty else { return submit ? .pressKey("return") : nil }
             return .typeText(text: text, submit: submit)
 
+        case "paste":
+            let elID = parseLeadingElementID(rest)
+            let strings = parseQuotedStrings(rest)
+            guard var text = strings.first else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            var submit = false
+            if text.hasSuffix("\n") {
+                submit = true
+                text.removeLast()
+            }
+            if let elID {
+                return .elementPaste(id: elID, text: text, submit: submit)
+            }
+            guard !text.isEmpty else { return submit ? .pressKey("return") : nil }
+            return .paste(text: text, submit: submit)
+
         case "press", "key", "hotkey":
             if let elID = parseElementID(rest) {
                 return .elementPress(id: elID)
@@ -228,7 +298,38 @@ public struct FastGUICommandParser: Sendable {
             }
             return .pressKey(combo)
 
+        case "hold":
+            let key = (parseQuotedStrings(rest).first ?? rest).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let allowed: Set<String> = ["cmd", "command", "shift", "opt", "option", "alt", "ctrl", "control"]
+            guard allowed.contains(key) else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .holdKey(key)
+
+        case "release":
+            let key = (parseQuotedStrings(rest).first ?? rest).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let allowed: Set<String> = ["cmd", "command", "shift", "opt", "option", "alt", "ctrl", "control", "all"]
+            guard allowed.contains(key) else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .releaseKey(key)
+
         case "scroll":
+            if let elID = parseLeadingElementID(rest) {
+                let afterID = rest.dropFirst(1).drop(while: { $0.isNumber })
+                let nums = parseNumbers(String(afterID))
+                guard nums.count >= 2 else {
+                    proseLines.append(rawLine)
+                    return nil
+                }
+                return .elementScroll(
+                    id: elID,
+                    dx: max(-2000, min(2000, Int(nums[0].rounded()))),
+                    dy: max(-2000, min(2000, Int(nums[1].rounded())))
+                )
+            }
             let nums = parseNumbers(rest)
             guard nums.count >= 4 else {
                 proseLines.append(rawLine)
@@ -241,6 +342,67 @@ public struct FastGUICommandParser: Sendable {
                 dy: max(-2000, min(2000, Int(nums[3].rounded())))
             )
 
+        case "note":
+            let text = parseQuotedStrings(rest).first ?? rest
+            let cleaned = ElementTextHygiene.clean(text, maxLength: 240)
+            return cleaned.isEmpty ? nil : .note(cleaned)
+
+        case "box", "highlight":
+            let label = parseQuotedStrings(rest).first
+            let withoutQuotes = stripQuotedStrings(rest)
+            if let elID = parseLeadingElementID(withoutQuotes) {
+                return .drawElementBox(id: elID, label: label)
+            }
+            let nums = parseNumbers(withoutQuotes)
+            guard nums.count >= 4 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .drawBox(x: nums[0], y: nums[1], w: max(12, nums[2]), h: max(12, nums[3]), label: label)
+
+        case "arrow":
+            let label = parseQuotedStrings(rest).first
+            let nums = parseNumbers(stripQuotedStrings(rest))
+            guard nums.count >= 4 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .drawArrow(x1: nums[0], y1: nums[1], x2: nums[2], y2: nums[3], label: label)
+
+        case "step":
+            let label = parseQuotedStrings(rest).first
+            let withoutQuotes = stripQuotedStrings(rest).trimmingCharacters(in: .whitespacesAndNewlines)
+            let tokens = withoutQuotes.split(whereSeparator: { $0.isWhitespace })
+            guard let firstTok = tokens.first, let stepNum = Int(firstTok), stepNum >= 1, stepNum <= 99 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            let tail = tokens.dropFirst().joined(separator: " ")
+            if let elID = parseLeadingElementID(tail) {
+                return .drawElementStep(number: stepNum, id: elID, label: label)
+            }
+            let nums = parseNumbers(tail)
+            guard nums.count >= 2 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .drawStep(number: stepNum, x: nums[0], y: nums[1], label: label)
+
+        case "label":
+            guard let text = parseQuotedStrings(rest).first, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            let nums = parseNumbers(stripQuotedStrings(rest))
+            guard nums.count >= 2 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .drawLabel(x: nums[0], y: nums[1], text: text)
+
+        case "clear":
+            return .clearDrawings
+
         case "wait", "sleep":
             let nums = parseNumbers(rest)
             guard let ms = nums.first else { return nil }
@@ -252,7 +414,7 @@ public struct FastGUICommandParser: Sendable {
             }
             return rest.isEmpty ? nil : .say(rest)
 
-        case "done", "finish":
+        case "done", "finish", "answer":
             if let text = parseQuotedStrings(rest).first {
                 return .done(text)
             }
@@ -284,6 +446,34 @@ public struct FastGUICommandParser: Sendable {
         let digits = trimmed.dropFirst().prefix(while: { $0.isNumber })
         guard !digits.isEmpty, let id = Int(digits), id > 0, id <= 10000 else { return nil }
         return id
+    }
+
+    private func stripQuotedStrings(_ text: String) -> String {
+        let normalized = text
+            .replacingOccurrences(of: "\u{201C}", with: "\"")
+            .replacingOccurrences(of: "\u{201D}", with: "\"")
+        var out = ""
+        var inQuote = false
+        var escaped = false
+        for ch in normalized {
+            if escaped {
+                escaped = false
+                continue
+            }
+            if ch == "\\" && inQuote {
+                escaped = true
+                continue
+            }
+            if ch == "\"" {
+                inQuote.toggle()
+                out.append(" ")
+                continue
+            }
+            if !inQuote {
+                out.append(ch)
+            }
+        }
+        return out
     }
 
     private func parseQuotedStrings(_ text: String) -> [String] {

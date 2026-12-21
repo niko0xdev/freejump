@@ -63,11 +63,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         windowTitle: String,
         elementRole: String? = nil,
         elementLabel: String? = nil,
+        dialogContext: String? = nil,
         operationLabel: String,
         exactText: String? = nil
     ) async -> MacApprovalDecision {
         let autoAllowed = (await autoApproveSafeActionsProvider())
-            && !MacToolContractValidator.isSensitiveAction(call: call, elementLabel: elementLabel)
+            && !MacToolContractValidator.isSensitiveAction(call: call, elementLabel: elementLabel, dialogContext: dialogContext)
         if autoAllowed {
             guard await generationProvider() == startGen else {
                 return .invalidated
@@ -203,6 +204,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
 
         case .setValue(let elementRef, let text):
+            if let danger = MacToolContractValidator.containsDangerousShellText(text) {
+                return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
+            }
             let startGen = await generationProvider()
             let initialTarget: WindowScopeManager.ResolvedElementTarget
             do {
@@ -330,6 +334,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
 
         case .typeText(let text, let submit):
+            if let danger = MacToolContractValidator.containsDangerousShellText(text) {
+                return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
+            }
             let front = guiDriver.frontmostAppInfo()
             if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
                 return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to type into blocked app."])
@@ -350,6 +357,32 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let outcome = guiDriver.typeText(text, submit: submit)
+            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+
+        case .pasteText(let text, let submit):
+            if let danger = MacToolContractValidator.containsDangerousShellText(text) {
+                return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
+            }
+            let front = guiDriver.frontmostAppInfo()
+            if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
+                return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to paste into blocked app."])
+            }
+            let startGen = await generationProvider()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: front.appName.isEmpty ? "Focused Field" : front.appName,
+                windowTitle: front.windowTitle,
+                operationLabel: submit ? "Paste text and press Return" : "Paste text",
+                exactText: text
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let outcome = guiDriver.pasteText(text, submit: submit)
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
 
         case .pressKey(let combo):
@@ -460,9 +493,23 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             opLabel = "Focus #\(id) \(element.shortRole)"
             exactText = nil
         case .type(let text, let submit):
+            if let danger = MacToolContractValidator.containsDangerousShellText(text) {
+                return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
+            }
             syntheticCall = .typeText(text: text, submit: submit)
             opLabel = submit ? "Type into #\(id) and press Return" : "Type into #\(id)"
             exactText = text
+        case .paste(let text, let submit):
+            if let danger = MacToolContractValidator.containsDangerousShellText(text) {
+                return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
+            }
+            syntheticCall = .pasteText(text: text, submit: submit)
+            opLabel = submit ? "Paste into #\(id) and press Return" : "Paste into #\(id)"
+            exactText = text
+        case .secondaryAction(let actionName):
+            syntheticCall = .press(elementRef: "el_table_\(id)")
+            opLabel = "Action \(actionName) on #\(id) \(element.shortRole)"
+            exactText = nil
         }
         let front = guiDriver.frontmostAppInfo()
         let decision = await approveOrAutoApprove(
@@ -472,6 +519,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             windowTitle: front.windowTitle,
             elementRole: element.role,
             elementLabel: element.label,
+            dialogContext: element.dialogContext,
             operationLabel: opLabel,
             exactText: exactText
         )

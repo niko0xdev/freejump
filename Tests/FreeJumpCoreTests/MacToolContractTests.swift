@@ -4,7 +4,7 @@ import Testing
 
 @Suite("MacToolContract")
 struct MacToolContractTests {
-    @Test("Accepts valid calls for all 14 contract tools")
+    @Test("Accepts valid calls for all 15 contract tools")
     func acceptsValidCalls() throws {
         #expect(try MacToolContractValidator.validate(toolName: "list_scoped_windows", arguments: [:]) == .listScopedWindows)
         #expect(try MacToolContractValidator.validate(toolName: "read_window", arguments: ["window_ref": "win_abcd1234efgh"]) == .readWindow(windowRef: "win_abcd1234efgh"))
@@ -16,6 +16,7 @@ struct MacToolContractTests {
         #expect(try MacToolContractValidator.validate(toolName: "capture_screen", arguments: ["max_width": 1280]) == .captureScreen(windowRef: nil, maxWidth: 1280))
         #expect(try MacToolContractValidator.validate(toolName: "click", arguments: ["x": 120.5, "y": 300, "button": "left", "clicks": 2]) == .click(x: 120.5, y: 300, button: "left", clicks: 2))
         #expect(try MacToolContractValidator.validate(toolName: "type_text", arguments: ["text": "BTC price", "submit": true]) == .typeText(text: "BTC price", submit: true))
+        #expect(try MacToolContractValidator.validate(toolName: "paste_text", arguments: ["text": "Xin chào\nThế giới", "submit": false]) == .pasteText(text: "Xin chào\nThế giới", submit: false))
         #expect(try MacToolContractValidator.validate(toolName: "press_key", arguments: ["combo": "Command+L"]) == .pressKey(combo: "cmd+l"))
         #expect(try MacToolContractValidator.validate(toolName: "scroll", arguments: ["x": 500, "y": 400, "dx": 0, "dy": 360]) == .scroll(x: 500, y: 400, dx: 0, dy: 360))
         #expect(try MacToolContractValidator.validate(toolName: "drag", arguments: ["x1": 100, "y1": 200, "x2": 300, "y2": 400]) == .drag(x1: 100, y1: 200, x2: 300, y2: 400))
