@@ -3,6 +3,19 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.7] - 2026-12-21
+
+Skydive-style voice microphone button on the floating composer pill, upgraded 4-state live waveform/spinner button across both surfaces, frosted floating voice status pill, Escape/button cancellation, and updated EN/VI localisation and unit tests.
+
+### Added
+- **Floating composer pill mic button (`FreeJumpApp`, `AppSurfaces`)**: Placed `VoiceMicButton(style: .pill)` directly in the trailing slot of `idlePillView` (widened pill from `344 pt` to `368 pt` for balanced spacing) with an active listening border highlight.
+- **Skydive-style `VoiceMicButton` & `VoiceMiniWaveform` (`VoiceViews`, `VoiceMicButtonState`)**: Pure testable presentation model in `FreeJumpCore` supporting `idle`, `handsFreeStandby` (amber dot), `starting`/`transcribing` (spinner), `listening` (red circle, pulse ring honoring Reduce Motion, live 4-bar inline waveform), and `speaking` states across both `.pill` and `.card` styles.
+- **Floating voice status pill (`VoiceFloatingStatusPill`) & Escape/button cancel (`VoiceController`)**: Displays the frosted voice status row below the floating pill while listening, transcribing, speaking, hands-free, or showing a voice note. Added `VoiceController.cancel()`, `isStarting`, `triggeredByButton`, button-click-specific empty-audio hint, and `Escape` dismissal.
+- **Localisation & tests (`Localizable.xcstrings`, `VoiceTests`)**: Added EN/VI keys (`voice.action.cancel`, `voice.mic.cancel`, `voice.status.listening_click`), updated `docs/VOICE.md`, and added unit tests covering phase precedence and waveform meter bar clamping/emphasis.
+
+### Fixed
+- **VoiceOver accessibility in `VoiceStatusRow`**: Switched `.accessibilityElement(children: .combine)` to `.contain` so embedded **Stop** and **Cancel** buttons remain individually accessible to VoiceOver.
+
 ## [0.7.6] - 2026-12-21
 
 Opt-in parallel sub-agents: resource classes (`18` MCP tools), `ResourceBroker` leases and caps, window-targeted background Fast GUI reads, `Orchestrator` and `WorkerSession`, per-worker scopes/tokens/allow-lists, FIFO `ApprovalGate` queue with worker attribution, `SubtaskPlan` validator (`delegate` and `spawn_subtask`), DAG `SubtaskScheduler`, cross-agent prompt-injection defence, `SynthesisStep`, multi-agent presence, parallel UI, benchmark, threat model, and virtual-display research.

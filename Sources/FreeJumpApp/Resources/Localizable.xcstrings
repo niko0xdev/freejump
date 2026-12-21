@@ -4007,6 +4007,22 @@
         }
       }
     },
+    "voice.action.cancel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Huỷ"
+          }
+        }
+      }
+    },
     "voice.action.stop_speaking": {
       "localizations": {
         "en": {
@@ -4435,6 +4451,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tiếng Việt"
+          }
+        }
+      }
+    },
+    "voice.mic.cancel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel voice input"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Huỷ nhập giọng nói"
           }
         }
       }
@@ -5203,6 +5235,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Đang nghe… thả %@ khi nói xong"
+          }
+        }
+      }
+    },
+    "voice.status.listening_click": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening… click mic when done"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang nghe… bấm mic khi nói xong"
           }
         }
       }
