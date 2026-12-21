@@ -5,13 +5,14 @@ import SwiftUI
 import FreeJumpCore
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case agents, permissions, general
+    case agents, voice, permissions, general
 
     var id: Self { self }
 
     var labelKey: String {
         switch self {
         case .agents: return "settings.tab.agents"
+        case .voice: return "settings.tab.voice"
         case .permissions: return "settings.tab.permissions"
         case .general: return "settings.tab.general"
         }
@@ -20,14 +21,15 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .agents: return "terminal"
+        case .voice: return "mic"
         case .permissions: return "lock.shield"
         case .general: return "slider.horizontal.3"
         }
     }
 }
 
-/// Clean 3-tab Settings window (`680 × 500`) aligned with Skydive's simplicity:
-/// Agents (CLI + tool policy + workspace), Permissions (macOS Privacy & Security + Mac safety), and General.
+/// Clean 4-tab Settings window (`680 × 500`) aligned with Skydive's simplicity:
+/// Agents (CLI + tool policy + workspace), Voice (push to talk), Permissions (macOS Privacy & Security + Mac safety), and General.
 struct SettingsView: View {
     @State private var tab: SettingsTab
     @ObservedObject var model: ChatWindowModel
@@ -109,6 +111,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         switch tab {
                         case .agents: agentsPane
+                        case .voice: VoiceSettingsPane(model: model, voice: VoiceController.shared)
                         case .permissions: permissionsPane
                         case .general: generalPane
                         }
@@ -563,7 +566,7 @@ struct SettingsView: View {
                 .buttonStyle(FJPrimaryButtonStyle())
             } else if !item.isGranted {
                 Button(Localizer.string("action.request")) {
-                    if item.kind != .microphone {
+                    if !item.kind.usesSystemPrompt {
                         permissionSetup.show(kind: item.kind, model: model)
                     }
                     Task { await model.requestPermission(item.kind) }

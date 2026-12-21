@@ -29,7 +29,9 @@
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>FreeJump uses Screen Recording when you choose to share visual screen context with your local agent.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>FreeJump uses the Microphone for optional push-to-talk voice commands.</string>
+	<string>FreeJump listens while you hold the talk keys, or while hands-free listening is on, so you can ask for things with your voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>FreeJump turns what you say into text with Apple's speech recognition on this Mac. Nothing is sent for it.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>FreeJump uses Automation when an approved action interacts with another macOS application.</string>
 </dict>
