@@ -12,7 +12,9 @@ public enum FastGUICommand: Equatable, Sendable {
     case holdKey(String)
     case releaseKey(String)
     case scroll(x: Double, y: Double, dx: Int, dy: Int)
+    case scrollWindow(dx: Int, dy: Int)
     case inspect(x: Int, y: Int, w: Int, h: Int)
+    case look
     case elementPress(id: Int)
     case elementFocus(id: Int)
     case elementType(id: Int, text: String, submit: Bool)
@@ -36,10 +38,10 @@ public enum FastGUICommand: Equatable, Sendable {
     public var isMutating: Bool {
         switch self {
         case .openApp, .openURL, .move, .click, .drag, .typeText, .paste,
-             .pressKey, .holdKey, .releaseKey, .scroll,
+             .pressKey, .holdKey, .releaseKey, .scroll, .scrollWindow,
              .elementPress, .elementFocus, .elementType, .elementPaste, .elementScroll, .elementAction:
             return true
-        case .inspect, .note, .remember, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
+        case .inspect, .look, .note, .remember, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
              .wait, .say, .done:
             return false
         }
@@ -323,8 +325,11 @@ public struct FastGUICommandParser: Sendable {
 
         case "scroll":
             if let elID = parseLeadingElementID(rest) {
-                let afterID = rest.dropFirst(1).drop(while: { $0.isNumber })
-                let nums = parseNumbers(String(afterID))
+                let afterID = String(rest.dropFirst(1).drop(while: { $0.isNumber })).trimmingCharacters(in: .whitespaces)
+                if let dir = Self.parseDirectionalScroll(afterID) {
+                    return .elementScroll(id: elID, dx: dir.dx, dy: dir.dy)
+                }
+                let nums = parseNumbers(afterID)
                 guard nums.count >= 2 else {
                     proseLines.append(rawLine)
                     return nil
@@ -334,6 +339,9 @@ public struct FastGUICommandParser: Sendable {
                     dx: max(-2000, min(2000, Int(nums[0].rounded()))),
                     dy: max(-2000, min(2000, Int(nums[1].rounded())))
                 )
+            }
+            if let dir = Self.parseDirectionalScroll(rest) {
+                return .scrollWindow(dx: dir.dx, dy: dir.dy)
             }
             let nums = parseNumbers(rest)
             guard nums.count >= 4 else {
@@ -346,6 +354,9 @@ public struct FastGUICommandParser: Sendable {
                 dx: max(-2000, min(2000, Int(nums[2].rounded()))),
                 dy: max(-2000, min(2000, Int(nums[3].rounded())))
             )
+
+        case "look", "screenshot", "capture":
+            return .look
 
         case "note":
             let text = parseQuotedStrings(rest).first ?? rest
@@ -564,6 +575,30 @@ public struct FastGUICommandParser: Sendable {
             results.append(current)
         }
         return results
+    }
+
+    private static func parseDirectionalScroll(_ text: String) -> (dx: Int, dy: Int)? {
+        let tokens = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: { $0.isWhitespace })
+        guard let first = tokens.first?.lowercased() else { return nil }
+        let amountRaw: Int?
+        if tokens.count >= 2, let parsed = Double(tokens[1]) {
+            amountRaw = max(1, min(2000, Int(abs(parsed).rounded())))
+        } else {
+            amountRaw = nil
+        }
+        switch first {
+        case "down":
+            return (0, amountRaw ?? 420)
+        case "up":
+            return (0, -(amountRaw ?? 420))
+        case "left":
+            return (-(amountRaw ?? 300), 0)
+        case "right":
+            return (amountRaw ?? 300, 0)
+        default:
+            return nil
+        }
     }
 
     private func parseNumbers(_ text: String) -> [Double] {

@@ -45,7 +45,7 @@ struct DoctorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                let count = missingPermissions.filter { $0.kind.isRequiredForCore || $0.kind.isRecommended }.count
+                let count = missingPermissions.filter { $0.kind.isRequiredForCore || ($0.kind.isRecommended && model.isScreenRecordingNeeded) }.count
                     + missingAgents.filter { $0.kind != .pi }.count
                 if count == 0 {
                     GlideMascotView(pose: .ready, size: 40)

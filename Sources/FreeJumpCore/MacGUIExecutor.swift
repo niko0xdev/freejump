@@ -56,6 +56,7 @@ public protocol MacGUIDriver: AnyObject, Sendable {
     var isAccessibilityTrusted: Bool { get }
     var isScreenCaptureGranted: Bool { get }
     func frontmostAppInfo() -> (appName: String, bundleIdentifier: String?, windowTitle: String)
+    func frontmostWindowFrame() -> CGRect?
     func openApp(name: String) -> VerifiedActionOutcome
     func openURL(_ url: URL, appName: String?) -> VerifiedActionOutcome
     func captureScreen(windowPID: pid_t?, maxWidth: Int) async -> Result<ScreenCaptureResult, MacGUIError>
@@ -79,6 +80,7 @@ public protocol MacGUIDriver: AnyObject, Sendable {
 }
 
 public extension MacGUIDriver {
+    func frontmostWindowFrame() -> CGRect? { nil }
     func drag(x1: Double, y1: Double, x2: Double, y2: Double) -> VerifiedActionOutcome {
         .refused(reason: "Drag not supported by driver.")
     }
@@ -231,6 +233,34 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             }
         }
         return (appName, bundleID, title)
+    }
+
+    public func frontmostWindowFrame() -> CGRect? {
+        guard isAccessibilityTrusted,
+              let app = NSWorkspace.shared.frontmostApplication else {
+            return nil
+        }
+        let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+            return nil
+        }
+        if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            return nil
+        }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        _ = AXUIElementSetMessagingTimeout(root, 0.15)
+        guard let window = primaryWindow(for: root) else { return nil }
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let posObj = posRef,
+              let sizeObj = sizeRef,
+              let rect = extractRect(posObj: posObj as AnyObject, sizeObj: sizeObj as AnyObject),
+              rect.width >= 20, rect.height >= 20 else {
+            return nil
+        }
+        return rect
     }
 
     public static func resolveAppURL(named rawName: String) -> URL? {
@@ -815,14 +845,14 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         var seenTexts: Set<String> = []
         var collected: [String] = []
         var totalChars = 0
-        let attrs = [kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute, kAXChildrenAttribute] as CFArray
+        let attrs = [kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXChildrenAttribute] as CFArray
 
         while !stack.isEmpty && seenNodes < 900 && totalChars < maxChars {
             let el = stack.removeLast()
             seenNodes += 1
             var valuesRef: CFArray?
             guard AXUIElementCopyMultipleAttributeValues(el, attrs, [], &valuesRef) == .success,
-                  let arr = valuesRef as? [AnyObject], arr.count == 5 else {
+                  let arr = valuesRef as? [AnyObject], arr.count == 6 else {
                 continue
             }
             let role = (arr[0] as? String) ?? ""
@@ -831,14 +861,32 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             if subrole == kAXSecureTextFieldSubrole || role == kAXSecureTextFieldSubrole {
                 continue
             }
-            if role == "AXStaticText" || role == "AXHeading" || role == "AXTextField" {
-                let raw = (arr[2] as? String) ?? (arr[3] as? String) ?? ""
+            let valStr = (arr[2] as? String) ?? ""
+            let titleStr = (arr[3] as? String) ?? ""
+            let descStr = (arr[4] as? String) ?? ""
+            let shouldExtract: Bool
+            if role == "AXStaticText" || role == "AXHeading" || role == "AXTextField" || role == "AXTextArea" || role == "AXLink" {
+                shouldExtract = true
+            } else if role == "AXGroup" && !descStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                shouldExtract = true
+            } else {
+                shouldExtract = false
+            }
+            if shouldExtract {
+                let raw: String
+                if !valStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    raw = valStr
+                } else if !titleStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    raw = titleStr
+                } else {
+                    raw = descStr
+                }
                 let cleaned = raw
                     .components(separatedBy: .whitespacesAndNewlines)
                     .filter { !$0.isEmpty }
                     .joined(separator: " ")
                 if !cleaned.isEmpty,
-                   cleaned.count <= 200,
+                   cleaned.count <= 280,
                    !ignoredNoise.contains(cleaned.lowercased()),
                    seenTexts.insert(cleaned).inserted {
                     let addition = collected.isEmpty ? cleaned.count : (3 + cleaned.count)
@@ -853,7 +901,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                     totalChars += addition
                 }
             }
-            if let children = arr[4] as? [AXUIElement] {
+            if let children = arr[5] as? [AXUIElement] {
                 for child in children.reversed() {
                     stack.append(child)
                 }

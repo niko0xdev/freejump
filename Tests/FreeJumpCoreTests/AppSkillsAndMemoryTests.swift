@@ -6,10 +6,14 @@ private final class SkillFakeDriver: MacGUIDriver, @unchecked Sendable {
     var isAccessibilityTrusted: Bool = true
     var isScreenCaptureGranted: Bool = false
     var frontApp: (appName: String, bundleIdentifier: String?, windowTitle: String) = ("Finder", "com.apple.finder", "Desktop")
+    var windowFrame: CGRect? = nil
     var openedApps: [String] = []
+    var captureCalls: Int = 0
+    var scrollCalls: [(x: Double, y: Double, dx: Int, dy: Int)] = []
     var windowText: String = "Channel #tech-leads: Hello from JC"
 
     func frontmostAppInfo() -> (appName: String, bundleIdentifier: String?, windowTitle: String) { frontApp }
+    func frontmostWindowFrame() -> CGRect? { windowFrame }
     func openApp(name: String) -> VerifiedActionOutcome {
         openedApps.append(name)
         if name == "Slack" {
@@ -18,18 +22,38 @@ private final class SkillFakeDriver: MacGUIDriver, @unchecked Sendable {
         return .verified(detail: "Opened \(name)")
     }
     func openURL(_ url: URL, appName: String?) -> VerifiedActionOutcome { .verified(detail: "ok") }
-    func captureScreen(windowPID: pid_t?, maxWidth: Int) async -> Result<ScreenCaptureResult, MacGUIError> { .failure(.screenRecordingDenied) }
+    func captureScreen(windowPID: pid_t?, maxWidth: Int) async -> Result<ScreenCaptureResult, MacGUIError> {
+        captureCalls += 1
+        guard isScreenCaptureGranted else { return .failure(.screenRecordingDenied) }
+        let mapping = ScreenMapping(shotWidth: 960, shotHeight: 540, displayOriginX: 0, displayOriginY: 0, displayWidthPt: 1920, displayHeightPt: 1080)
+        return .success(ScreenCaptureResult(
+            jpegBase64: "dGVzdA==",
+            width: 960,
+            height: 540,
+            screenWidth: 1920,
+            screenHeight: 1080,
+            frontmostApp: frontApp.appName,
+            frontmostTitle: frontApp.windowTitle,
+            imagePath: "/tmp/fake.jpg",
+            mapping: mapping
+        ))
+    }
     func click(x: Double, y: Double, button: String, clicks: Int) -> VerifiedActionOutcome { .verified(detail: "ok") }
     func typeText(_ text: String, submit: Bool) -> VerifiedActionOutcome { .verified(detail: "ok") }
     func pressKey(combo: String) -> VerifiedActionOutcome { .verified(detail: "ok") }
     func frontmostWindowText(maxChars: Int) -> String { windowText }
-    func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome {
+        scrollCalls.append((x: x, y: y, dx: dx, dy: dy))
+        return .verified(detail: "Scrolled (\(dx), \(dy)) at (\(Int(x)), \(Int(y)))")
+    }
 }
 
 private final class CounterBox: @unchecked Sendable {
     var value: Int = 0
     var seenPrompts: [String] = []
+    var seenSystemPrompts: [String] = []
     var seenFastFlags: [Bool] = []
+    var seenModelOverrides: [String?] = []
 }
 
 @Suite("AppSkillsAndMemory")
@@ -156,5 +180,226 @@ struct AppSkillsAndMemoryTests {
         #expect(box.seenPrompts.last?.contains("Frontmost app: Slack") == true)
         #expect(memory.record(forAppName: "Slack", bundleIdentifier: "com.tinyspeck.slackmacgap")?.tips == ["Check #tech-leads first"])
         #expect(terminal?.outcome == .success(finalText: "Summary complete"))
+    }
+
+    @Test("FastGUICommandParser parses look/screenshot/capture as non-mutating .look")
+    func parserLookCommand() {
+        for word in ["look", "screenshot", "capture"] {
+            var parser = FastGUICommandParser()
+            let cmds = parser.consume("\(word)\n")
+            #expect(cmds == [.look])
+            #expect(cmds.first?.isMutating == false)
+        }
+    }
+
+    @Test("LocalProviderDiscovery extracts fastTextModel from ANTHROPIC_DEFAULT_HAIKU_MODEL")
+    func discoveryFastTextModel() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fj-disc-\(UUID().uuidString)")
+        let claudeDir = dir.appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let settings: [String: Any] = [
+            "env": [
+                "ANTHROPIC_AUTH_TOKEN": "sk_test_dummy_123",
+                "ANTHROPIC_BASE_URL": "https://api.example.invalid/v1",
+                "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-coding[1m]",
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-free"
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: settings)
+        try data.write(to: claudeDir.appendingPathComponent("settings.json"))
+
+        let provider = LocalProviderDiscovery.discoverFromClaudeSettings(homeDirectory: dir.path)
+        #expect(provider?.model == "claude-coding[1m]")
+        #expect(provider?.fastTextModel == "claude-free")
+    }
+
+    @Test("FastGUIBackend AX-first mode skips screenshot when text is rich, uses fastTextModel, and upgrades to vision on look")
+    func axFirstAndLookUpgrade() async throws {
+        let driver = SkillFakeDriver()
+        driver.isScreenCaptureGranted = true
+        driver.frontApp = ("Messages", "com.apple.MobileSMS", "Vợ")
+        driver.windowText = String(repeating: "Vợ nhắn: Cái bình sữa đang ở giữa bàn ăn, cho bồ uống 100ml nhé. ", count: 3)
+
+        let fastProvider = DiscoveredAPIProvider(
+            sourceLabel: "Test",
+            protocolKind: .anthropicMessages,
+            baseURLString: "https://example.invalid/v1",
+            model: "claude-coding[1m]",
+            authMode: .bearer,
+            secret: "sk-test-1234567890",
+            fastTextModel: "claude-free"
+        )
+        let box = CounterBox()
+        let backend = FastGUIBackend(
+            executor: makeExecutor(driver: driver),
+            guiDriver: driver,
+            provider: fastProvider,
+            maxSteps: 4,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: false,
+            streamTransport: { req, onDelta in
+                box.value += 1
+                box.seenModelOverrides.append(req.modelOverride)
+                if box.value == 1 {
+                    await onDelta("look\n")
+                } else {
+                    await onDelta("done \"Saw screenshot\"\n")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "check tin nhắn imess với Vợ"))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        #expect(driver.captureCalls == 1)
+        #expect(box.seenModelOverrides == ["claude-free", nil])
+        #expect(terminal?.outcome == .success(finalText: "Saw screenshot"))
+    }
+
+    @Test("FastGUIBackend falls back to primary model when fastTextModel returns HTTP 400")
+    func fastTextModelFallbackOn400() async throws {
+        let driver = SkillFakeDriver()
+        driver.isScreenCaptureGranted = true
+        driver.frontApp = ("Mail", "com.apple.mail", "Inbox")
+        driver.windowText = String(repeating: "Apple 01/07/2026 Your download request is complete. ", count: 4)
+
+        let fastProvider = DiscoveredAPIProvider(
+            sourceLabel: "Test",
+            protocolKind: .anthropicMessages,
+            baseURLString: "https://example.invalid/v1",
+            model: "claude-coding[1m]",
+            authMode: .bearer,
+            secret: "sk-test-1234567890",
+            fastTextModel: "claude-free"
+        )
+        let box = CounterBox()
+        let backend = FastGUIBackend(
+            executor: makeExecutor(driver: driver),
+            guiDriver: driver,
+            provider: fastProvider,
+            maxSteps: 2,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: false,
+            streamTransport: { req, onDelta in
+                box.value += 1
+                box.seenModelOverrides.append(req.modelOverride)
+                if box.value == 1 {
+                    throw FastGUIStreamError.httpStatus(400, "model rejected")
+                }
+                await onDelta("done \"Fallback OK\"\n")
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "check mail hôm nay"))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        #expect(driver.captureCalls == 0)
+        #expect(box.seenModelOverrides == ["claude-free", nil])
+        #expect(terminal?.outcome == .success(finalText: "Fallback OK"))
+    }
+
+    @Test("FastGUICommandParser parses directional window and element scroll commands")
+    func parserDirectionalScroll() {
+        var parser = FastGUICommandParser()
+        #expect(parser.consume("scroll down\n") == [.scrollWindow(dx: 0, dy: 420)])
+        #expect(parser.consume("scroll up 600\n") == [.scrollWindow(dx: 0, dy: -600)])
+        #expect(parser.consume("scroll left 200\n") == [.scrollWindow(dx: -200, dy: 0)])
+        #expect(parser.consume("scroll right\n") == [.scrollWindow(dx: 300, dy: 0)])
+        #expect(parser.consume("scroll #3 down 300\n") == [.elementScroll(id: 3, dx: 0, dy: 300)])
+        #expect(parser.consume("scroll #3 up\n") == [.elementScroll(id: 3, dx: 0, dy: -420)])
+        #expect(FastGUICommand.scrollWindow(dx: 0, dy: 420).isMutating == true)
+    }
+
+    @Test("ActionableElementSnapshot omits coordinates when includeCoordinates is false")
+    func elementTableOmitsCoordinates() {
+        let snap = ActionableElementSnapshot(
+            appName: "Slack",
+            windowTitle: "#general",
+            elements: [
+                ActionableElement(id: 1, role: "AXButton", label: "Send", centerX: 512, centerY: 740, width: 80, height: 32)
+            ]
+        )
+        let withCoords = snap.promptTable(mapping: nil, includeCoordinates: true)
+        let withoutCoords = snap.promptTable(mapping: nil, includeCoordinates: false)
+        #expect(withCoords.contains("[512, 740]"))
+        #expect(!withoutCoords.contains("[512, 740]"))
+        #expect(withoutCoords == "#1 button \"Send\"")
+    }
+
+    @Test("FastGUIBackend in axOnly mode never captures screenshots, uses axOnlySystemPrompt, routes to fastTextModel, and scrolls frontmost window center")
+    func axOnlyModeStrictNoVisionAndWindowScroll() async throws {
+        let driver = SkillFakeDriver()
+        driver.isScreenCaptureGranted = true
+        driver.frontApp = ("Slack", "com.tinyspeck.slackmacgap", "#general")
+        driver.windowFrame = CGRect(x: 100, y: 200, width: 800, height: 600)
+        driver.windowText = "" // short text would trigger screenshot in vision mode
+
+        let fastProvider = DiscoveredAPIProvider(
+            sourceLabel: "Test",
+            protocolKind: .anthropicMessages,
+            baseURLString: "https://example.invalid/v1",
+            model: "claude-coding[1m]",
+            authMode: .bearer,
+            secret: "sk-test-1234567890",
+            fastTextModel: "claude-free"
+        )
+        let box = CounterBox()
+        let backend = FastGUIBackend(
+            executor: makeExecutor(driver: driver),
+            guiDriver: driver,
+            provider: fastProvider,
+            maxSteps: 4,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: false,
+            perceptionMode: .axOnly,
+            streamTransport: { req, onDelta in
+                box.value += 1
+                box.seenSystemPrompts.append(req.systemPrompt)
+                box.seenModelOverrides.append(req.modelOverride)
+                if box.value == 1 {
+                    await onDelta("look\nscroll down\n")
+                } else {
+                    await onDelta("done \"Pure AX done\"\n")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "screenshot color layout"))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        #expect(driver.captureCalls == 0)
+        #expect(box.seenSystemPrompts.first == FastGUIBackend.axOnlySystemPrompt)
+        #expect(box.seenSystemPrompts.first?.contains("drag X1 Y1") == false)
+        #expect(box.seenSystemPrompts.first?.contains("inspect X Y W H") == false)
+        #expect(box.seenModelOverrides == ["claude-free", "claude-free"])
+        #expect(driver.scrollCalls.count == 1)
+        #expect(driver.scrollCalls.first?.x == 500)
+        #expect(driver.scrollCalls.first?.y == 500)
+        #expect(driver.scrollCalls.first?.dx == 0)
+        #expect(driver.scrollCalls.first?.dy == 420)
+        #expect(terminal?.outcome == .success(finalText: "Pure AX done"))
     }
 }

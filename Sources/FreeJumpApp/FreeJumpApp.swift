@@ -181,6 +181,7 @@ final class ChatWindowModel: ObservableObject {
     @Published var agents: [AgentDescriptor] = []
     @Published var selectedAgentKind: AgentKind = .claudeCode
     @Published var useFastGUIEngine: Bool = false
+    @Published var fastGUIPerceptionMode: FastGUIPerceptionMode = .axOnly
     @Published var fastGUIProvider: DiscoveredAPIProvider?
     @Published var defaultPermissionMode: PermissionMode = .ask
     @Published var workspaceURL: URL?
@@ -197,6 +198,11 @@ final class ChatWindowModel: ObservableObject {
 
     static let defaultPermissionModeKey = "io.github.niko0xdev.freejump.default-permission-mode"
     static let useFastGUIKey = "io.github.niko0xdev.freejump.use-fast-gui"
+    static let fastGUIPerceptionModeKey = "io.github.niko0xdev.freejump.fast-gui-perception-mode"
+
+    var isScreenRecordingNeeded: Bool {
+        !(useFastGUIEngine && fastGUIPerceptionMode == .axOnly)
+    }
 
     let registry = AgentRegistry()
     let coordinator = TurnCoordinator()
@@ -223,6 +229,12 @@ final class ChatWindowModel: ObservableObject {
             useFastGUIEngine = UserDefaults.standard.bool(forKey: Self.useFastGUIKey) && (fastGUIProvider != nil)
         } else {
             useFastGUIEngine = (fastGUIProvider != nil)
+        }
+        if let savedPerception = UserDefaults.standard.string(forKey: Self.fastGUIPerceptionModeKey),
+           let mode = FastGUIPerceptionMode(rawValue: savedPerception) {
+            fastGUIPerceptionMode = mode
+        } else {
+            fastGUIPerceptionMode = .axOnly
         }
         if let savedWS = UserDefaults.standard.string(forKey: RouterProfileStore.selectedWorkspaceKey),
            FileManager.default.fileExists(atPath: savedWS) {
@@ -459,6 +471,14 @@ final class ChatWindowModel: ObservableObject {
         }
     }
 
+    func setFastGUIPerceptionMode(_ mode: FastGUIPerceptionMode) {
+        fastGUIPerceptionMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.fastGUIPerceptionModeKey)
+        if let existing = fastGUIBackend {
+            Task { await existing.updatePerceptionMode(mode) }
+        }
+    }
+
     func selectAgent(_ kind: AgentKind) {
         let changed = useFastGUIEngine || selectedAgentKind != kind
         guard changed else { return }
@@ -576,6 +596,7 @@ final class ChatWindowModel: ObservableObject {
                 let backend: FastGUIBackend
                 if let existing = fastGUIBackend {
                     await existing.updateProvider(provider)
+                    await existing.updatePerceptionMode(fastGUIPerceptionMode)
                     backend = existing
                 } else {
                     let created = FastGUIBackend(
@@ -586,7 +607,8 @@ final class ChatWindowModel: ObservableObject {
                             Task { @MainActor in
                                 TargetOverlayController.shared.apply(cmd)
                             }
-                        }
+                        },
+                        perceptionMode: fastGUIPerceptionMode
                     )
                     fastGUIBackend = created
                     backend = created

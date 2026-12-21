@@ -9,6 +9,7 @@ public struct DiscoveredAPIProvider: Equatable, Sendable, CustomStringConvertibl
     public let model: String
     public let authMode: RouterAuthMode
     public let secret: String
+    public let fastTextModel: String?
 
     public init(
         sourceLabel: String,
@@ -16,7 +17,8 @@ public struct DiscoveredAPIProvider: Equatable, Sendable, CustomStringConvertibl
         baseURLString: String,
         model: String,
         authMode: RouterAuthMode,
-        secret: String
+        secret: String,
+        fastTextModel: String? = nil
     ) {
         self.sourceLabel = sourceLabel
         self.protocolKind = protocolKind
@@ -24,6 +26,7 @@ public struct DiscoveredAPIProvider: Equatable, Sendable, CustomStringConvertibl
         self.model = model
         self.authMode = authMode
         self.secret = secret
+        self.fastTextModel = fastTextModel
     }
 
     public var hostDisplay: String {
@@ -196,6 +199,8 @@ public enum LocalProviderDiscovery {
             ?? nonEmpty(json["model"] as? String)
             ?? "claude-sonnet-4-6"
         let model = mapClaudeModelAlias(modelCandidate)
+        let haikuCandidate = nonEmpty(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] as? String).map(mapClaudeModelAlias)
+        let fastTextModel = (haikuCandidate != model) ? haikuCandidate : nil
 
         return DiscoveredAPIProvider(
             sourceLabel: "Claude Code settings",
@@ -203,7 +208,8 @@ public enum LocalProviderDiscovery {
             baseURLString: baseURL,
             model: model,
             authMode: authMode,
-            secret: secret
+            secret: secret,
+            fastTextModel: fastTextModel
         )
     }
 
@@ -212,13 +218,16 @@ public enum LocalProviderDiscovery {
             let authMode: RouterAuthMode = nonEmpty(environment["ANTHROPIC_AUTH_TOKEN"]) != nil ? .bearer : .apiKey
             let base = nonEmpty(environment["ANTHROPIC_BASE_URL"]) ?? "https://api.anthropic.com/v1"
             let model = mapClaudeModelAlias(nonEmpty(environment["ANTHROPIC_DEFAULT_SONNET_MODEL"]) ?? "claude-sonnet-4-6")
+            let haikuCandidate = nonEmpty(environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"]).map(mapClaudeModelAlias)
+            let fastTextModel = (haikuCandidate != model) ? haikuCandidate : nil
             return DiscoveredAPIProvider(
                 sourceLabel: "Environment (Anthropic)",
                 protocolKind: .anthropicMessages,
                 baseURLString: base,
                 model: model,
                 authMode: authMode,
-                secret: token
+                secret: token,
+                fastTextModel: fastTextModel
             )
         }
         if let key = nonEmpty(environment["OPENAI_API_KEY"]) {

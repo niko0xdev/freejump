@@ -159,13 +159,7 @@ public struct ActionableElement: Equatable, Sendable {
         return true
     }
 
-    public func formattedPromptLine(mapping: ScreenMapping? = nil) -> String {
-        let coord: String
-        if let mapping, let shot = mapping.toShot(globalX: centerX, globalY: centerY) {
-            coord = "[\(shot.x), \(shot.y)]"
-        } else {
-            coord = "[\(Int(centerX.rounded())), \(Int(centerY.rounded()))]"
-        }
+    public func formattedPromptLine(mapping: ScreenMapping? = nil, includeCoordinates: Bool = true) -> String {
         var line = "#\(id) \(shortRole)"
         if !label.isEmpty {
             let escaped = ElementTextHygiene.clean(label, maxLength: 60)
@@ -176,7 +170,15 @@ public struct ActionableElement: Equatable, Sendable {
                 .replacingOccurrences(of: "\"", with: "'")
             line += " placeholder=\"\(escaped)\""
         }
-        line += " \(coord)"
+        if includeCoordinates {
+            let coord: String
+            if let mapping, let shot = mapping.toShot(globalX: centerX, globalY: centerY) {
+                coord = "[\(shot.x), \(shot.y)]"
+            } else {
+                coord = "[\(Int(centerX.rounded())), \(Int(centerY.rounded()))]"
+            }
+            line += " \(coord)"
+        }
         if let value = value?.trimmingCharacters(in: .whitespacesAndNewlines),
            !value.isEmpty,
            value != label {
@@ -252,13 +254,13 @@ public struct ActionableElementSnapshot: Equatable, Sendable {
 
     /// Formats a compact numbered table for the LLM prompt.
     /// Uses screenshot pixel coordinates when `mapping` is provided and filters out off-screen items.
-    public func promptTable(mapping: ScreenMapping? = nil) -> String {
+    public func promptTable(mapping: ScreenMapping? = nil, includeCoordinates: Bool = true) -> String {
         let visible = visibleElements(mapping: mapping)
         guard !visible.isEmpty else { return "" }
         var lines: [String] = []
         lines.reserveCapacity(visible.count + 1)
         for el in visible {
-            lines.append(el.formattedPromptLine(mapping: mapping))
+            lines.append(el.formattedPromptLine(mapping: mapping, includeCoordinates: includeCoordinates))
         }
         if truncated {
             lines.append("... (truncated)")
@@ -267,12 +269,12 @@ public struct ActionableElementSnapshot: Equatable, Sendable {
     }
 
     /// Token-saving AX diff format inspired by `@oai/cua`.
-    /// Falls back to full `promptTable(mapping:)` if app/window changed or diff exceeds 70% of the full table.
-    public func promptDiff(from previous: ActionableElementSnapshot?, mapping: ScreenMapping? = nil) -> String {
+    /// Falls back to full `promptTable(mapping:includeCoordinates:)` if app/window changed or diff exceeds 70% of the full table.
+    public func promptDiff(from previous: ActionableElementSnapshot?, mapping: ScreenMapping? = nil, includeCoordinates: Bool = true) -> String {
         guard let previous,
               previous.appName == appName,
               previous.windowTitle == windowTitle else {
-            return promptTable(mapping: mapping)
+            return promptTable(mapping: mapping, includeCoordinates: includeCoordinates)
         }
 
         let currentVisible = visibleElements(mapping: mapping)
@@ -290,11 +292,11 @@ public struct ActionableElementSnapshot: Equatable, Sendable {
 
         for el in currentVisible {
             guard let old = prevByID[el.id] else {
-                added.append("+ " + el.formattedPromptLine(mapping: mapping))
+                added.append("+ " + el.formattedPromptLine(mapping: mapping, includeCoordinates: includeCoordinates))
                 continue
             }
             if old.contentSignature() != el.contentSignature() {
-                changed.append("~ " + el.formattedPromptLine(mapping: mapping))
+                changed.append("~ " + el.formattedPromptLine(mapping: mapping, includeCoordinates: includeCoordinates))
             }
         }
         for old in prevVisible where currByID[old.id] == nil {
@@ -314,7 +316,7 @@ public struct ActionableElementSnapshot: Equatable, Sendable {
         }
 
         let diffText = diffLines.joined(separator: "\n")
-        let fullText = promptTable(mapping: mapping)
+        let fullText = promptTable(mapping: mapping, includeCoordinates: includeCoordinates)
         if !fullText.isEmpty && diffText.count > Int(Double(fullText.count) * 0.7) {
             return fullText
         }

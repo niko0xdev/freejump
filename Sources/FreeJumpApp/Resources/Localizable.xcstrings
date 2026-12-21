@@ -2502,6 +2502,86 @@
         }
       }
     },
+    "settings.fast_gui.mode_ax_only": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AX Only"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ AX"
+          }
+        }
+      }
+    },
+    "settings.fast_gui.mode_ax_only_desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fastest and private. Uses macOS Accessibility text and elements only — no screenshots or Screen Recording required."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhanh nhất và riêng tư. Chỉ đọc văn bản và phần tử Accessibility — không chụp màn hình, không cần quyền Ghi màn hình."
+          }
+        }
+      }
+    },
+    "settings.fast_gui.mode_ax_vision": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AX + Vision"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AX + Hình ảnh"
+          }
+        }
+      }
+    },
+    "settings.fast_gui.mode_ax_vision_desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uses Accessibility first and captures a screenshot only when visual inspection is needed."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ưu tiên Accessibility và chỉ chụp màn hình khi thực sự cần xem hình ảnh hoặc bố cục."
+          }
+        }
+      }
+    },
+    "settings.fast_gui.perception_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Driver mode"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chế độ điều khiển"
+          }
+        }
+      }
+    },
     "settings.fast_gui.title": {
       "localizations": {
         "en": {

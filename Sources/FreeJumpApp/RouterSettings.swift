@@ -93,7 +93,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.7.2 · Apache-2.0")
+                Text("FreeJump 0.7.3 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -232,6 +232,44 @@ struct SettingsView: View {
                 .buttonStyle(.plain)
                 .disabled(!fastAvailable)
                 .opacity(fastAvailable ? 1.0 : 0.6)
+
+                if fastAvailable {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 12) {
+                            Text(Localizer.string("settings.fast_gui.perception_title"))
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(FJTheme.textPrimary)
+                            Spacer()
+                            Picker("", selection: Binding(
+                                get: { model.fastGUIPerceptionMode },
+                                set: { model.setFastGUIPerceptionMode($0) }
+                            )) {
+                                Text(Localizer.string("settings.fast_gui.mode_ax_only"))
+                                    .tag(FastGUIPerceptionMode.axOnly)
+                                Text(Localizer.string("settings.fast_gui.mode_ax_vision"))
+                                    .tag(FastGUIPerceptionMode.axFirstVisionOnDemand)
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .frame(maxWidth: 230)
+                        }
+                        Text(Localizer.string(
+                            model.fastGUIPerceptionMode == .axOnly
+                                ? "settings.fast_gui.mode_ax_only_desc"
+                                : "settings.fast_gui.mode_ax_vision_desc"
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(FJTheme.textSecondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(FJTheme.bgBody.opacity(0.45), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                            .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                    )
+                }
 
                 ForEach(AgentKind.allCases) { kind in
                     let desc = model.agents.first { $0.kind == kind }
@@ -416,7 +454,7 @@ struct SettingsView: View {
                 }
             }
 
-            if model.permissionStatuses.contains(where: { !$0.isGranted && ($0.kind.isRequiredForCore || $0.kind.isRecommended) }) {
+            if model.permissionStatuses.contains(where: { !$0.isGranted && ($0.kind.isRequiredForCore || ($0.kind.isRecommended && model.isScreenRecordingNeeded)) }) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(Localizer.string("perm_drag.inline_hint"))
                         .font(.system(size: 12))
@@ -526,7 +564,7 @@ struct SettingsView: View {
         }()
         let tagText: String = {
             if item.kind.isRequiredForCore { return Localizer.string("perm_tier.required") }
-            if item.kind.isRecommended { return Localizer.string("perm_tier.recommended") }
+            if item.kind.isRecommended && model.isScreenRecordingNeeded { return Localizer.string("perm_tier.recommended") }
             return Localizer.string("perm_tier.optional")
         }()
 
