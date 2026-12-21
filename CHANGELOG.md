@@ -3,6 +3,17 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.14] - 2026-12-21
+
+Performance release restoring Fast GUI responsiveness across the autonomous agent loop without sacrificing recovery or safety guarantees.
+
+### Changed
+- **Default `"low"` reasoning effort with recovery escalation (`FastGUIBackend`)**: Added `reasoningEffort` to `FastGUIModelRequest` (default `"low"` instead of forcing `"medium"` whenever `modelOverride == nil`), escalating to `"medium"` only on recovery steps (`previousStepHadError`, `repeatNoOpStreak >= 2`, or `consecutiveAllRefusedSteps >= 1`). Preserved `reasoningEffort` across all retry paths.
+- **Keep `fastTextModel` on normal multi-step plans (`FastGUIBackend`)**: Stopped escalating away from `fastTextModel` merely because a `plan` exists or `step >= 3`; escalation now triggers only when vision (`stepImage != nil`), Guide mode, or recovery is needed.
+- **Restored 1-step fast-finish rules & app playbooks (`FastGUIBackend`, `AppSkills`)**: Simple 1–2 step read/summary/open tasks skip `plan` and finish in 1 step when visible text answers the request; `plan` is reserved for 3+ step or cross-app goals and emitted alongside the first concrete action on the same turn.
+- **Tightened premature-done suppression (`FastGUIBackend`)**: Avoids suppressing `done "..."` and burning an extra round-trip after real actions already ran when the model simply omitted `step_done N`, while still guarding empty plans or actively tracked plans.
+- **Faster AX settle polling (`FastGUIBackend`)**: Reduced `frontmostWindowText` crawl length in `uiStateSignature()` and `uiStateSnapshot()` from `2400` back to `600` characters (aligning the `windowText.prefix(600).hashValue` signature slice in `captureContextIfAvailable` while still passing full text to the model).
+
 ## [0.7.13] - 2026-12-21
 
 Critical hotfix resolving a launch-time crash in SwiftPM-packaged `.app` bundles (`Bundle.module` lookup), adding runtime `Localizable.xcstrings` fallback resolution, and fixing `/private/tmp` DMG detach handling in `scripts/install.sh`.

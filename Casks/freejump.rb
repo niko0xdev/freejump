@@ -1,12 +1,12 @@
 cask "freejump" do
-  version "0.7.13"
+  version "0.7.14"
 
   on_arm do
-    sha256 "8783c5b996f96dfb8ac3b04bdd541dc1e6cfff60a114c981797861b5017486fc"
+    sha256 "6f7b80b796df6046b2a673ba2fe5483b03ba51a64cf1840353c266653dd76b03"
     url "https://github.com/niko0xdev/freejump/releases/download/v#{version}/FreeJump-#{version}-arm64.dmg"
   end
   on_intel do
-    sha256 "ac80014f54010a93c4180c5bbd95c02a2e9e8b7feb5d0737809c409a1518b3aa"
+    sha256 "2e82cb58ddd4ee61052fadf1259649e5776c0bb2290ab586f78bd47ee73068a1"
     url "https://github.com/niko0xdev/freejump/releases/download/v#{version}/FreeJump-#{version}-x86_64.dmg"
   end
 

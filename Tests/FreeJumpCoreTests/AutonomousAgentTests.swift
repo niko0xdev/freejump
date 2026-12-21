@@ -543,4 +543,110 @@ struct AutonomousAgentTests {
         // Simple single-step app launch still uses 0ms path.
         #expect(LocalInstantCommandRouter.match("mở slack")?.toolName == "open_app")
     }
+
+    @Test("FastGUIBackend defaults to low reasoning effort and only escalates to medium on recovery")
+    func defaultsToLowReasoningEffortAndEscalatesOnRecovery() async throws {
+        let primaryOnlyProvider = DiscoveredAPIProvider(
+            sourceLabel: "TestPrimaryOnly",
+            protocolKind: .anthropicMessages,
+            baseURLString: "https://example.invalid/v1",
+            model: "claude-sonnet-4-6",
+            authMode: .bearer,
+            secret: "sk-test-effort-123",
+            fastTextModel: nil
+        )
+        let driver = AutoFakeGUIDriver()
+        driver.frontApp = ("Slack", "com.tinyspeck.slackmacgap", "#dev")
+        driver.text = String(repeating: "Readable channel content. ", count: 10)
+        driver.table = ActionableElementSnapshot(
+            appName: "Slack",
+            windowTitle: "#dev",
+            elements: [
+                ActionableElement(id: 1, role: "AXButton", label: "Broken", centerX: 100, centerY: 100, width: 80, height: 30),
+                ActionableElement(id: 2, role: "AXButton", label: "Activity", centerX: 200, centerY: 100, width: 80, height: 30)
+            ]
+        )
+        driver.refuseElementID = 1
+        let executor = makeExecutor(driver: driver)
+        let stepNum = AutoLockedBox(0)
+        let seenEfforts = AutoLockedBox<[String]>([])
+
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: driver,
+            provider: primaryOnlyProvider,
+            maxSteps: 5,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: false,
+            perceptionMode: .axFirstVisionOnDemand,
+            streamTransport: { req, onDelta in
+                stepNum.value += 1
+                seenEfforts.value.append(req.reasoningEffort)
+                switch stepNum.value {
+                case 1:
+                    await onDelta("plan \"Open Activity | Summarize\"\nclick #2\n")
+                case 2:
+                    await onDelta("click #1\n")
+                default:
+                    await onDelta("click #2\ndone \"Recovered\"\n")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "check dev activity"))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        #expect(seenEfforts.value == ["low", "low", "medium"])
+        #expect(terminal?.outcome == .success(finalText: "Recovered"))
+    }
+
+    @Test("FastGUIBackend does not stall on done after executed actions if model omitted step_done")
+    func doesNotStallOnDoneAfterActionsWithoutStepDone() async throws {
+        let driver = AutoFakeGUIDriver()
+        driver.frontApp = ("Slack", "com.tinyspeck.slackmacgap", "#general")
+        driver.text = String(repeating: "Plenty of text so no screenshot is required. ", count: 8)
+        let executor = makeExecutor(driver: driver)
+        let stepNum = AutoLockedBox(0)
+        let seenModels = AutoLockedBox<[String?]>([])
+
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: driver,
+            provider: dummyProvider,
+            maxSteps: 6,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: false,
+            perceptionMode: .axFirstVisionOnDemand,
+            streamTransport: { req, onDelta in
+                stepNum.value += 1
+                seenModels.value.append(req.modelOverride)
+                if stepNum.value == 1 {
+                    await onDelta("plan \"Open Slack | Check messages\"\nopen \"Slack\"\n")
+                } else {
+                    await onDelta("done \"Finished without step_done\"\n")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "open slack and check"))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        #expect(stepNum.value == 2)
+        #expect(seenModels.value == ["claude-haiku-4-5", "claude-haiku-4-5"])
+        #expect(terminal?.outcome == .success(finalText: "Finished without step_done"))
+    }
 }

@@ -40,7 +40,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.tinyspeck.slackmacgap"],
             aliases: ["slack"],
             shortcuts: ["cmd+shift+m (Activity)", "cmd+shift+a (Unreads)", "cmd+k (Quick Switcher)", "escape (Close search/modal)"],
-            fastPlaybook: "Goal-driven workflow: use cmd+k to jump directly to the requested channel or DM, cmd+shift+a for unreads, or cmd+shift+m for Activity. Open threads when full context is needed, scroll if earlier messages are cut off, and verify replies/actions before finishing. Use escape to close stray search bars or modals."
+            fastPlaybook: "For read/summary checks, emit done immediately in 1 step if visible text answers the request (or check cmd+shift+m / cmd+shift+a once). For navigation or replies, use cmd+k to jump directly to the channel/DM, scroll only if needed, and verify before finishing."
         ),
         BuiltInAppSkill(
             id: "mail",
@@ -48,7 +48,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.apple.mail"],
             aliases: ["mail", "apple mail", "email", "thư", "hộp thư"],
             shortcuts: ["cmd+1 (Inbox)", "cmd+shift+n (Check New Mail)", "cmd+option+f (Search)"],
-            fastPlaybook: "Use cmd+option+f to locate specific emails, open the full message when details matter, and check Inbox/Sent or refresh with cmd+shift+n as needed. You can also read unread counts/recent headers quickly with applescript \"mail_unread_count\" or \"mail_recent_messages\". When composing, verify recipient, subject, and body before sending."
+            fastPlaybook: "For unread checks or summaries, answer in 1 step from visible Inbox text or applescript \"mail_unread_count\" / \"mail_recent_messages\". Otherwise use cmd+option+f to locate emails, open full messages when details matter, and verify recipient/subject/body before sending."
         ),
         BuiltInAppSkill(
             id: "messages",
@@ -56,7 +56,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.apple.MobileSMS"],
             aliases: ["messages", "imess", "imessage", "tin nhắn", "tin nhan"],
             shortcuts: ["cmd+f (Search conversations)", "escape (Clear search)"],
-            fastPlaybook: "If the requested contact isn't open, click them in the sidebar or press cmd+f to search their name. Scroll up when earlier messages in the requested timeframe are cut off. When asked to send a message, verify the active conversation matches the recipient before typing or sending."
+            fastPlaybook: "If the requested contact is already visible, summarize in 1 step. Otherwise click them in the sidebar or press cmd+f to search; verify the active recipient before typing or sending any message."
         ),
         BuiltInAppSkill(
             id: "chrome",
@@ -64,7 +64,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.google.Chrome"],
             aliases: ["chrome", "google chrome"],
             shortcuts: ["cmd+l (Address bar)", "cmd+t (New tab)", "cmd+f (Find)", "cmd+shift+a (Search tabs)"],
-            fastPlaybook: "Use open_url for direct navigation or searches, and try browser_read / browser_nav when debugging port is active. Scroll, click links, fill forms, and wait for pages to finish loading until the full requested data or action is confirmed on screen."
+            fastPlaybook: "If visible page text already answers the request, finish in 1 step. Otherwise use open_url for direct navigation/searches (or browser_read / browser_nav when debugging port is active), wait for loads, and verify the result."
         ),
         BuiltInAppSkill(
             id: "safari",
@@ -72,7 +72,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.apple.Safari"],
             aliases: ["safari"],
             shortcuts: ["cmd+l (Address bar)", "cmd+t (New tab)", "cmd+f (Find)"],
-            fastPlaybook: "Use open_url or safari_nav for direct navigation, and safari_read to extract structured page text when available. Scroll, follow links, wait for loads, and verify the final page state before finishing."
+            fastPlaybook: "If visible page text answers the request, finish in 1 step. Otherwise use open_url, safari_nav, or safari_read for fast structured text, wait for loads, and verify the result."
         ),
         BuiltInAppSkill(
             id: "arc",
@@ -80,7 +80,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["company.thebrowser.Browser"],
             aliases: ["arc"],
             shortcuts: ["cmd+t (Command bar)", "cmd+l (Address bar)", "cmd+f (Find)"],
-            fastPlaybook: "Use cmd+t to jump to tabs or URLs, or open_url to navigate directly. Scroll, follow links, interact with forms, and wait for pages to load until the user's goal is completely verified."
+            fastPlaybook: "If visible page text answers the request, finish in 1 step. Otherwise use cmd+t or open_url to navigate directly, interact as requested, and verify the result."
         ),
         BuiltInAppSkill(
             id: "notes",
@@ -88,7 +88,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.apple.Notes"],
             aliases: ["notes", "ghi chú", "ghi chu"],
             shortcuts: ["cmd+n (New note)", "cmd+option+f (Search notes)"],
-            fastPlaybook: "Use cmd+option+f to search notes by title (or applescript \"notes_list_titles\" / \"notes_read_note\"). Scroll through long notes when needed. When creating or editing a note, verify the saved text appears inside the note before finishing."
+            fastPlaybook: "For quick reads, summarize visible note text in 1 step or use applescript \"notes_list_titles\" / \"notes_read_note\". Use cmd+option+f to search, and verify saved edits before finishing."
         ),
         BuiltInAppSkill(
             id: "finder",
@@ -96,7 +96,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.apple.finder"],
             aliases: ["finder"],
             shortcuts: ["cmd+shift+g (Go to Folder)", "cmd+f (Find)", "cmd+shift+d (Desktop)"],
-            fastPlaybook: "Use cmd+shift+g to jump directly to a folder path, or cmd+f to search files. Navigate subfolders and inspect details until you find or organize the requested items, and verify the resulting folder state before finishing."
+            fastPlaybook: "Summarize visible items in 1 step when possible. Otherwise use cmd+shift+g to jump to a path or cmd+f to search, and verify the resulting folder state before finishing."
         ),
         BuiltInAppSkill(
             id: "calendar",
@@ -104,7 +104,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.apple.iCal"],
             aliases: ["calendar", "lịch"],
             shortcuts: ["cmd+t (Today)", "cmd+1 (Day)", "cmd+2 (Week)", "cmd+3 (Month)"],
-            fastPlaybook: "Switch views (cmd+1 Day, cmd+2 Week, cmd+3 Month, cmd+t Today) or use applescript \"calendar_today_events\" to gather the requested schedule. Open specific events when full details (attendees, notes, links) are needed, and verify created/updated events."
+            fastPlaybook: "For today's schedule, finish in 1 step from visible events or applescript \"calendar_today_events\". Otherwise switch views (cmd+1/2/3/cmd+t) and verify created/updated events."
         ),
         BuiltInAppSkill(
             id: "terminal",
@@ -112,7 +112,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.apple.Terminal"],
             aliases: ["terminal"],
             shortcuts: ["cmd+k (Clear)", "cmd+t (New tab)"],
-            fastPlaybook: "Inspect existing output first, run only safe non-destructive commands when needed to fulfill the user's goal, wait for long-running commands to finish, and verify the output before answering."
+            fastPlaybook: "Read visible output in 1 step when it answers the question. Otherwise run only safe non-destructive commands and verify the output before finishing."
         ),
         BuiltInAppSkill(
             id: "vscode",
@@ -208,7 +208,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.apple.ActivityMonitor"],
             aliases: ["activity monitor"],
             shortcuts: ["cmd+1 (CPU)", "cmd+2 (Memory)", "cmd+f (Filter)"],
-            fastPlaybook: "Switch between CPU (cmd+1) and Memory (cmd+2) or filter with cmd+f to inspect the requested processes accurately before summarizing."
+            fastPlaybook: "Read visible CPU/memory rows and finish in 1 step when they answer the request; otherwise switch with cmd+1 / cmd+2 or filter with cmd+f."
         ),
         BuiltInAppSkill(
             id: "spotify",
@@ -216,7 +216,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.spotify.client"],
             aliases: ["spotify"],
             shortcuts: ["space (Play/Pause)", "cmd+l (Search)", "cmd+right (Next Track)"],
-            fastPlaybook: "Use cmd+l to search tracks, albums, or playlists; select and start playback when requested; and verify the now-playing track/status before finishing."
+            fastPlaybook: "Read visible playback/library state in 1 step for status questions; otherwise use cmd+l to search and verify now-playing status after starting playback."
         )
     ]
 

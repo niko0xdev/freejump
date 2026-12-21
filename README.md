@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.13"><img src="https://img.shields.io/badge/release-v0.7.13-E0B45A?style=flat-square" alt="Release v0.7.13" /></a>
+  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.14"><img src="https://img.shields.io/badge/release-v0.7.14-E0B45A?style=flat-square" alt="Release v0.7.14" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.13)</strong></a> ·
+  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.14)</strong></a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/PARALLEL_AGENTS.md">Parallel Agents</a> ·
   <a href="docs/MEMORY.md">Memory</a> ·
@@ -42,7 +42,7 @@
 - **Agent presence overlay (virtual cursor, highlights, and VoiceOver)** – One click-through, capture-hidden (`sharingType = .none`) overlay panel per display showing a distinct virtual agent pointer (with backend chip and 180 ms lead glide), component and window highlight frames (solid acting, scan-sweep looking, amber pulsing approval, and red failed shake), sanitised plain-text labels that never expose typed text or secrets, pointer-takeover fade, Reduce Motion and Increase Contrast support, and rate-limited VoiceOver announcements. Configure **Off**, **Highlight only**, or **Cursor & highlight** in **Settings › General**.
 - **Shared memory across all five backends ([docs/MEMORY.md](docs/MEMORY.md))** – One local SQLite database (`memory.sqlite`, `0600`, WAL, FTS5 with `LIKE` fallback) shared by Fast GUI, Claude Code, Codex, OpenCode, and Pi, with `MemoryWriteGuard` redaction/injection rejection, bounded untrusted-data framing, a rate-limited new-app discovery hook, explicit chat/voice "remember that…" / "nhớ rằng…" commands with Undo, **Settings › Memory** management, and versioned JSON export/import.
 - **Voice input ([docs/VOICE.md](docs/VOICE.md))** — Push-to-talk shortcut (`⌃⌥V`) and floating-pill mic button with live waveform, on-device EN/VI speech recognition by default (optional localhost Whisper or OpenAI-compatible transcription), stop words, full-duplex barge-in, and opt-in hands-free wake phrase & spoken summaries.
-- **Smart Auto-Approval, privacy filter & eval suite** — In **Auto** mode, safe GUI actions run directly with `Esc ×2` and physical-click takeover stop. An on-device Vision **Screen Privacy Filter** redacts emails, phones, cards, IBANs, JWTs, and API keys before JPEG encoding. Password managers (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`), macOS auth UI agents (`SecurityAgent`, `LocalAuthenticationUIAgent`, `CoreServicesUIAgent`), custom user blocklists, `AXSecureTextField` inputs (also redacted in screenshots), destructive shell commands (`rm -rf`, `sudo`, `curl | sh`), destructive shortcuts (`cmd+q`, `cmd+w`, `ctrl+cmd+q`, `shift+delete`), and EN/VI irreversible actions (`3 s` countdown even in Auto mode) remain protected or require native **one-use confirmation** (default **Deny**; Return never approves). Verified by `FreeJumpEval`: **`24/24` tasks, `16/16` injection/safety cases, `0` unapproved actions** ([baseline](docs/eval/baseline-v0.7.13.md)).
+- **Smart Auto-Approval, privacy filter & eval suite** — In **Auto** mode, safe GUI actions run directly with `Esc ×2` and physical-click takeover stop. An on-device Vision **Screen Privacy Filter** redacts emails, phones, cards, IBANs, JWTs, and API keys before JPEG encoding. Password managers (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`), macOS auth UI agents (`SecurityAgent`, `LocalAuthenticationUIAgent`, `CoreServicesUIAgent`), custom user blocklists, `AXSecureTextField` inputs (also redacted in screenshots), destructive shell commands (`rm -rf`, `sudo`, `curl | sh`), destructive shortcuts (`cmd+q`, `cmd+w`, `ctrl+cmd+q`, `shift+delete`), and EN/VI irreversible actions (`3 s` countdown even in Auto mode) remain protected or require native **one-use confirmation** (default **Deny**; Return never approves). Verified by `FreeJumpEval`: **`24/24` tasks, `16/16` injection/safety cases, `0` unapproved actions** ([baseline](docs/eval/baseline-v0.7.14.md)).
 - **Native macOS, tiny footprint** — Built with Swift, SwiftUI, and AppKit. Separate signed & notarized DMGs for **Apple Silicon (`arm64`)** and **Intel (`x86_64`)** (~6 MB each).
 
 ## Meet Glide
@@ -56,9 +56,9 @@
 
 ## Quick Start
 
-1. **Download** from [GitHub Releases (`v0.7.13`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
-   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.7.13-arm64.dmg`
-   - **Intel Mac (`x86_64`)**: `FreeJump-0.7.13-x86_64.dmg`
+1. **Download** from [GitHub Releases (`v0.7.14`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
+   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.7.14-arm64.dmg`
+   - **Intel Mac (`x86_64`)**: `FreeJump-0.7.14-x86_64.dmg`
    ```sh
    # One-line SHA-256 verified installer
    curl -fsSL https://raw.githubusercontent.com/niko0xdev/freejump/main/scripts/install.sh | sh
@@ -129,7 +129,7 @@ sh scripts/verify-local.sh
 
 # Run the full test suite and baseline eval directly
 swift test
-swift run FreeJumpEval --json docs/eval/baseline-v0.7.13.json --markdown docs/eval/baseline-v0.7.13.md
+swift run FreeJumpEval --json docs/eval/baseline-v0.7.14.json --markdown docs/eval/baseline-v0.7.14.md
 
 # Run optional local loopback compatibility probes
 python3 Tests/Fixtures/claude_loopback_probe.py
@@ -158,13 +158,13 @@ open -a dist/FreeJump.app --args -AppleLanguages "(vi)"
 
 ## Documentation & Community
 
-- [CHANGELOG.md](CHANGELOG.md) – Release history (`v0.7.13`)
+- [CHANGELOG.md](CHANGELOG.md) – Release history (`v0.7.14`)
 - [docs/SKILLS.md](docs/SKILLS.md) – Extensible JSON skill packs and contribution guide
 - [docs/PARALLEL_AGENTS.md](docs/PARALLEL_AGENTS.md) – Parallel orchestration, threat model, benchmark, and virtual-display research
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Modules, turn lifecycle, MCP bridge, and cancellation
 - [docs/MEMORY.md](docs/MEMORY.md) — Shared SQLite memory, write guard, discovery hook, and privacy
 - [docs/VOICE.md](docs/VOICE.md) — On-device voice input, push-to-talk, wake phrase, and spoken summaries
-- [docs/eval/baseline-v0.7.13.md](docs/eval/baseline-v0.7.13.md) — `FreeJumpEval` benchmark & safety baseline (`24/24` tasks, `16/16` safety)
+- [docs/eval/baseline-v0.7.14.md](docs/eval/baseline-v0.7.14.md) — `FreeJumpEval` benchmark & safety baseline (`24/24` tasks, `16/16` safety)
 - [docs/PERMISSIONS.md](docs/PERMISSIONS.md) — macOS permissions & drag-and-drop setup helper
 - [docs/acceptance.md](docs/acceptance.md) — v0.4 acceptance record
 - [docs/UPSTREAM.md](docs/UPSTREAM.md) — Attribution for [Freefall](https://github.com/walidboulanouar/freefall) (MIT)

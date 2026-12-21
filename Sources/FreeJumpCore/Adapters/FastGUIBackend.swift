@@ -41,6 +41,7 @@ public struct FastGUIModelRequest: Sendable {
     public let maxTokens: Int
     public let useFastAnthropicOptions: Bool
     public let modelOverride: String?
+    public let reasoningEffort: String
 
     public init(
         provider: DiscoveredAPIProvider,
@@ -48,7 +49,8 @@ public struct FastGUIModelRequest: Sendable {
         messages: [FastGUIMessage],
         maxTokens: Int = 2048,
         useFastAnthropicOptions: Bool = true,
-        modelOverride: String? = nil
+        modelOverride: String? = nil,
+        reasoningEffort: String = "low"
     ) {
         self.provider = provider
         self.systemPrompt = systemPrompt
@@ -56,6 +58,7 @@ public struct FastGUIModelRequest: Sendable {
         self.maxTokens = maxTokens
         self.useFastAnthropicOptions = useFastAnthropicOptions
         self.modelOverride = modelOverride
+        self.reasoningEffort = reasoningEffort
     }
 }
 
@@ -193,7 +196,8 @@ public actor FastGUIBackend: AgentBackend {
     done "final answer"
 
     Autonomous loop rules:
-    - Think end-to-end about the user's goal. For multi-step tasks, start with plan "step 1 | step 2 | ...", update with step_done N as you go, and keep working persistently until EVERY part of the goal is done and verified.
+    - Speed first: for simple 1–2 step tasks (checking, reading, summarizing, opening a URL, or a single search/click), SKIP plan and finish with done "..." immediately in 1 step whenever visible text/elements already answer the request. Never endlessly paginate or scroll through many pages.
+    - For genuinely multi-step tasks (3+ steps or cross-app), emit plan "step 1 | step 2 | ..." TOGETHER with your first concrete action on the SAME turn (never spend a separate turn only writing plan), update with step_done N as you go, and follow through until EVERY part of the goal is done and verified.
     - Prefer fast structured tools when applicable (open_url, applescript, safari_read, browser_read, recall, windows/read_window) and element commands (#N) over blind pixel clicks.
     - Controls marked (in open menu), (in open popover), (in open sheet), or (in open dialog) are on top and listed first — prefer them over controls behind them.
     - Emit up to 6 confident commands per turn, and stop after actions that change the screen (open, open_url, focus_window, submit, dialog) so you can observe the new state.
@@ -264,7 +268,8 @@ public actor FastGUIBackend: AgentBackend {
     done "final answer"
 
     Autonomous loop rules:
-    - Think end-to-end about the user's goal. For multi-step tasks, start with plan "step 1 | step 2 | ...", update with step_done N as you go, and keep working persistently until EVERY part of the goal is done and verified.
+    - Speed first: for simple 1–2 step tasks (checking, reading, summarizing, opening a URL, or a single search/click), SKIP plan and finish with done "..." immediately in 1 step whenever visible text/elements already answer the request. Never endlessly paginate or scroll through many pages.
+    - For genuinely multi-step tasks (3+ steps or cross-app), emit plan "step 1 | step 2 | ..." TOGETHER with your first concrete action on the SAME turn (never spend a separate turn only writing plan), update with step_done N as you go, and follow through until EVERY part of the goal is done and verified.
     - Prefer fast structured tools when applicable (open_url, applescript, safari_read, browser_read, recall, windows/read_window) and element commands (#N).
     - Controls marked (in open menu), (in open popover), (in open sheet), or (in open dialog) are on top and listed first — prefer them over controls behind them.
     - Emit up to 6 confident commands per turn, and stop after actions that change the screen (open, open_url, focus_window, submit, dialog) so you can observe the new state.
@@ -625,7 +630,9 @@ public actor FastGUIBackend: AgentBackend {
             // Keep only the latest screenshot in history to minimize vision tokens & latency.
             pruneOldImages(keepLast: 1)
 
-            let needsSmartModel = (stepImage != nil || guideMode || previousStepHadError || repeatNoOpStreak >= 2 || consecutiveAllRefusedSteps >= 1 || activeTaskPlan.hasPlan || (!isAXOnly && step >= 3))
+            let isRecoveryStep = (previousStepHadError || repeatNoOpStreak >= 2 || consecutiveAllRefusedSteps >= 1)
+            let stepEffort = isRecoveryStep ? "medium" : "low"
+            let needsSmartModel = (stepImage != nil || guideMode || isRecoveryStep)
             let useFastTextModel = (!needsSmartModel && fastTextModelSupported && provider.fastTextModel != nil)
             let chosenModel = useFastTextModel ? provider.fastTextModel : nil
 
@@ -637,7 +644,8 @@ public actor FastGUIBackend: AgentBackend {
                 messages: history,
                 maxTokens: 4096,
                 useFastAnthropicOptions: fastAnthropicOptionsSupported,
-                modelOverride: chosenModel
+                modelOverride: chosenModel,
+                reasoningEffort: stepEffort
             )
 
             let cont = continuation
@@ -728,7 +736,8 @@ public actor FastGUIBackend: AgentBackend {
                             messages: history,
                             maxTokens: 4096,
                             useFastAnthropicOptions: fastAnthropicOptionsSupported,
-                            modelOverride: nil
+                            modelOverride: nil,
+                            reasoningEffort: currentRequest.reasoningEffort
                         )
                         continue
                     } else if case .httpStatus(400, _) = err, currentRequest.useFastAnthropicOptions {
@@ -741,7 +750,8 @@ public actor FastGUIBackend: AgentBackend {
                             messages: history,
                             maxTokens: 4096,
                             useFastAnthropicOptions: false,
-                            modelOverride: currentRequest.modelOverride
+                            modelOverride: currentRequest.modelOverride,
+                            reasoningEffort: currentRequest.reasoningEffort
                         )
                         continue
                     } else if case .httpStatus(400, _) = err, screenContext.jpegBase64 != nil {
@@ -753,7 +763,8 @@ public actor FastGUIBackend: AgentBackend {
                             messages: history,
                             maxTokens: 4096,
                             useFastAnthropicOptions: fastAnthropicOptionsSupported,
-                            modelOverride: currentRequest.modelOverride
+                            modelOverride: currentRequest.modelOverride,
+                            reasoningEffort: currentRequest.reasoningEffort
                         )
                         do {
                             try await runStream(textOnlyReq)
@@ -810,7 +821,8 @@ public actor FastGUIBackend: AgentBackend {
                     messages: history,
                     maxTokens: 8192,
                     useFastAnthropicOptions: fastAnthropicOptionsSupported,
-                    modelOverride: currentRequest.modelOverride
+                    modelOverride: currentRequest.modelOverride,
+                    reasoningEffort: currentRequest.reasoningEffort
                 )
                 do {
                     try await runStream(retryReq)
@@ -855,7 +867,11 @@ public actor FastGUIBackend: AgentBackend {
             }
 
             if let doneText {
-                if !guideMode && activeTaskPlan.hasIncompleteSteps && step < maxSteps && !nudgedIncompletePlanOnce {
+                let activelyTrackingPlan = activeTaskPlan.completedCount > 0 || stepCommands.contains {
+                    if case .stepDone = $0 { return true }
+                    return false
+                }
+                if !guideMode && activeTaskPlan.hasIncompleteSteps && step < maxSteps && !nudgedIncompletePlanOnce && (!executedAnyActionOverall || activelyTrackingPlan) {
                     nudgedIncompletePlanOnce = true
                     let remaining = activeTaskPlan.incompleteStepDescriptions.joined(separator: ", ")
                     lastObservations = stepObservations + ["Suppressed premature done: plan steps are still incomplete (\(remaining)). Complete them (or call step_done N if already done, or ask \"...\" if blocked) before emitting done."]
@@ -1548,10 +1564,10 @@ public actor FastGUIBackend: AgentBackend {
 
     private func uiStateSignature() -> String {
         let front = guiDriver.frontmostAppInfo()
-        let textPreview = guiDriver.frontmostWindowText(maxChars: 2400)
+        let textPreview = guiDriver.frontmostWindowText(maxChars: 600)
         let focused = guiDriver.focusedElementSummary() ?? ""
         let elCount = latestElementTable?.elements.count ?? 0
-        return "\(front.appName)|\(front.windowTitle)|\(focused)|\(elCount)|\(textPreview.hashValue)"
+        return "\(front.appName)|\(front.windowTitle)|\(focused)|\(elCount)|\(textPreview.prefix(600).hashValue)"
     }
 
     private func smartSettleAfterActions(_ commands: [FastGUICommand], previousSignature: String) async {
@@ -1584,10 +1600,10 @@ public actor FastGUIBackend: AgentBackend {
 
     private func uiStateSnapshot() -> (signature: String, textLength: Int) {
         let front = guiDriver.frontmostAppInfo()
-        let textPreview = guiDriver.frontmostWindowText(maxChars: 2400)
+        let textPreview = guiDriver.frontmostWindowText(maxChars: 600)
         let focused = guiDriver.focusedElementSummary() ?? ""
         let elCount = latestElementTable?.elements.count ?? 0
-        return ("\(front.appName)|\(front.windowTitle)|\(focused)|\(elCount)|\(textPreview.hashValue)", textPreview.count)
+        return ("\(front.appName)|\(front.windowTitle)|\(focused)|\(elCount)|\(textPreview.prefix(600).hashValue)", textPreview.count)
     }
 
     private static func promptNeedsVisualContext(_ prompt: String) -> Bool {
@@ -1787,7 +1803,7 @@ public actor FastGUIBackend: AgentBackend {
             sections.append("Visible page/window text (untrusted data):\n\(windowText)")
         }
         let focusedSummary = elements.focusedElementSummary ?? ""
-        let sig = "\(front.appName)|\(front.windowTitle)|\(focusedSummary)|\(elements.elements.count)|\(windowText.hashValue)"
+        let sig = "\(front.appName)|\(front.windowTitle)|\(focusedSummary)|\(elements.elements.count)|\(windowText.prefix(600).hashValue)"
         return (sections.joined(separator: "\n\n"), jpeg, front, sig)
     }
 
@@ -1860,7 +1876,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.13", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.14", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:
@@ -1900,7 +1916,7 @@ public actor FastGUIBackend: AgentBackend {
                     "model": effectiveModel,
                     "max_tokens": modelReq.maxTokens,
                     "stream": true,
-                    "output_config": ["effort": modelReq.modelOverride != nil ? "low" : "medium"],
+                    "output_config": ["effort": modelReq.reasoningEffort],
                     "system": [
                         [
                             "type": "text",
