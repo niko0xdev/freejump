@@ -173,7 +173,7 @@ enum FreeJumpBrandIcon {
         }
         lock.unlock()
 
-        let url = Bundle.module.url(forResource: name, withExtension: "png")
+        let url = FreeJumpResources.bundle.url(forResource: name, withExtension: "png")
             ?? Bundle.main.url(forResource: name, withExtension: "png")
         guard let url, let image = NSImage(contentsOf: url) else {
             return nil

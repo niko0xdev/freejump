@@ -27,7 +27,7 @@ else
 fi
 
 DMG="FreeJump-${VERSION}-${ARCH}.dmg"
-TMPDIR_WORK="$(mktemp -d /tmp/freejump-install.XXXXXX)"
+TMPDIR_WORK="$(cd "$(mktemp -d /tmp/freejump-install.XXXXXX)" && pwd -P)"
 MOUNT_DIR="$TMPDIR_WORK/mnt"
 cleanup() {
     if mount | grep -q "on $MOUNT_DIR "; then

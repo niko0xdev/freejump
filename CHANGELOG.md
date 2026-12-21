@@ -3,6 +3,15 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.13] - 2026-12-21
+
+Critical hotfix resolving a launch-time crash in SwiftPM-packaged `.app` bundles (`Bundle.module` lookup), adding runtime `Localizable.xcstrings` fallback resolution, and fixing `/private/tmp` DMG detach handling in `scripts/install.sh`.
+
+### Fixed
+- **Crash on launch in packaged `.app` bundles (`Localization`, `Theme`)**: Replaced SwiftPM's fatal `Bundle.module` accessor with `FreeJumpResources.bundle`, which checks `Contents/Resources/FreeJump_FreeJumpApp.bundle` first (the standard macOS `.app` layout required by strict `codesign` and notarization), then the bundle/executable root, and finally `Bundle.main` instead of trapping with `SIGTRAP`.
+- **Localized strings in CLI-built `.app` bundles (`Localization`)**: Because `swift build` copies `Localizable.xcstrings` raw into the resource bundle without compiling `.lproj/Localizable.strings`, `Localizer.string(_:)` now falls back to reading `Localizable.xcstrings` directly using `Locale.preferredLanguages` and `sourceLanguage`.
+- **DMG unmount cleanup on macOS (`scripts/install.sh`)**: Resolved `TMPDIR_WORK` via `pwd -P` so `MOUNT_DIR` uses the canonical `/private/tmp/...` path and `hdiutil detach` always matches `mount`.
+
 ## [0.7.12] - 2026-12-21
 
 Open-source launch polish release: refreshed `v0.7.12` launch kit and Retina social preview banner, updated `README.md`, `SECURITY.md`, and GitHub issue/release templates, neutral Fast GUI provider placeholder, Swift 6.3 `@Sendable` warning fix in `AppleSpeechTranscriber`, autonomous FJ agent loop (`#110`), and macOS `26.5.1` (`arm64`) Developer ID + Apple notarized release verification.
