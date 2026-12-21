@@ -302,3 +302,41 @@ struct VoiceSettingsTests {
         #expect((SpokenSummary.make(from: long)?.count ?? 999) <= 280)
     }
 }
+
+@Suite("Voice mic button presentation")
+struct VoiceMicButtonPresentationTests {
+    @Test("Phase precedence covers all 6 states")
+    func phasePrecedence() {
+        #expect(VoiceMicButtonPresentation.phase(isStarting: false, isListening: false, isTranscribing: false, isSpeaking: false, handsFreeActive: false) == .idle)
+        #expect(VoiceMicButtonPresentation.phase(isStarting: false, isListening: false, isTranscribing: false, isSpeaking: false, handsFreeActive: true) == .handsFreeStandby)
+        #expect(VoiceMicButtonPresentation.phase(isStarting: false, isListening: false, isTranscribing: false, isSpeaking: true, handsFreeActive: true) == .speaking)
+        #expect(VoiceMicButtonPresentation.phase(isStarting: true, isListening: false, isTranscribing: false, isSpeaking: true, handsFreeActive: true) == .starting)
+        #expect(VoiceMicButtonPresentation.phase(isStarting: true, isListening: false, isTranscribing: true, isSpeaking: true, handsFreeActive: true) == .transcribing)
+        #expect(VoiceMicButtonPresentation.phase(isStarting: true, isListening: true, isTranscribing: true, isSpeaking: true, handsFreeActive: true) == .listening)
+    }
+
+    @Test("Meter bars pad, emphasize center, and clamp to 0.15...1.0")
+    func meterBars() {
+        #expect(VoiceMicButtonPresentation.meterBars(from: [0.5, 0.8], count: 0).isEmpty)
+
+        let empty = VoiceMicButtonPresentation.meterBars(from: [], count: 4)
+        #expect(empty.count == 4)
+        #expect(empty.allSatisfy { $0 >= 0.15 && $0 <= 1.0 })
+
+        let flat = VoiceMicButtonPresentation.meterBars(from: [0.8, 0.8, 0.8, 0.8], count: 4)
+        #expect(flat[1] > flat[0])
+        #expect(flat[2] > flat[3])
+        #expect(flat.allSatisfy { $0 >= 0.15 && $0 <= 1.0 })
+
+        let short = VoiceMicButtonPresentation.meterBars(from: [1.0], count: 4)
+        #expect(short.count == 4)
+        #expect(short[0] == 0.15)
+        #expect(short[3] > short[0])
+
+        let extreme = VoiceMicButtonPresentation.meterBars(from: [-5.0, .nan, .infinity, 3.0], count: 4)
+        #expect(extreme.allSatisfy { $0 >= 0.15 && $0 <= 1.0 })
+        #expect(extreme[0] == 0.15)
+        #expect(extreme[1] == 0.15)
+        #expect(extreme[2] == 0.15)
+    }
+}

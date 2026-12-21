@@ -1105,7 +1105,13 @@ struct ChatWindow: View {
             Button(Localizer.string("label.discard_and_new"), role: .destructive) { model.stop(clear: true) }
         }
         .onExitCommand {
-            if model.busy || model.pendingApproval != nil { model.stop() }
+            if voice.phase == .listening || voice.isStarting {
+                voice.cancel()
+            } else if voice.phase == .speaking {
+                voice.stopSpeaking()
+            } else if model.busy || model.pendingApproval != nil {
+                model.stop()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshPermissions()
@@ -1169,53 +1175,56 @@ struct ChatWindow: View {
                 }
             }
 
-            // Right slot: Show controls chevron (Idle) or circular Send button (Typing)
-            if hasDraftText {
-                sendIconButton
-            } else {
-                Menu {
-                    Button(Localizer.string("action.expand")) {
-                        onExpand?()
-                    }
-                    Button(Localizer.string("action.new_chat")) {
-                        model.stop(clear: true)
-                    }
-                    .disabled(model.transcript.isEmpty)
-                    Divider()
-                    Button(Localizer.string("action.settings")) {
-                        if let permissionSetup {
-                            settingsWindow?.show(
-                                model: model,
-                                permissionSetup: permissionSetup,
-                                initialTab: model.hasMissingCorePermission ? .permissions : .agents
-                            )
+            // Right slot: Mic button + Send button (Typing) or controls chevron (Idle)
+            HStack(spacing: 4) {
+                VoiceMicButton(voice: voice, style: .pill)
+                if hasDraftText {
+                    sendIconButton
+                } else {
+                    Menu {
+                        Button(Localizer.string("action.expand")) {
+                            onExpand?()
                         }
-                    }
-                    Button(Localizer.string("action.doctor")) {
-                        if let permissionSetup {
-                            doctorWindow?.show(model: model, permissionSetup: permissionSetup)
+                        Button(Localizer.string("action.new_chat")) {
+                            model.stop(clear: true)
                         }
+                        .disabled(model.transcript.isEmpty)
+                        Divider()
+                        Button(Localizer.string("action.settings")) {
+                            if let permissionSetup {
+                                settingsWindow?.show(
+                                    model: model,
+                                    permissionSetup: permissionSetup,
+                                    initialTab: model.hasMissingCorePermission ? .permissions : .agents
+                                )
+                            }
+                        }
+                        Button(Localizer.string("action.doctor")) {
+                            if let permissionSetup {
+                                doctorWindow?.show(model: model, permissionSetup: permissionSetup)
+                            }
+                        }
+                        Button(Localizer.string("action.reset_position")) {
+                            floating?.resetPosition()
+                        }
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(FJTheme.textSecondary)
+                            .fjHoverCircle(size: 26)
                     }
-                    Button(Localizer.string("action.reset_position")) {
-                        floating?.resetPosition()
-                    }
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(FJTheme.textSecondary)
-                        .fjHoverCircle(size: 26)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help(Localizer.string("action.toggle_drawer"))
+                    .accessibilityLabel(Localizer.string("action.toggle_drawer"))
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(Localizer.string("action.toggle_drawer"))
-                .accessibilityLabel(Localizer.string("action.toggle_drawer"))
             }
         }
         .padding(.leading, 10)
         .padding(.trailing, 8)
         .padding(.vertical, 7)
-        .frame(width: 344)
+        .frame(width: 368)
         .frame(minHeight: 46)
         .background(
             ZStack {
@@ -1226,7 +1235,9 @@ struct ChatWindow: View {
         )
         .overlay(
             pillShape.strokeBorder(
-                hasDraftText ? FJTheme.borderEmphasized.opacity(0.45) : FJTheme.borderDefault.opacity(0.8),
+                voice.phase == .listening
+                    ? FJTheme.statusError.opacity(0.6)
+                    : (hasDraftText ? FJTheme.borderEmphasized.opacity(0.45) : FJTheme.borderDefault.opacity(0.8)),
                 lineWidth: 1
             )
         )
@@ -1236,6 +1247,7 @@ struct ChatWindow: View {
         )
         .animation(.spring(response: 0.28, dampingFraction: 0.84), value: pillInputHeight)
         .animation(.spring(response: 0.24, dampingFraction: 0.82), value: hasDraftText)
+        .animation(.spring(response: 0.24, dampingFraction: 0.82), value: voice.phase)
     }
 
     private var runningPillView: some View {
@@ -1285,7 +1297,7 @@ struct ChatWindow: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 8)
-        .frame(width: 344, height: 46)
+        .frame(width: 368, height: 46)
         .background(
             ZStack {
                 pillShape.fill(.ultraThinMaterial)
@@ -1308,6 +1320,10 @@ struct ChatWindow: View {
                 runningPillView
             } else {
                 idlePillView
+            }
+
+            if VoiceStatusRow(voice: voice).isVisible {
+                VoiceFloatingStatusPill(voice: voice)
             }
 
             if let approval = model.pendingApproval {

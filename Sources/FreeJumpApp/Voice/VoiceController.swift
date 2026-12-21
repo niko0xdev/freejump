@@ -55,11 +55,16 @@ final class VoiceController: ObservableObject {
 
     private enum Mode { case none, pushToTalk, handsFree }
     private var mode: Mode = .none
-    /// The talk keys are down but the microphone is not open yet (a
-    /// permission prompt may be up).
-    private var starting = false
+    /// The talk keys are down (or the mic button was clicked) and the
+    /// microphone is not open yet (a permission prompt may be up).
+    @Published private(set) var isStarting = false
+    /// Whether the active push-to-talk capture was started from the composer
+    /// mic button rather than the hold-to-talk shortcut.
+    @Published private(set) var triggeredByButton = false
     /// The keys came up while starting: finish as soon as recording begins.
     private var releaseRequested = false
+    /// Cancel was requested while starting: abort as soon as setup returns.
+    private var cancelRequested = false
 
     private init() {}
 
@@ -113,20 +118,36 @@ final class VoiceController: ObservableObject {
 
     // MARK: - Push to talk
 
-    /// The composer's mic button: click to start, click again to finish.
+    /// The composer's mic button: click to start, click again to finish (or
+    /// cancel while opening the microphone).
     func toggleFromButton() {
-        if mode == .pushToTalk { talkReleased() } else { talkPressed() }
+        if isStarting {
+            cancel()
+        } else if mode == .pushToTalk {
+            talkReleased()
+        } else {
+            talkPressed(fromButton: true)
+        }
     }
 
-    func talkPressed() {
+    func talkPressed(fromButton: Bool = false) {
         stopSpeaking()
-        guard mode != .pushToTalk, !starting, phase != .transcribing else { return }
-        starting = true
+        guard mode != .pushToTalk, !isStarting, phase != .transcribing else { return }
+        isStarting = true
         releaseRequested = false
+        cancelRequested = false
+        triggeredByButton = fromButton
         revealComposer?()
         Task {
             await beginPushToTalk()
-            starting = false
+            isStarting = false
+            if cancelRequested {
+                cancelRequested = false
+                if mode == .pushToTalk {
+                    cancelPushToTalk()
+                }
+                return
+            }
             if releaseRequested, mode == .pushToTalk {
                 finishPushToTalk()
             }
@@ -136,9 +157,39 @@ final class VoiceController: ObservableObject {
     func talkReleased() {
         if mode == .pushToTalk {
             finishPushToTalk()
-        } else if starting {
+        } else if isStarting {
             releaseRequested = true
         }
+    }
+
+    func cancel() {
+        if isStarting {
+            cancelRequested = true
+            releaseRequested = false
+            isStarting = false
+            triggeredByButton = false
+            phase = .idle
+            note = nil
+        } else if mode == .pushToTalk {
+            cancelPushToTalk()
+        } else if phase == .speaking {
+            stopSpeaking()
+        }
+    }
+
+    private func cancelPushToTalk() {
+        recorder.stop()
+        mode = .none
+        recording = Data()
+        overflow = false
+        earlyTask?.cancel()
+        earlyTask = nil
+        earlyBytes = nil
+        triggeredByButton = false
+        resetLevels()
+        phase = .idle
+        note = nil
+        resumeHandsFreeIfNeeded()
     }
 
     private func ensureMicrophone() async -> Bool {
@@ -208,6 +259,8 @@ final class VoiceController: ObservableObject {
     private func finishPushToTalk() {
         recorder.stop()
         mode = .none
+        let wasButton = triggeredByButton
+        triggeredByButton = false
         let pcm = recording
         recording = Data()
         let early = earlyTask
@@ -224,7 +277,7 @@ final class VoiceController: ObservableObject {
         }
         guard !pcm.isEmpty else {
             phase = .idle
-            show(Localizer.string("voice.note.hold_keys"))
+            show(Localizer.string(wasButton ? "voice.note.no_speech" : "voice.note.hold_keys"))
             resumeHandsFreeIfNeeded()
             return
         }
@@ -317,7 +370,7 @@ final class VoiceController: ObservableObject {
     private func startHandsFree() {
         guard settings.handsFree, handsFreeAllowed, mode == .none else { return }
         Task {
-            guard mode == .none, !starting else { return }
+            guard mode == .none, !isStarting else { return }
             guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
                   SFSpeechRecognizer.authorizationStatus() == .authorized || settings.engine == .localWhisper else {
                 handsFreeActive = false

@@ -5,8 +5,9 @@ FreeJump drives agent CLIs that take text, so voice is an input method: what you
 ## Push to talk
 
 - Hold the talk shortcut (default **⌃⌥V**, change it in **Settings › Voice**) in any app, speak, and let go. **⌥ Space** still opens the panel; the two shortcuts are kept apart.
-- Or click the mic button in the composer to start, and click it again to finish.
-- The composer shows a live waveform while you talk, then "Transcribing…".
+- Or click the mic button directly in the floating composer pill or the expanded chat window to start, and click it again to finish.
+- The mic button shows an idle microphone, a subtle standby dot in hands-free mode, a spinner while starting or transcribing, a live inline 4-bar waveform while listening, and a speaker icon while reading a reply aloud.
+- While voice is active, transcribing, speaking, hands-free, or reporting a note, a frosted voice status pill appears under the floating composer (or inline in the expanded composer). Press **Escape** or click the cancel button to discard a recording without transcribing.
 - By default the text lands in the composer so you can read and edit it before sending. Turn on **Send right away** to submit it at once.
 - Saying only "stop" (or "dừng", "dừng lại", "thôi", "huỷ") stops the running turn instead of starting a new one. "Stop the timer" stays a request.
 - A recording with no sound louder than -55 dBFS is never transcribed or sent. Noise tags such as `[BLANK_AUDIO]` are dropped.
