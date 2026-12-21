@@ -3,6 +3,20 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] - 2026-12-21
+
+Major speed & polish patch: built-in per-app skills, persistent app memory, zero-LLM pre-routing (~3.5× faster end-to-end), softer rounded UI/UX, and fixes for premature `"Stopped before completion."` and misleading engine labels.
+
+### Added
+- **Built-in App Skills, Per-App Memory & Zero-LLM Pre-Router (`AppSkills`, `AppMemoryStore`)**: Bundled 11 macOS app skills (Slack, Mail, Messages, Chrome, Safari, Arc, Notes, Finder, Calendar, Terminal, VS Code) with shortcuts and 1-step playbooks; added persistent per-app memory (`~/Library/Application Support/FreeJump/app-memory.json`, `0600`) with `remember "tip"` command and safe secret/destructive filtering; added `AppIntentPreRouter` to activate unambiguous single-app targets locally before Step 1.
+
+### Improved
+- **3.5× Faster Fast GUI Execution (`FastGUIBackend`, `MacGUIExecutor`)**: Enabled Anthropic low-effort + ephemeral system prompt caching (`output_config: {effort: "low"}` + `cache_control`, with automatic HTTP 400 fallback), parallelized `960px` `.nominal` JPEG `0.62` screen capture with deeper AX text (`seenNodes: 900`, `2200` chars), pruned image history to `keepLast: 1`, tightened settle timers, and added `Step K/N` budget / `FINAL STEP` wrap-up prompts plus `imess`/`iMessage`/`tin nhắn`/`apple mail` aliases.
+- **Softer, Rounder UI/UX (`Theme`, `FreeJumpApp`, `AppSurfaces`, `ChatComposer`, `ChatTranscript`, `PermissionSetupView`, `RouterSettings`)**: Larger continuous super-ellipse radii (`344×46` / `23pt` floating pill, `24pt` expanded composer card, `20pt` floating/user cards, `18pt` assistant cards), `Capsule()` buttons & context chips with subtle spring press/hover feedback, circular hover highlights (`fjHoverCircle`), soft borders/highlights/shadows, and wider composer text insets.
+
+### Fixed
+- **Premature `"Stopped before completion."` & Misleading Engine Label**: Removed stray global mouse-click abort from `GlobalTakeoverMonitor` (preserving `Esc ×2`, Stop button, and window `Esc`), fixed `activeAgentDisplayName` so Fast GUI never displays stale CLI labels like `OpenCode` in chat/permission/approval cards, added active engine chip, and blocked silent fallback from Fast GUI to CLI agents.
+
 ## [0.7.1] - 2026-12-21
 
 Patch release fixing app activation for running apps like Slack, Electron AX window reading, Vietnamese instant routing, Fast GUI streaming/parsing with adaptive-thinking models, and macOS permission status & relaunch UX.

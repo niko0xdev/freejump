@@ -124,7 +124,13 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         "notes": "Notes",
         "terminal": "Terminal",
         "mail": "Mail",
+        "apple mail": "Mail",
+        "thư": "Mail",
         "messages": "Messages",
+        "imess": "Messages",
+        "imessage": "Messages",
+        "tin nhắn": "Messages",
+        "tin nhan": "Messages",
         "slack": "Slack",
         "arc": "Arc",
         "firefox": "Firefox"
@@ -553,7 +559,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             config.width = outWidth
             config.height = outHeight
             config.showsCursor = false
-            config.captureResolution = .best
+            config.captureResolution = .nominal
 
             let rawImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             let mapping = ScreenMapping(
@@ -568,7 +574,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             let secureRects = Self.visibleSecureFieldRects(isTrusted: isAccessibilityTrusted)
             let cgImage = SecureFieldMasker.redact(cgImage: rawImage, secureRectsGlobal: secureRects, mapping: mapping)
             let rep = NSBitmapImageRep(cgImage: cgImage)
-            guard let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
+            guard let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.62]) else {
                 return .failure(.captureFailed)
             }
 
@@ -811,7 +817,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         var totalChars = 0
         let attrs = [kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute, kAXChildrenAttribute] as CFArray
 
-        while !stack.isEmpty && seenNodes < 450 && totalChars < maxChars {
+        while !stack.isEmpty && seenNodes < 900 && totalChars < maxChars {
             let el = stack.removeLast()
             seenNodes += 1
             var valuesRef: CFArray?
@@ -1480,21 +1486,23 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return click(x: entry.snapshot.centerX, y: entry.snapshot.centerY, button: "left", clicks: 1)
 
         case .type(let text, let submit):
+            let isDirectInput = ["AXTextField", "AXTextArea", "AXSearchField"].contains(entry.snapshot.role)
             _ = AXUIElementSetAttributeValue(entry.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             let focusClick = click(x: entry.snapshot.centerX, y: entry.snapshot.centerY, button: "left", clicks: 1)
             if case .refused = focusClick {
                 return focusClick
             }
-            usleep(60_000)
+            usleep(isDirectInput ? 60_000 : 180_000)
             return typeText(text, submit: submit)
 
         case .paste(let text, let submit):
+            let isDirectInput = ["AXTextField", "AXTextArea", "AXSearchField"].contains(entry.snapshot.role)
             _ = AXUIElementSetAttributeValue(entry.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
             let focusClick = click(x: entry.snapshot.centerX, y: entry.snapshot.centerY, button: "left", clicks: 1)
             if case .refused = focusClick {
                 return focusClick
             }
-            usleep(60_000)
+            usleep(isDirectInput ? 60_000 : 180_000)
             return pasteText(text, submit: submit)
 
         case .secondaryAction(let actionName):

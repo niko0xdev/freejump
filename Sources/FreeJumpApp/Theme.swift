@@ -27,9 +27,12 @@ enum FJTheme {
     static let textSecondary = dynamic(light: 0x5F5F64, dark: 0xABABB3)
     static let textTertiary = dynamic(light: 0x8B8B92, dark: 0x7C7C84)
 
-    // Borders
+    // Borders & elevation
     static let borderDefault = dynamic(light: 0xE2E2E8, dark: 0xF0F0F9, darkAlpha: 0.10)
+    static let borderSubtle = dynamic(light: 0x25252A, lightAlpha: 0.08, dark: 0xF0F0F9, darkAlpha: 0.08)
+    static let borderHighlight = dynamic(light: 0xFFFFFF, lightAlpha: 0.70, dark: 0xFFFFFF, darkAlpha: 0.08)
     static let borderEmphasized = dynamic(light: 0x848489, dark: 0x5E5E64)
+    static let shadowSoft = dynamic(light: 0x101018, lightAlpha: 0.07, dark: 0x000000, darkAlpha: 0.28)
 
     // Accent (Stone monochrome)
     static let accentDefault = dynamic(light: 0x25252A, dark: 0xF0F0F9)
@@ -46,9 +49,11 @@ enum FJTheme {
     static let statusErrorBg = dynamic(light: 0xC9303A, lightAlpha: 0.12, dark: 0xC9303A, darkAlpha: 0.18)
 
     // Radii
-    static let radiusInner: CGFloat = 4
-    static let radiusElement: CGFloat = 8
-    static let radiusContainer: CGFloat = 12
+    static let radiusInner: CGFloat = 6
+    static let radiusElement: CGFloat = 11
+    static let radiusContainer: CGFloat = 16
+    static let radiusFloating: CGFloat = 20
+    static let radiusComposer: CGFloat = 24
     static let radiusPage: CGFloat = 24
     static let radiusPill: CGFloat = 999
 
@@ -270,8 +275,8 @@ struct FJStatusBadge: View {
                 .lineLimit(1)
         }
         .foregroundStyle(tone.foreground)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3.5)
         .background(tone.background, in: Capsule())
     }
 }
@@ -280,6 +285,8 @@ struct FJContextChip: View {
     let icon: String
     let label: String
     var muted: Bool = false
+
+    @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -291,13 +298,18 @@ struct FJContextChip: View {
                 .truncationMode(.middle)
         }
         .foregroundStyle(muted ? FJTheme.textTertiary : FJTheme.textSecondary)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(FJTheme.bgHover, in: RoundedRectangle(cornerRadius: FJTheme.radiusInner + 2, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: FJTheme.radiusInner + 2, style: .continuous)
-                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4.5)
+        .background(
+            isHovered && !muted ? FJTheme.bgHover.opacity(1.6) : FJTheme.bgHover,
+            in: Capsule()
         )
+        .overlay(
+            Capsule()
+                .strokeBorder(FJTheme.borderSubtle, lineWidth: 1)
+        )
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.15), value: isHovered)
     }
 }
 
@@ -343,11 +355,11 @@ struct FJStepTimelineRow: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .background(
             state == .running ? FJTheme.bgHover : Color.clear,
-            in: RoundedRectangle(cornerRadius: FJTheme.radiusElement - 2, style: .continuous)
+            in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
         )
     }
 }
@@ -359,12 +371,14 @@ struct FJPrimaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(FJTheme.accentOn)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6.5)
             .background(
                 FJTheme.accentDefault.opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1.0) : 0.35),
-                in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                in: Capsule()
             )
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
     }
 }
 
@@ -375,15 +389,37 @@ struct FJSecondaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(isEnabled ? FJTheme.textPrimary : FJTheme.textTertiary)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 6.5)
             .background(
                 configuration.isPressed ? FJTheme.bgHover : FJTheme.bgSurface,
-                in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                in: Capsule()
             )
             .overlay(
-                RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
+                Capsule()
                     .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
             )
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+    }
+}
+
+private struct FJHoverCircleModifier: ViewModifier {
+    let size: CGFloat
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: size, height: size)
+            .background(isHovered ? FJTheme.bgHover : Color.clear, in: Circle())
+            .contentShape(Circle())
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.15), value: isHovered)
+    }
+}
+
+extension View {
+    func fjHoverCircle(size: CGFloat = 26) -> some View {
+        modifier(FJHoverCircleModifier(size: size))
     }
 }

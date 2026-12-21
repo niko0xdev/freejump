@@ -76,25 +76,24 @@ struct PermissionSetupView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(FJTheme.textSecondary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Circle())
+                    .fjHoverCircle(size: 24)
             }
             .buttonStyle(.plain)
             .help(Localizer.string("action.close"))
             .accessibilityLabel(Localizer.string("action.close"))
         }
-        .padding(.vertical, 12)
-        .padding(.leading, 12)
-        .padding(.trailing, 10)
+        .padding(.vertical, 14)
+        .padding(.leading, 14)
+        .padding(.trailing, 12)
         .frame(width: 390)
         .background(
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.regularMaterial)
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(FJTheme.bgPopover.opacity(0.7))
+                RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(.regularMaterial)
+                RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(FJTheme.bgPopover.opacity(0.7))
             }
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous)
                 .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
         )
         .task {

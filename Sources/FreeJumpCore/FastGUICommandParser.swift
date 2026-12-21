@@ -20,6 +20,7 @@ public enum FastGUICommand: Equatable, Sendable {
     case elementScroll(id: Int, dx: Int, dy: Int)
     case elementAction(id: Int, actionName: String)
     case note(String)
+    case remember(String)
     case drawBox(x: Double, y: Double, w: Double, h: Double, label: String?)
     case drawElementBox(id: Int, label: String?)
     case drawArrow(x1: Double, y1: Double, x2: Double, y2: Double, label: String?)
@@ -38,7 +39,7 @@ public enum FastGUICommand: Equatable, Sendable {
              .pressKey, .holdKey, .releaseKey, .scroll,
              .elementPress, .elementFocus, .elementType, .elementPaste, .elementScroll, .elementAction:
             return true
-        case .inspect, .note, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
+        case .inspect, .note, .remember, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
              .wait, .say, .done:
             return false
         }
@@ -350,6 +351,11 @@ public struct FastGUICommandParser: Sendable {
             let text = parseQuotedStrings(rest).first ?? rest
             let cleaned = ElementTextHygiene.clean(text, maxLength: 240)
             return cleaned.isEmpty ? nil : .note(cleaned)
+
+        case "remember":
+            let text = parseQuotedStrings(rest).first ?? rest
+            let cleaned = ElementTextHygiene.clean(text, maxLength: 140)
+            return cleaned.isEmpty ? nil : .remember(cleaned)
 
         case "box", "highlight":
             let label = parseQuotedStrings(rest).first

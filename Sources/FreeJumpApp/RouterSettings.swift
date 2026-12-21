@@ -91,7 +91,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.7.1 · Apache-2.0")
+                Text("FreeJump 0.7.2 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -625,11 +625,11 @@ struct SettingsView: View {
                 Text("⌥ Space")
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .foregroundStyle(FJTheme.textPrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(FJTheme.bgHover, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(FJTheme.bgHover, in: Capsule())
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        Capsule()
                             .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
                     )
             }
