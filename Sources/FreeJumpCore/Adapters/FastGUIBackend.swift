@@ -107,6 +107,7 @@ public actor FastGUIBackend: AgentBackend {
     private let customStreamTransport: StreamTransport?
     private let maxSteps: Int
     private let actionSettleOverride: ((FastGUICommand) -> UInt64)?
+    private let actionSpeedProvider: @Sendable () -> ActionSpeed
     private let onOverlayCommand: (@Sendable (OverlayAnnotationCommand) -> Void)?
     private let presenceSink: (any AgentPresenceSink)?
     private let memoryStore: SharedMemoryStore
@@ -122,6 +123,7 @@ public actor FastGUIBackend: AgentBackend {
     private var session: AgentSessionConfig?
     private var history: [FastGUIMessage] = []
     private var notes: [String] = []
+    private var pendingSteeringInstructions: [String] = []
     private var heldKeyNames: Set<String> = []
     private var activeTask: Task<Void, Never>?
     private var busy = false
@@ -266,6 +268,7 @@ public actor FastGUIBackend: AgentBackend {
         provider: DiscoveredAPIProvider,
         maxSteps: Int = 10,
         actionSettleOverride: ((FastGUICommand) -> UInt64)? = nil,
+        actionSpeedProvider: @escaping @Sendable () -> ActionSpeed = { UserDefaultsActionSpeedPreferences.shared.speed },
         onOverlayCommand: (@Sendable (OverlayAnnotationCommand) -> Void)? = nil,
         presenceSink: (any AgentPresenceSink)? = nil,
         memoryStore: SharedMemoryStore = .shared,
@@ -285,6 +288,7 @@ public actor FastGUIBackend: AgentBackend {
         self.provider = provider
         self.maxSteps = max(1, min(maxSteps, 16))
         self.actionSettleOverride = actionSettleOverride
+        self.actionSpeedProvider = actionSpeedProvider
         self.onOverlayCommand = onOverlayCommand
         self.presenceSink = presenceSink
         self.memoryStore = memoryStore
@@ -307,6 +311,20 @@ public actor FastGUIBackend: AgentBackend {
 
     public func updateProvider(_ newProvider: DiscoveredAPIProvider) {
         self.provider = newProvider
+    }
+
+    public func steer(instruction: String) async throws -> Bool {
+        let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, busy, !cancelled else { return false }
+        pendingSteeringInstructions.append(trimmed)
+        return true
+    }
+
+    private func drainSteeringInstructions() -> [String] {
+        guard !pendingSteeringInstructions.isEmpty else { return [] }
+        let items = pendingSteeringInstructions
+        pendingSteeringInstructions.removeAll()
+        return items
     }
 
     public func updatePerceptionMode(_ mode: FastGUIPerceptionMode) {
@@ -451,7 +469,14 @@ public actor FastGUIBackend: AgentBackend {
                 bundleIdentifier: stepStartFrontApp.bundleIdentifier
             )
             let preActionSignature = uiStateSignature()
-            var userSections: [String] = ["Step \(step)/\(maxSteps)", screenContext.textSummary]
+            var userSections: [String] = []
+            let steeringItems = drainSteeringInstructions()
+            if !steeringItems.isEmpty {
+                let merged = steeringItems.joined(separator: "\n- ")
+                userSections.append("[USER STEERING UPDATE — HIGHEST PRIORITY]\nThe user sent updated instructions while you were working. Follow these immediately, overriding any conflicting earlier plan:\n- \(merged)")
+            }
+            userSections.append("Step \(step)/\(maxSteps)")
+            userSections.append(screenContext.textSummary)
             if !notes.isEmpty {
                 userSections.append("Notes:\n" + notes.suffix(6).map { "- \($0)" }.joined(separator: "\n"))
             }
@@ -553,12 +578,19 @@ public actor FastGUIBackend: AgentBackend {
                 if let custom = self.customStreamTransport {
                     try await custom(req, onDelta)
                 } else {
-                    try await Self.runLiveSSE(request: req, onDelta: onDelta, onThinking: { thinking in
-                        let safeThinking = SecretRedactor.redact(thinking, secret: secret)
-                        if !safeThinking.isEmpty {
-                            cont.yield(.thinkingDelta(safeThinking))
+                    try await Self.runLiveSSE(
+                        request: req,
+                        onDelta: onDelta,
+                        onThinking: { thinking in
+                            let safeThinking = SecretRedactor.redact(thinking, secret: secret)
+                            if !safeThinking.isEmpty {
+                                cont.yield(.thinkingDelta(safeThinking))
+                            }
+                        },
+                        onUsage: { usage in
+                            cont.yield(.usage(usage))
                         }
-                    })
+                    )
                 }
             }
 
@@ -1181,10 +1213,12 @@ public actor FastGUIBackend: AgentBackend {
     }
 
     private func smartSettleAfterActions(_ commands: [FastGUICommand], previousSignature: String) async {
+        let speed = actionSpeedProvider()
         let openedURL = commands.contains { if case .openURL = $0 { return true }; return false }
         let openedApp = commands.contains { if case .openApp = $0 { return true }; return false }
-        let minMS = openedURL ? 700 : (openedApp ? 200 : 140)
-        let maxMS = openedURL ? 2500 : (openedApp ? 900 : 650)
+        let minMS = speed.scaledSettleMilliseconds(openedURL ? 700 : (openedApp ? 200 : 140))
+        let maxMS = speed.scaledSettleMilliseconds(openedURL ? 2500 : (openedApp ? 900 : 650))
+        let pollMS = speed.scaledSettleMilliseconds(100)
 
         try? await Task.sleep(for: .milliseconds(minMS))
         var waited = minMS
@@ -1194,13 +1228,13 @@ public actor FastGUIBackend: AgentBackend {
             if lastSig != previousSignature && (!openedURL || currentText.count > 80) {
                 return
             }
-            try? await Task.sleep(for: .milliseconds(100))
-            waited += 100
+            try? await Task.sleep(for: .milliseconds(pollMS))
+            waited += pollMS
             let nextSig = uiStateSignature()
             if nextSig != lastSig {
                 lastSig = nextSig
                 if !openedURL || currentText.count > 80 {
-                    try? await Task.sleep(for: .milliseconds(100))
+                    try? await Task.sleep(for: .milliseconds(pollMS))
                     return
                 }
             }
@@ -1456,7 +1490,8 @@ public actor FastGUIBackend: AgentBackend {
     public static func runLiveSSE(
         request modelReq: FastGUIModelRequest,
         onDelta: @escaping @Sendable (String) async -> Void,
-        onThinking: (@Sendable (String) async -> Void)? = nil
+        onThinking: (@Sendable (String) async -> Void)? = nil,
+        onUsage: (@Sendable (UsageEvent) async -> Void)? = nil
     ) async throws {
         guard let url = modelReq.provider.endpointURL() else {
             throw FastGUIStreamError.invalidEndpoint
@@ -1466,7 +1501,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.7", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.8", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:
@@ -1565,6 +1600,12 @@ public actor FastGUIBackend: AgentBackend {
             throw FastGUIStreamError.httpStatus(http.statusCode, errBody)
         }
 
+        var anthropicInTokens = 0
+        var anthropicOutTokens = 0
+        var sawAnthropicUsage = false
+        var openAIInTokens: Int?
+        var openAIOutTokens: Int?
+
         for try await line in bytes.lines {
             guard line.hasPrefix("data:") else { continue }
             let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
@@ -1581,6 +1622,24 @@ public actor FastGUIBackend: AgentBackend {
                     let msg = (errObj?["message"] as? String) ?? "Unknown streaming error."
                     throw FastGUIStreamError.transport(msg)
                 }
+                if eventType == "message_start",
+                   let msgObj = obj["message"] as? [String: Any],
+                   let usageObj = msgObj["usage"] as? [String: Any] {
+                    if let n = usageObj["input_tokens"] as? Int {
+                        anthropicInTokens = n
+                        sawAnthropicUsage = true
+                    }
+                    if let n = usageObj["output_tokens"] as? Int {
+                        anthropicOutTokens = n
+                        sawAnthropicUsage = true
+                    }
+                } else if eventType == "message_delta",
+                          let usageObj = obj["usage"] as? [String: Any] {
+                    if let n = usageObj["output_tokens"] as? Int {
+                        anthropicOutTokens = n
+                        sawAnthropicUsage = true
+                    }
+                }
                 if eventType == "content_block_delta",
                    let delta = obj["delta"] as? [String: Any] {
                     let deltaType = delta["type"] as? String
@@ -1595,6 +1654,10 @@ public actor FastGUIBackend: AgentBackend {
                     let msg = (errObj["message"] as? String) ?? "Unknown streaming error."
                     throw FastGUIStreamError.transport(msg)
                 }
+                if let usageObj = obj["usage"] as? [String: Any] {
+                    if let n = usageObj["prompt_tokens"] as? Int { openAIInTokens = n }
+                    if let n = usageObj["completion_tokens"] as? Int { openAIOutTokens = n }
+                }
                 if let choices = obj["choices"] as? [[String: Any]],
                    let first = choices.first,
                    let delta = first["delta"] as? [String: Any],
@@ -1602,6 +1665,11 @@ public actor FastGUIBackend: AgentBackend {
                     await onDelta(content)
                 }
             }
+        }
+        if sawAnthropicUsage {
+            await onUsage?(UsageEvent(inputTokens: anthropicInTokens, outputTokens: anthropicOutTokens))
+        } else if openAIInTokens != nil || openAIOutTokens != nil {
+            await onUsage?(UsageEvent(inputTokens: openAIInTokens, outputTokens: openAIOutTokens))
         }
     }
 }

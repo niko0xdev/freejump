@@ -14,6 +14,7 @@ public enum MemoryKind: String, Codable, CaseIterable, Sendable {
     case tip
     case shortcut
     case fact
+    case customInstruction = "custom_instruction"
 }
 
 public enum MemorySource: String, Codable, CaseIterable, Sendable {

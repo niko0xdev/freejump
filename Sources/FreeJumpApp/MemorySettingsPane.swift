@@ -20,6 +20,11 @@ final class MemorySettingsViewModel: ObservableObject {
     @Published var pendingImportPreview: MemoryImportReport?
     @Published var showImportPreview: Bool = false
     @Published var includeAppSeenInExport: Bool = false
+    @Published var globalCustomInstruction: String = ""
+    @Published var globalCustomInstructionID: String? = nil
+    @Published var customAppName: String = ""
+    @Published var customAppInstruction: String = ""
+    @Published var skillPacks: [AppSkillPack] = []
 
     let store: SharedMemoryStore
     let preferences: UserDefaultsMemoryPreferences
@@ -74,8 +79,10 @@ final class MemorySettingsViewModel: ObservableObject {
             let seen = try await store.listAppSeen()
             let seenByKey = Dictionary(uniqueKeysWithValues: seen.map { ($0.appKey, $0) })
 
-            let globals = activeEntries.filter { $0.scope == .global }
+            let globals = activeEntries.filter { $0.scope == .global && $0.kind != .customInstruction }
+            let globalCI = activeEntries.first { $0.scope == .global && $0.kind == .customInstruction }
             let apps = activeEntries.filter { $0.scope == .app }
+            let loadedPacks = await AppSkillPackStore.shared.listPacks()
             let grouped = Dictionary(grouping: apps, by: \.scopeKey)
             let sortedGroups = grouped.keys.sorted().map { key -> (appKey: String, appName: String, entries: [MemoryEntry], seen: AppSeenRecord?) in
                 let items = grouped[key] ?? []
@@ -88,6 +95,9 @@ final class MemorySettingsViewModel: ObservableObject {
 
             self.corruptionWarning = warning
             self.globalEntries = globals
+            self.globalCustomInstruction = globalCI?.text ?? ""
+            self.globalCustomInstructionID = globalCI?.id
+            self.skillPacks = loadedPacks
             self.appGroups = sortedGroups
             self.pendingEntries = pending
             self.appSeenOnly = unseenApps
@@ -119,6 +129,95 @@ final class MemorySettingsViewModel: ObservableObject {
             return nil
         case .rejected(let reason):
             return reason
+        }
+    }
+
+    func saveGlobalCustomInstruction() {
+        let text = globalCustomInstruction
+        let existingID = globalCustomInstructionID
+        Task {
+            let res = await writeGuard.saveCustomInstruction(scope: .global, text: text, existingID: existingID)
+            switch res {
+            case .saved, .duplicate:
+                statusMessage = Localizer.string("memory.custom_saved")
+                statusIsError = false
+            case .rejected(let reason):
+                statusMessage = "Rejected: \(reason.rawValue)"
+                statusIsError = true
+            }
+            await refresh()
+        }
+    }
+
+    func saveAppCustomInstruction() {
+        let app = customAppName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = customAppInstruction
+        guard !app.isEmpty else { return }
+        Task {
+            let res = await writeGuard.saveCustomInstruction(scope: .app, appName: app, text: text)
+            switch res {
+            case .saved, .duplicate:
+                customAppName = ""
+                customAppInstruction = ""
+                statusMessage = Localizer.string("memory.custom_saved")
+                statusIsError = false
+            case .rejected(let reason):
+                statusMessage = "Rejected: \(reason.rawValue)"
+                statusIsError = true
+            }
+            await refresh()
+        }
+    }
+
+    func promoteGroupToSkill(appName: String, appKey: String, entries: [MemoryEntry]) {
+        Task {
+            do {
+                let bid = appKey.contains(".") ? appKey : nil
+                _ = try await AppSkillPackStore.shared.promoteToSkill(appName: appName, bundleIdentifier: bid, entries: entries)
+                statusMessage = Localizer.format("memory.skill_promoted", appName)
+                statusIsError = false
+                await refresh()
+            } catch {
+                statusMessage = "\(error)"
+                statusIsError = true
+            }
+        }
+    }
+
+    func importSkillPack() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
+        Task {
+            do {
+                let pack = try await AppSkillPackStore.shared.importPack(data: data)
+                statusMessage = Localizer.format("memory.skill_imported", pack.appName)
+                statusIsError = false
+                await refresh()
+            } catch {
+                statusMessage = "\(error)"
+                statusIsError = true
+            }
+        }
+    }
+
+    func exportSkillPack(_ pack: AppSkillPack) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "\(pack.id).json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            if let data = try? await AppSkillPackStore.shared.exportPack(id: pack.id) {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+    }
+
+    func deleteSkillPack(_ pack: AppSkillPack) {
+        Task {
+            try? await AppSkillPackStore.shared.deletePack(id: pack.id)
+            await refresh()
         }
     }
 
@@ -336,6 +435,82 @@ struct MemorySettingsPane: View {
                 .font(.system(size: 11))
                 .foregroundStyle(FJTheme.textSecondary)
 
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(Localizer.string("memory.custom_title"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                    Spacer()
+                    Text("\(vm.globalCustomInstruction.count) / \(MemoryWriteGuard.maxCustomInstructionLength)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(vm.globalCustomInstruction.count > MemoryWriteGuard.maxCustomInstructionLength ? FJTheme.statusError : FJTheme.textTertiary)
+                }
+                TextEditor(text: $vm.globalCustomInstruction)
+                    .font(.system(size: 12))
+                    .frame(height: 68)
+                    .overlay(RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous).strokeBorder(FJTheme.borderDefault, lineWidth: 1))
+                HStack {
+                    Button(Localizer.string("memory.custom_save_global")) {
+                        vm.saveGlobalCustomInstruction()
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                    Spacer()
+                }
+                HStack(spacing: 6) {
+                    TextField(Localizer.string("memory.custom_app_placeholder"), text: $vm.customAppName)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 120)
+                    TextField(Localizer.string("memory.custom_rule_placeholder"), text: $vm.customAppInstruction)
+                        .textFieldStyle(.roundedBorder)
+                    Button(Localizer.string("action.add")) {
+                        vm.saveAppCustomInstruction()
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(Localizer.string("memory.skills_title"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                    Spacer()
+                    Button(Localizer.string("memory.skill_import_btn")) {
+                        vm.importSkillPack()
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
+                if vm.skillPacks.isEmpty {
+                    Text(Localizer.string("memory.skills_empty"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(FJTheme.textTertiary)
+                } else {
+                    ForEach(vm.skillPacks) { pack in
+                        HStack {
+                            Text("\(pack.appName) (\(pack.shortcuts.count) shortcuts)")
+                                .font(.system(size: 12))
+                                .foregroundStyle(FJTheme.textPrimary)
+                            Spacer()
+                            Button(Localizer.string("memory.export_btn")) {
+                                vm.exportSkillPack(pack)
+                            }
+                            .font(.system(size: 11))
+                            .buttonStyle(.borderless)
+                            Button(role: .destructive) {
+                                vm.deleteSkillPack(pack)
+                            } label: {
+                                Image(systemName: "trash").font(.system(size: 11))
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
+
             if !vm.pendingEntries.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(Localizer.string("memory.pending_title"))
@@ -396,6 +571,11 @@ struct MemorySettingsPane: View {
                                 .toggleStyle(.checkbox)
                                 .accessibilityLabel(Localizer.format("memory.suppress_nudges_a11y", group.appName))
                             }
+                            Button(Localizer.string("memory.promote_skill")) {
+                                vm.promoteGroupToSkill(appName: group.appName, appKey: group.appKey, entries: group.entries)
+                            }
+                            .font(.system(size: 11))
+                            .buttonStyle(.borderless)
                             Button(Localizer.string("memory.delete_app_all"), role: .destructive) {
                                 vm.deleteAllForApp(group.appKey)
                             }

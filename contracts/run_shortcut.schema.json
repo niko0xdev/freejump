@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freejump.dev/contracts/run_shortcut.schema.json",
+  "title": "run_shortcut",
+  "description": "Runs a named macOS Shortcut from the user's Settings allow-list with optional bounded text input.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "input": { "type": "string", "maxLength": 2048 }
+  },
+  "required": ["name"]
+}

@@ -195,6 +195,8 @@ final class ChatWindowModel: ObservableObject {
     @Published var workers: [WorkerSnapshot] = []
     @Published var activeWorkerCount: Int = 0
     @Published var pendingPlan: SubtaskPlan? = nil
+    @Published var usage: TaskUsageSnapshot = .zero
+    @Published var pendingBudgetPause: UsageBudgetPause? = nil
 
     @Published var scopePickerSurface: ChatSurface?
     @Published var dismissedLastResult = false
@@ -312,7 +314,7 @@ final class ChatWindowModel: ObservableObject {
                       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
                     return 0
                 }
-                return 180_000_000 // 180ms lead glide before real CGEvent pointer move
+                return UserDefaultsActionSpeedPreferences.shared.speed.leadDelayNanoseconds(isPointerTool: true)
             },
             resourceBroker: resourceBroker,
             onPlanProposed: { [weak self] plan in
@@ -365,6 +367,8 @@ final class ChatWindowModel: ObservableObject {
                 self.busy = snapshot.isBusy
                 self.stopping = snapshot.isStopping
                 self.pendingPermission = snapshot.pendingPermission
+                self.usage = snapshot.usage
+                self.pendingBudgetPause = snapshot.pendingBudgetPause
                 self.status = self.localizedStatus(snapshot.statusText)
                 if snapshot.isBusy && !wasBusy {
                     self.turnStartedAt = Date()
@@ -379,6 +383,40 @@ final class ChatWindowModel: ObservableObject {
             await MainActor.run {
                 self.mcpBridge?.stop()
                 self.mcpBridge = nil
+            }
+        }
+        // Background read-only recurring task loop (every 60s + wake catch-up).
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { await self?.runScheduledReadOnlyTick() }
+        }
+        Task.detached(priority: .utility) { [weak self] in
+            while !Task.isCancelled {
+                await self?.runScheduledReadOnlyTick()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+
+    private func runScheduledReadOnlyTick() async {
+        let executor = actionExecutor
+        let results = await RecurringTaskScheduler.shared.tick { schedule, allowedClasses in
+            guard allowedClasses.isSubset(of: [.compute, .backgroundRead]) else {
+                return .refusedNonReadOnly
+            }
+            guard let executor else {
+                return .skippedPaused
+            }
+            let res = await executor.executeTool(name: "list_scoped_windows", arguments: [:])
+            if res.isError { return .failed }
+            return .completed
+        }
+        for entry in results where entry.outcome == .completed {
+            await MainActor.run {
+                self.status = "Scheduled task completed: \(entry.scheduleName)"
             }
         }
         _ = await approvalGate.addObserver { [weak self] request in
@@ -465,7 +503,7 @@ final class ChatWindowModel: ObservableObject {
     }
 
     var canSubmit: Bool {
-        !busy && !stopping && pendingApproval == nil &&
+        !stopping && pendingApproval == nil &&
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -725,6 +763,14 @@ final class ChatWindowModel: ObservableObject {
         dismissedLastResult = false
         let ws = workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser
 
+        // Steer the running task when the user sends a follow-up mid-turn.
+        if busy {
+            Task {
+                _ = try? await coordinator.steer(prompt: prompt)
+            }
+            return
+        }
+
         // 0ms explicit memory command ("remember that ..." / "nhớ rằng ..." / "forget that").
         if let memoryCmd = LocalInstantCommandRouter.matchMemoryCommand(prompt) {
             handleExplicitMemoryCommand(memoryCmd, prompt: prompt)
@@ -969,6 +1015,14 @@ final class ChatWindowModel: ObservableObject {
                 self.status = Localizer.string("status.completed")
             }
         }
+    }
+
+    func continueAfterBudgetPause() {
+        Task { await coordinator.continueAfterBudgetPause() }
+    }
+
+    func stopAfterBudgetPause() {
+        Task { await coordinator.stopAfterBudgetPause() }
     }
 
     func decideMacApproval(approve: Bool) {
@@ -1548,6 +1602,31 @@ struct ChatWindow: View {
                     .padding(.bottom, 6)
                 }
 
+                if let pause = model.pendingBudgetPause {
+                    HStack(spacing: 8) {
+                        Image(systemName: "gauge.with.dots.needle.67percent")
+                            .foregroundStyle(FJTheme.statusWarning)
+                        Text(pause.reason)
+                            .font(.system(size: 12))
+                            .foregroundStyle(FJTheme.textPrimary)
+                        Spacer()
+                        Button(Localizer.string("action.stop")) { model.stopAfterBudgetPause() }
+                            .buttonStyle(FJSecondaryButtonStyle())
+                        Button(Localizer.string("action.continue")) { model.continueAfterBudgetPause() }
+                            .buttonStyle(FJPrimaryButtonStyle())
+                    }
+                    .padding(10)
+                    .background(FJTheme.statusWarningBg.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 6)
+                } else if let warning = model.usage.activeWarning {
+                    Text(warning)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(FJTheme.statusWarning)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 4)
+                }
+
                 if let approval = model.pendingApproval {
                     macApprovalCard(approval, compact: false)
                         .padding(.horizontal, 20)
@@ -1625,6 +1704,9 @@ struct ChatWindow: View {
                 VoiceMicButton(voice: voice)
 
                 if model.busy || model.stopping {
+                    if hasDraftText && !model.stopping {
+                        sendIconButton
+                    }
                     stopIconButton
                 } else {
                     sendIconButton
@@ -1758,6 +1840,9 @@ struct ChatWindow: View {
                 if let wName = req.workerName, !wName.isEmpty {
                     FJStatusBadge(text: wName, tone: .live)
                 }
+                if let cat = req.irreversibleCategory {
+                    FJStatusBadge(text: cat.rawValue.replacingOccurrences(of: "_", with: " ").capitalized, tone: .error)
+                }
                 if req.queuedCount > 0 {
                     FJStatusBadge(text: Localizer.format("parallel.approval.queued_more", req.queuedCount), tone: .neutral)
                 }
@@ -1814,10 +1899,23 @@ struct ChatWindow: View {
                 .buttonStyle(FJSecondaryButtonStyle())
                 .keyboardShortcut(.cancelAction)
                 // Intentionally NO Return / .defaultAction shortcut: Return MUST never approve a Mac action.
-                Button(Localizer.string("action.approve_once")) {
-                    model.decideMacApproval(approve: true)
+                if req.countdownSeconds > 0 {
+                    TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                        let shownAt = req.expiry.addingTimeInterval(-30)
+                        let unlockAt = shownAt.addingTimeInterval(req.countdownSeconds)
+                        let waitLeft = max(0, Int(ceil(unlockAt.timeIntervalSince(ctx.date))))
+                        Button(waitLeft > 0 ? "\(Localizer.string("action.approve_once")) (\(waitLeft)s)" : Localizer.string("action.approve_once")) {
+                            model.decideMacApproval(approve: true)
+                        }
+                        .buttonStyle(FJPrimaryButtonStyle())
+                        .disabled(waitLeft > 0)
+                    }
+                } else {
+                    Button(Localizer.string("action.approve_once")) {
+                        model.decideMacApproval(approve: true)
+                    }
+                    .buttonStyle(FJPrimaryButtonStyle())
                 }
-                .buttonStyle(FJPrimaryButtonStyle())
             }
         }
         .padding(16)

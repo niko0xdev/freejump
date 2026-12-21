@@ -328,6 +328,7 @@ public protocol AgentBackend: Actor {
     func probe() async -> AgentProbeResult
     func start(session: AgentSessionConfig) async throws
     func send(turn: AgentTurnRequest) async throws
+    func steer(instruction: String) async throws -> Bool
     func respondToPermission(requestID: String, allow: Bool) async throws
     func cancel() async
 }
@@ -335,6 +336,12 @@ public protocol AgentBackend: Actor {
 public extension AgentBackend {
     nonisolated var presenceBackend: AgentPresenceBackend {
         AgentPresenceBackend(agentKind: kind)
+    }
+
+    /// Default steering returns `false`, signalling `TurnCoordinator` to cancel and restart cleanly
+    /// with the combined instruction context.
+    func steer(instruction: String) async throws -> Bool {
+        false
     }
 }
 

@@ -52,6 +52,12 @@ public enum MacGUIError: String, Error, Equatable, Sendable {
     case invalidKeyCombo = "invalid_key_combo"
 }
 
+public enum ActionExecutionPath: String, Codable, Equatable, Sendable {
+    case backgroundAX = "background_ax"
+    case backgroundPIDEvent = "background_pid_event"
+    case foreground
+}
+
 public protocol MacGUIDriver: AnyObject, Sendable {
     var isAccessibilityTrusted: Bool { get }
     var isScreenCaptureGranted: Bool { get }
@@ -81,6 +87,8 @@ public protocol MacGUIDriver: AnyObject, Sendable {
     func cursorLocation() -> (x: Double, y: Double)?
     func focusedElementSummary() -> String?
     func openWindowSummaries(limit: Int) -> [String]
+    func backgroundTypeText(pid: pid_t, text: String, submit: Bool) -> VerifiedActionOutcome?
+    func backgroundPressKey(pid: pid_t, combo: String) -> VerifiedActionOutcome?
 }
 
 public extension MacGUIDriver {
@@ -124,6 +132,8 @@ public extension MacGUIDriver {
     func cursorLocation() -> (x: Double, y: Double)? { nil }
     func focusedElementSummary() -> String? { nil }
     func openWindowSummaries(limit: Int = 6) -> [String] { [] }
+    func backgroundTypeText(pid: pid_t, text: String, submit: Bool) -> VerifiedActionOutcome? { nil }
+    func backgroundPressKey(pid: pid_t, combo: String) -> VerifiedActionOutcome? { nil }
 }
 
 /// Native macOS GUI driver using NSWorkspace, ScreenCaptureKit, and CGEvent.
@@ -618,7 +628,15 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             )
             // Mask visible AXSecureTextField areas so password characters/dots never leave this Mac.
             let secureRects = Self.visibleSecureFieldRects(isTrusted: isAccessibilityTrusted)
-            let cgImage = SecureFieldMasker.redact(cgImage: rawImage, secureRectsGlobal: secureRects, mapping: mapping)
+            let secureMasked = SecureFieldMasker.redact(cgImage: rawImage, secureRectsGlobal: secureRects, mapping: mapping)
+            // Apply on-device Vision OCR privacy filter before JPEG encoding.
+            let privacyMode = UserDefaultsScreenPrivacyPreferences.shared.mode
+            let privacyResult = ScreenPrivacyFilter.shared.filter(
+                cgImage: secureMasked,
+                mode: privacyMode,
+                targetWindowRectNorm: nil
+            )
+            let cgImage = privacyResult.image
             let rep = NSBitmapImageRep(cgImage: cgImage)
             guard let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.62]) else {
                 return .failure(.captureFailed)
@@ -756,6 +774,101 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             enterUp.post(tap: .cghidEventTap)
         }
         return .verified(detail: "Typed \(text.count) characters\(submit ? " and pressed Return" : "").")
+    }
+
+    /// Posts Unicode keystrokes directly to `pid` without stealing keyboard focus or moving the cursor.
+    /// Returns `nil` when the target is blocked, untrusted, or unsuitable for per-process delivery so the caller falls back cleanly.
+    public func backgroundTypeText(pid: pid_t, text: String, submit: Bool) -> VerifiedActionOutcome? {
+        guard isAccessibilityTrusted, pid > 0 else { return nil }
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return nil }
+        let appName = app.localizedName ?? ""
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+            return .refused(reason: "Refused to type into blocked app: \(appName).")
+        }
+        guard let source = makeEventSource() else { return nil }
+
+        let utf16 = Array(text.utf16)
+        let chunkSize = 16
+        var offset = 0
+        while offset < utf16.count {
+            let end = min(offset + chunkSize, utf16.count)
+            var slice = Array(utf16[offset..<end])
+            guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else {
+                return nil
+            }
+            slice.withUnsafeMutableBufferPointer { buf in
+                down.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: buf.baseAddress)
+                up.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: buf.baseAddress)
+            }
+            InjectedInputTracker.tag(down)
+            InjectedInputTracker.tag(up)
+            down.postToPid(pid)
+            up.postToPid(pid)
+            offset = end
+            if offset < utf16.count {
+                usleep(2_000)
+            }
+        }
+
+        if submit {
+            usleep(12_000)
+            guard let enterDown = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true),
+                  let enterUp = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false) else {
+                return .uncertain(reason: "Posted background text to PID \(pid), but failed to post Return.")
+            }
+            InjectedInputTracker.tag(enterDown)
+            InjectedInputTracker.tag(enterUp)
+            enterDown.postToPid(pid)
+            enterUp.postToPid(pid)
+        }
+        return .verified(detail: "Posted \(text.count) characters in background to \(appName.isEmpty ? "PID \(pid)" : appName)\(submit ? " with Return" : "").")
+    }
+
+    /// Posts a validated key combo directly to `pid` without changing focus or warping the pointer.
+    public func backgroundPressKey(pid: pid_t, combo: String) -> VerifiedActionOutcome? {
+        guard isAccessibilityTrusted, pid > 0 else { return nil }
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return nil }
+        let appName = app.localizedName ?? ""
+        if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+            return .refused(reason: "Refused to send key combo to blocked app: \(appName).")
+        }
+        guard let normalized = try? MacToolContractValidator.validateKeyCombo(combo) else {
+            return .refused(reason: "Invalid key combo: \(combo).")
+        }
+        let parts = normalized.split(separator: "+").map(String.init)
+        guard let keyName = parts.last else { return nil }
+        let source = makeEventSource()
+        let keyCode: CGKeyCode
+        var flags = CGEventFlags()
+        if let mapped = Self.virtualKeyCodes[keyName] {
+            keyCode = mapped
+        } else if keyName.count == 1, let stroke = KeyboardLayoutResolver.shared.resolve(character: keyName, source: source) {
+            keyCode = stroke.keyCode
+            flags.insert(stroke.extraFlags)
+        } else {
+            return nil
+        }
+        for mod in parts.dropLast() {
+            switch mod {
+            case "cmd": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "opt": flags.insert(.maskAlternate)
+            case "ctrl": flags.insert(.maskControl)
+            default: break
+            }
+        }
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
+            return nil
+        }
+        down.flags = flags
+        up.flags = flags
+        InjectedInputTracker.tag(down)
+        InjectedInputTracker.tag(up)
+        down.postToPid(pid)
+        up.postToPid(pid)
+        return .verified(detail: "Posted key '\(normalized)' in background to \(appName.isEmpty ? "PID \(pid)" : appName).")
     }
 
     public func pressKey(combo: String) -> VerifiedActionOutcome {

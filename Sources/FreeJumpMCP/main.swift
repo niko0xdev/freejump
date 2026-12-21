@@ -75,7 +75,7 @@ struct FreeJumpMCPServer {
                     ],
                     "serverInfo": [
                         "name": "freejump-mcp",
-                        "version": "0.7.7"
+                        "version": "0.7.8"
                     ]
                 ]
             ]

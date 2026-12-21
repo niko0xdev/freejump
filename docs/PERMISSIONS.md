@@ -33,3 +33,14 @@ Even after Accessibility is granted:
 - **Honest verification**: After execution, FreeJump reads back AX state and reports `verified`, `refused`, or `uncertain` without auto-retrying.
 - **In-memory transcripts only**: Chat history is never written to disk and clears on **New chat** or quit. Short reusable tips, safe shortcuts, and user-stated facts are stored locally in `~/Library/Application Support/FreeJump/memory.sqlite` (`0600`, unencrypted at rest beyond FileVault) and can be inspected, exported, disabled, or erased in **Settings › Memory** (see [Memory & Privacy](MEMORY.md)).
 - **No global hotkey sniffing**: The `⌥ Space` hotkey uses macOS Carbon `RegisterEventHotKey`, requiring zero Input Monitoring permission.
+
+## macOS Compatibility & Privacy Indicators
+
+| macOS Version | Accessibility & Drag-Helper | Screen Recording & On-Device Privacy Filter | AppleScript / `osascript` | `safaridriver --mcp` |
+| --- | --- | --- | --- | --- |
+| **macOS 14 (Sonoma)** | Minimum target (`Package.swift`) | `ScreenCaptureKit` + on-device Vision OCR filter | Isolated subprocess with timeout | Optional (availability varies) |
+| **macOS 15 (Sequoia)** | Supported | `ScreenCaptureKit` + on-device Vision OCR filter | Isolated subprocess with timeout | Optional (availability varies) |
+| **macOS 26 (Tahoe)** | Pending real hardware verification | Pending real hardware verification | Pending real hardware verification | Pending real hardware verification |
+| **macOS 27.2 (Build 26B123)** | Verified locally on `FreeJumpFixture` | Verified locally (on-device Vision OCR, `ScreenPrivacyFilter`) | Verified locally (`osascript` `46 ms`, `NSAppleScript` `38 ms`, no 30 s stall) | Verified present (`Safari 1.0.0`, `17` MCP tools) |
+
+Note: Hosted GitHub Actions runners for macOS 26/27 are not currently available in this repository, and `macos-14` / `macos-15` jobs are currently blocked at start-up by GitHub account billing.

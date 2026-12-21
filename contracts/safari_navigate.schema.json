@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freejump.dev/contracts/safari_navigate.schema.json",
+  "title": "safari_navigate",
+  "description": "Navigates or manages tabs via Apple's Safari MCP server (safaridriver --mcp).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": ["navigate_to_url", "create_tab", "switch_tab", "close_tab"]
+    },
+    "url": { "type": "string", "maxLength": 2048 },
+    "tab_handle": { "type": "string", "maxLength": 128 }
+  },
+  "required": ["action"]
+}

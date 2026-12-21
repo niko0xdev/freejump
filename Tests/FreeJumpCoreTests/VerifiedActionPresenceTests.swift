@@ -3,6 +3,12 @@ import Foundation
 import Testing
 @testable import FreeJumpCore
 
+private final class PresenceFakeAPITierDriver: APITierDriver, @unchecked Sendable {
+    func runShortcut(name: String, input: String?) async -> Result<String, APITierError> { .success("ok") }
+    func runAppleScript(template: VettedAppleScriptTemplate, path: String?) async -> Result<String, APITierError> { .success("ok") }
+    func callSafariMCP(toolName: String, arguments: [String: Any]) async -> Result<String, APITierError> { .success("ok") }
+}
+
 private final class PresenceFakeWindowDriver: WindowScopeDriver, @unchecked Sendable {
     var isTrusted = true
     let winToken = UUID()
@@ -77,8 +83,8 @@ struct VerifiedActionPresenceTests {
         return (store, prefs)
     }
 
-    @Test("All 18 MacToolName tools emit expected phase sequences and never leak typed text")
-    func all18ToolsEmitPhases() async {
+    @Test("All 22 MacToolName tools emit expected phase sequences and never leak typed text")
+    func all22ToolsEmitPhases() async {
         let sink = RecordingAgentPresenceSink()
         let winDriver = PresenceFakeWindowDriver()
         let scope = WindowScopeManager(driver: winDriver)
@@ -91,6 +97,7 @@ struct VerifiedActionPresenceTests {
         let gen = GenBox()
         let (memStore, memPrefs) = makeIsolatedMemory()
 
+        let apiFake = PresenceFakeAPITierDriver()
         let executor = VerifiedActionExecutor(
             scope: scope,
             approvalGate: gate,
@@ -100,7 +107,8 @@ struct VerifiedActionPresenceTests {
             presenceSink: sink,
             backendProvider: { .claudeCode },
             memoryStore: memStore,
-            memoryPreferences: memPrefs
+            memoryPreferences: memPrefs,
+            apiTierDriver: apiFake
         )
 
         let sentinel = "SUPER_SECRET_SENTINEL_98765"
@@ -130,6 +138,10 @@ struct VerifiedActionPresenceTests {
             (.moveMouse, { ["x": 150, "y": 250] }, [.acting, .done]),
             (.memoryRemember, { ["scope": "app", "kind": "tip", "text": "Use Cmd+K for quick switch", "app": "Slack"] }, [.acting, .done]),
             (.spawnSubtask, { ["plan_json": #"{"subtasks":[{"id":"s1","title":"Check","instruction":"Read Slack","resourceClass":"background_read","assignedApps":["Slack"],"dependencies":[],"maxSteps":3,"timeoutSeconds":20,"backendHint":"fast_gui"}]}"#] }, [.thinking, .done]),
+            (.runShortcut, { ["name": "Morning Check"] }, []),
+            (.runAppleScript, { ["template_id": "mail_unread_count"] }, [.awaitingApproval, .failed]),
+            (.safariRead, { ["action": "list_tabs"] }, [.looking]),
+            (.safariNavigate, { ["action": "navigate_to_url", "url": "https://example.com"] }, []),
         ]
 
         // Ensure table covers EVERY case in MacToolName.
@@ -138,7 +150,21 @@ struct VerifiedActionPresenceTests {
         for (tool, makeArgs, expectedPhases) in cases {
             let args = makeArgs()
             sink.reset()
-            _ = await executor.executeTool(name: tool.rawValue, arguments: args)
+            if tool == .runAppleScript {
+                let denyTask = Task {
+                    for _ in 0..<20 {
+                        if let req = await gate.currentRequest() {
+                            _ = await gate.decide(requestID: req.id, expectedGeneration: req.generation, expectedCall: req.call, approve: false)
+                            return
+                        }
+                        try? await Task.sleep(for: .milliseconds(5))
+                    }
+                }
+                _ = await executor.executeTool(name: tool.rawValue, arguments: args)
+                await denyTask.value
+            } else {
+                _ = await executor.executeTool(name: tool.rawValue, arguments: args)
+            }
             let phases = sink.events.map(\.phase)
             #expect(phases == expectedPhases, "Tool \(tool.rawValue) emitted \(phases), expected \(expectedPhases)")
             for ev in sink.events {

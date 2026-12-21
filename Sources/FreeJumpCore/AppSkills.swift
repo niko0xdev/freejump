@@ -124,20 +124,51 @@ public enum BuiltInAppSkillRegistry {
         )
     ]
 
-    public static func skill(forAppName appName: String, bundleIdentifier: String? = nil) -> BuiltInAppSkill? {
-        if let bid = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !bid.isEmpty {
+    public static func skill(
+        forAppName appName: String,
+        bundleIdentifier: String? = nil,
+        userPacks: [AppSkillPack] = []
+    ) -> BuiltInAppSkill? {
+        let bid = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let cleaned = appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        // User packs with overrideBuiltIn == true take precedence over built-in skills.
+        if !userPacks.isEmpty {
+            if let overridePack = userPacks.first(where: { $0.overrideBuiltIn && packMatches($0, appName: cleaned, bundleID: bid) }) {
+                return overridePack.asBuiltInSkill()
+            }
+        }
+
+        if !bid.isEmpty {
             if let match = allSkills.first(where: { $0.bundleIdentifiers.contains(where: { $0.lowercased() == bid }) }) {
                 return match
             }
         }
-        let cleaned = appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !cleaned.isEmpty else { return nil }
-        if let exact = allSkills.first(where: {
-            $0.appName.lowercased() == cleaned || $0.aliases.contains(cleaned)
-        }) {
-            return exact
+        if !cleaned.isEmpty {
+            if let exact = allSkills.first(where: {
+                $0.appName.lowercased() == cleaned || $0.aliases.contains(cleaned)
+            }) {
+                return exact
+            }
+        }
+
+        // Fallback to non-override user packs for unlisted apps.
+        if !userPacks.isEmpty,
+           let userPack = userPacks.first(where: { packMatches($0, appName: cleaned, bundleID: bid) }) {
+            return userPack.asBuiltInSkill()
         }
         return nil
+    }
+
+    private static func packMatches(_ pack: AppSkillPack, appName: String, bundleID: String) -> Bool {
+        if !bundleID.isEmpty && pack.bundleIdentifiers.contains(where: { $0.lowercased() == bundleID }) {
+            return true
+        }
+        if !appName.isEmpty {
+            if pack.appName.lowercased() == appName { return true }
+            if pack.aliases.contains(where: { $0.lowercased() == appName }) { return true }
+        }
+        return false
     }
 }
 

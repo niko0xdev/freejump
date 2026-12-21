@@ -15,6 +15,8 @@ public struct MacApprovalRequest: Identifiable, Equatable, Sendable {
     public let workerName: String?
     public let isReadOnly: Bool
     public let queuedCount: Int
+    public let irreversibleCategory: IrreversibleActionCategory?
+    public let countdownSeconds: TimeInterval
 
     public init(
         id: UUID = UUID(),
@@ -30,7 +32,9 @@ public struct MacApprovalRequest: Identifiable, Equatable, Sendable {
         workerID: String? = nil,
         workerName: String? = nil,
         isReadOnly: Bool = false,
-        queuedCount: Int = 0
+        queuedCount: Int = 0,
+        irreversibleCategory: IrreversibleActionCategory? = nil,
+        countdownSeconds: TimeInterval = 0
     ) {
         self.id = id
         self.generation = generation
@@ -46,6 +50,8 @@ public struct MacApprovalRequest: Identifiable, Equatable, Sendable {
         self.workerName = workerName
         self.isReadOnly = isReadOnly
         self.queuedCount = queuedCount
+        self.irreversibleCategory = irreversibleCategory
+        self.countdownSeconds = max(0, countdownSeconds)
     }
 }
 
@@ -77,6 +83,8 @@ public actor ApprovalGate {
         let workerID: String?
         let workerName: String?
         let isReadOnly: Bool
+        let irreversibleCategory: IrreversibleActionCategory?
+        let countdownSeconds: TimeInterval
         let continuation: CheckedContinuation<MacApprovalDecision, Never>
         var shownExpiry: Date? = nil
         var timeoutTask: Task<Void, Never>? = nil
@@ -127,7 +135,9 @@ public actor ApprovalGate {
             workerID: entry.workerID,
             workerName: entry.workerName,
             isReadOnly: entry.isReadOnly,
-            queuedCount: queuedCount
+            queuedCount: queuedCount,
+            irreversibleCategory: entry.irreversibleCategory,
+            countdownSeconds: entry.countdownSeconds
         )
     }
 
@@ -165,7 +175,9 @@ public actor ApprovalGate {
         exactText: String? = nil,
         workerID: String? = nil,
         workerName: String? = nil,
-        isReadOnly: Bool = false
+        isReadOnly: Bool = false,
+        irreversibleCategory: IrreversibleActionCategory? = nil,
+        countdownSeconds: TimeInterval = 0
     ) async -> MacApprovalDecision {
         // Legacy single-agent callers (no workerID) replace an existing unowned active prompt
         // to preserve original single-session behaviour; worker-attributed calls queue FIFO.
@@ -193,6 +205,8 @@ public actor ApprovalGate {
                 workerID: workerID,
                 workerName: workerName,
                 isReadOnly: effectiveReadOnly,
+                irreversibleCategory: irreversibleCategory,
+                countdownSeconds: max(0, countdownSeconds),
                 continuation: continuation
             )
             queue.append(entry)

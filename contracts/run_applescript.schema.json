@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freejump.dev/contracts/run_applescript.schema.json",
+  "title": "run_applescript",
+  "description": "Executes a vetted AppleScript template ID with typed parameters. Arbitrary script text from the model is always refused.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "template_id": {
+      "type": "string",
+      "enum": [
+        "finder_open_path",
+        "finder_reveal_path",
+        "mail_unread_count",
+        "calendar_today_events",
+        "notes_list_titles",
+        "safari_front_tab_info"
+      ]
+    },
+    "path": { "type": "string", "maxLength": 1024 }
+  },
+  "required": ["template_id"]
+}

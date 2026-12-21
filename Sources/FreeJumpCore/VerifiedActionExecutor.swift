@@ -53,6 +53,8 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
     private let memoryBuilder: MemoryContextBuilder?
     private let memoryPreferences: (any MemoryPreferencesProvider)?
     private let discoveryHook: AppDiscoveryHook?
+    private let apiTierDriver: any APITierDriver
+    private let targetPIDProvider: (@Sendable () -> pid_t?)?
 
     public init(
         scope: WindowScopeManager,
@@ -73,7 +75,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         memoryGuard: MemoryWriteGuard? = nil,
         memoryBuilder: MemoryContextBuilder? = nil,
         memoryPreferences: (any MemoryPreferencesProvider)? = nil,
-        discoveryHook: AppDiscoveryHook? = nil
+        discoveryHook: AppDiscoveryHook? = nil,
+        apiTierDriver: any APITierDriver = LiveAPITierDriver.shared,
+        targetPIDProvider: (@Sendable () -> pid_t?)? = nil
     ) {
         self.scope = scope
         self.approvalGate = approvalGate
@@ -91,6 +95,8 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         self.onPlanProposed = onPlanProposed
         self.memoryStore = memoryStore
         self.memoryPreferences = memoryPreferences
+        self.apiTierDriver = apiTierDriver
+        self.targetPIDProvider = targetPIDProvider
         if let memoryStore {
             let prefs = memoryPreferences ?? UserDefaultsMemoryPreferences.shared
             self.memoryGuard = memoryGuard ?? MemoryWriteGuard(store: memoryStore, preferences: prefs)
@@ -203,8 +209,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         bundleIdentifier: String? = nil,
         isSecureField: Bool = false
     ) async -> MacApprovalDecision {
-        let autoAllowed = (await autoApproveSafeActionsProvider())
-            && !MacToolContractValidator.isSensitiveAction(call: call, elementLabel: elementLabel, dialogContext: dialogContext)
+        let classification = IrreversibleActionClassifier.classify(
+            call: call,
+            elementRole: elementRole,
+            elementLabel: elementLabel,
+            dialogTitle: dialogContext
+        )
+        let autoAllowed = (await autoApproveSafeActionsProvider()) && (classification == nil)
         if autoAllowed {
             guard await generationProvider() == startGen else {
                 return .invalidated
@@ -235,7 +246,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             exactText: exactText,
             workerID: workerID,
             workerName: workerName,
-            isReadOnly: !call.name.isMutating && call.name.resourceClass != .foreground
+            isReadOnly: !call.name.isMutating && call.name.resourceClass != .foreground,
+            irreversibleCategory: classification?.category,
+            countdownSeconds: classification?.countdownSeconds ?? 0
         )
         if decision != .approved {
             let reasonLabel: String
@@ -560,7 +573,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 bundleIdentifier: finalTarget.window.identity.bundleIdentifier,
                 isSecureField: finalTarget.node.isSecure
             )
-            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+            return (outcome.isError, [
+                "status": outcome.statusString,
+                "message": outcome.message,
+                "execution_path": ActionExecutionPath.backgroundAX.rawValue
+            ])
 
         case .setValue(let elementRef, let text):
             if let danger = MacToolContractValidator.containsDangerousShellText(text) {
@@ -655,7 +672,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 bundleIdentifier: finalTarget.window.identity.bundleIdentifier,
                 isSecureField: finalTarget.node.isSecure
             )
-            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+            return (outcome.isError, [
+                "status": outcome.statusString,
+                "message": outcome.message,
+                "execution_path": ActionExecutionPath.backgroundAX.rawValue
+            ])
 
         case .openApp(let appName):
             if WindowScopeManager.isBlockedApp(bundleIdentifier: nil, appName: appName) {
@@ -955,7 +976,19 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 appName: front.appName.isEmpty ? nil : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
-            let outcome = guiDriver.typeText(text, submit: submit)
+            let outcome: VerifiedActionOutcome
+            let execPath: ActionExecutionPath
+            let fallbackReason: String?
+            if let pid = targetPIDProvider?(),
+               let bgOutcome = guiDriver.backgroundTypeText(pid: pid, text: text, submit: submit) {
+                outcome = bgOutcome
+                execPath = .backgroundPIDEvent
+                fallbackReason = nil
+            } else {
+                outcome = guiDriver.typeText(text, submit: submit)
+                execPath = .foreground
+                fallbackReason = targetPIDProvider?() == nil ? "No background target PID available." : "Background PID event delivery unavailable for target."
+            }
             await emitPresence(
                 generation: startGen,
                 phase: outcome.isError ? .failed : .done,
@@ -965,8 +998,16 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 appName: front.appName.isEmpty ? nil : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
+            var payload: [String: Any] = [
+                "status": outcome.statusString,
+                "message": outcome.message,
+                "execution_path": execPath.rawValue
+            ]
+            if let fallbackReason {
+                payload["fallback_reason"] = fallbackReason
+            }
             return await attachDiscoveryHintIfNeeded(
-                to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
+                to: (outcome.isError, payload),
                 appName: front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
@@ -1085,7 +1126,19 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 appName: front.appName.isEmpty ? nil : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
-            let outcome = guiDriver.pressKey(combo: combo)
+            let outcome: VerifiedActionOutcome
+            let execPath: ActionExecutionPath
+            let fallbackReason: String?
+            if let pid = targetPIDProvider?(),
+               let bgOutcome = guiDriver.backgroundPressKey(pid: pid, combo: combo) {
+                outcome = bgOutcome
+                execPath = .backgroundPIDEvent
+                fallbackReason = nil
+            } else {
+                outcome = guiDriver.pressKey(combo: combo)
+                execPath = .foreground
+                fallbackReason = targetPIDProvider?() == nil ? "No background target PID available." : "Background PID event delivery unavailable for target."
+            }
             await emitPresence(
                 generation: startGen,
                 phase: outcome.isError ? .failed : .done,
@@ -1095,8 +1148,16 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 appName: front.appName.isEmpty ? nil : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
+            var payload: [String: Any] = [
+                "status": outcome.statusString,
+                "message": outcome.message,
+                "execution_path": execPath.rawValue
+            ]
+            if let fallbackReason {
+                payload["fallback_reason"] = fallbackReason
+            }
             return await attachDiscoveryHintIfNeeded(
-                to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
+                to: (outcome.isError, payload),
                 appName: front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
@@ -1501,6 +1562,117 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     "error": "invalid_plan_json",
                     "message": "Could not parse subtask plan JSON."
                 ])
+            }
+
+        case .runShortcut(let shortcutName, let input):
+            let startGen = await generationProvider()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: "Shortcuts",
+                windowTitle: shortcutName,
+                operationLabel: "Run Shortcut '\(shortcutName)'",
+                exactText: input,
+                presenceLabel: PresenceLabelSanitiser.label(actionVerb: "Shortcut", title: shortcutName),
+                toolKind: MacToolName.runShortcut.rawValue
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let res = await apiTierDriver.runShortcut(name: shortcutName, input: input)
+            switch res {
+            case .success(let output):
+                return (false, ["status": "verified", "tier": "api", "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "shortcut_failed", "message": "\(err)"])
+            }
+
+        case .runAppleScript(let templateID, let path):
+            let startGen = await generationProvider()
+            guard let template = VettedAppleScriptTemplate(rawValue: templateID) else {
+                return (true, ["status": "refused", "error": "invalid_template_id", "message": "Arbitrary AppleScript is refused; use a vetted template_id."])
+            }
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: "AppleScript",
+                windowTitle: template.rawValue,
+                operationLabel: "Run vetted script '\(template.rawValue)'",
+                exactText: path,
+                presenceLabel: PresenceLabelSanitiser.label(actionVerb: "Script", title: template.rawValue),
+                toolKind: MacToolName.runAppleScript.rawValue
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let res = await apiTierDriver.runAppleScript(template: template, path: path)
+            switch res {
+            case .success(let output):
+                return (false, ["status": "verified", "tier": "api", "template_id": template.rawValue, "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "applescript_failed", "message": "\(err)"])
+            }
+
+        case .safariRead(let action, let tabHandle):
+            let startGen = await generationProvider()
+            await emitPresence(
+                generation: startGen,
+                phase: .looking,
+                label: PresenceLabelSanitiser.label(actionVerb: "Safari", title: action),
+                toolKind: MacToolName.safariRead.rawValue,
+                appName: "Safari",
+                bundleIdentifier: "com.apple.Safari"
+            )
+            var args: [String: Any] = [:]
+            if let tabHandle { args["tab_handle"] = tabHandle }
+            let res = await apiTierDriver.callSafariMCP(toolName: action, arguments: args)
+            switch res {
+            case .success(let output):
+                return (false, ["status": "ok", "tier": "api", "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "safari_mcp_failed", "message": "\(err)"])
+            }
+
+        case .safariNavigate(let action, let url, let tabHandle):
+            let startGen = await generationProvider()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: "Safari",
+                windowTitle: url ?? tabHandle ?? action,
+                operationLabel: "Safari \(action)",
+                exactText: url,
+                presenceLabel: PresenceLabelSanitiser.label(actionVerb: "Safari", title: action),
+                toolKind: MacToolName.safariNavigate.rawValue,
+                bundleIdentifier: "com.apple.Safari"
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            var args: [String: Any] = [:]
+            if let url { args["url"] = url }
+            if let tabHandle {
+                if action == "switch_tab" || action == "close_tab" {
+                    args["handle"] = tabHandle
+                } else {
+                    args["tab_handle"] = tabHandle
+                }
+            }
+            let res = await apiTierDriver.callSafariMCP(toolName: action, arguments: args)
+            switch res {
+            case .success(let output):
+                return (false, ["status": "verified", "tier": "api", "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "safari_mcp_failed", "message": "\(err)"])
             }
         }
     }

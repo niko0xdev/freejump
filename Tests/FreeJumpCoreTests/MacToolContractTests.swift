@@ -4,7 +4,7 @@ import Testing
 
 @Suite("MacToolContract")
 struct MacToolContractTests {
-    @Test("Accepts valid calls for all 18 contract tools and pins ToolResourceClass")
+    @Test("Accepts valid calls for all 22 contract tools and pins ToolResourceClass")
     func acceptsValidCalls() throws {
         #expect(try MacToolContractValidator.validate(toolName: "list_scoped_windows", arguments: [:]) == .listScopedWindows)
         #expect(try MacToolContractValidator.validate(toolName: "read_window", arguments: ["window_ref": "win_abcd1234efgh"]) == .readWindow(windowRef: "win_abcd1234efgh"))
@@ -25,17 +25,25 @@ struct MacToolContractTests {
         #expect(try MacToolContractValidator.validate(toolName: "memory_remember", arguments: ["scope": "app", "kind": "tip", "text": "Use cmd+k", "app": "Slack"]) == .memoryRemember(scope: "app", kind: "tip", text: "Use cmd+k", app: "Slack"))
         let samplePlan = #"{"subtasks":[{"id":"s1","title":"Check","instruction":"Read Slack","resourceClass":"background_read","assignedApps":["Slack"],"dependencies":[],"maxSteps":3,"timeoutSeconds":20,"backendHint":"fast_gui"}]}"#
         #expect(try MacToolContractValidator.validate(toolName: "spawn_subtask", arguments: ["plan_json": samplePlan]) == .spawnSubtask(planJSON: samplePlan))
-        #expect(MacToolName.allCases.count == 18)
+        #expect(try MacToolContractValidator.validate(toolName: "run_shortcut", arguments: ["name": "Morning Check", "input": "ping"]) == .runShortcut(name: "Morning Check", input: "ping"))
+        #expect(try MacToolContractValidator.validate(toolName: "run_applescript", arguments: ["template_id": "mail_unread_count"]) == .runAppleScript(templateID: "mail_unread_count", path: nil))
+        #expect(try MacToolContractValidator.validate(toolName: "safari_read", arguments: ["action": "list_tabs"]) == .safariRead(action: "list_tabs", tabHandle: nil))
+        #expect(try MacToolContractValidator.validate(toolName: "safari_navigate", arguments: ["action": "navigate_to_url", "url": "https://example.com"]) == .safariNavigate(action: "navigate_to_url", url: "https://example.com", tabHandle: nil))
+        #expect(MacToolName.allCases.count == 22)
 
         let expectedClasses: [MacToolName: ToolResourceClass] = [
             .memoryRecall: .compute,
             .memoryRemember: .compute,
             .spawnSubtask: .compute,
+            .runShortcut: .compute,
             .listScopedWindows: .backgroundRead,
             .readWindow: .backgroundRead,
             .captureScreen: .backgroundRead,
+            .safariRead: .backgroundRead,
             .press: .backgroundWrite,
             .setValue: .backgroundWrite,
+            .runAppleScript: .backgroundWrite,
+            .safariNavigate: .backgroundWrite,
             .focusWindow: .foreground,
             .openApp: .foreground,
             .openURL: .foreground,
@@ -52,7 +60,7 @@ struct MacToolContractTests {
             #expect(tool.resourceClass == cls)
         }
         let defs = MacToolContractValidator.toolDefinitions()
-        #expect(defs.count == 18)
+        #expect(defs.count == 22)
         #expect(defs.allSatisfy { ($0["resource_class"] as? String)?.isEmpty == false })
     }
 
@@ -72,6 +80,24 @@ struct MacToolContractTests {
         }
         #expect(throws: MacToolContractError.forbiddenCharacters) {
             _ = try MacToolContractValidator.validate(toolName: "set_value", arguments: ["element_ref": "el_abcd1234efgh", "text": "safe\u{202E}evil"])
+        }
+        #expect(throws: MacToolContractError.unexpectedField) {
+            _ = try MacToolContractValidator.validate(toolName: "run_applescript", arguments: ["script": "do shell script \"id\""])
+        }
+        #expect(throws: MacToolContractError.invalidArguments) {
+            _ = try MacToolContractValidator.validate(toolName: "run_applescript", arguments: ["template_id": "raw_script"])
+        }
+        #expect(throws: MacToolContractError.missingRequiredField) {
+            _ = try MacToolContractValidator.validate(toolName: "run_applescript", arguments: ["template_id": "finder_open_path"])
+        }
+        #expect(throws: MacToolContractError.unexpectedField) {
+            _ = try MacToolContractValidator.validate(toolName: "run_shortcut", arguments: ["name": "Test", "shell": "ls"])
+        }
+        #expect(throws: MacToolContractError.missingRequiredField) {
+            _ = try MacToolContractValidator.validate(toolName: "safari_navigate", arguments: ["action": "navigate_to_url"])
+        }
+        #expect(throws: MacToolContractError.invalidArguments) {
+            _ = try MacToolContractValidator.validate(toolName: "safari_read", arguments: ["action": "evaluate_javascript"])
         }
         #expect(throws: MacToolContractError.forbiddenCharacters) {
             _ = try MacToolContractValidator.validate(toolName: "set_value", arguments: ["element_ref": "el_abcd1234efgh", "text": "a\u{0007}b"])

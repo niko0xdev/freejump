@@ -26,6 +26,10 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
     case memoryRecall = "memory_recall"
     case memoryRemember = "memory_remember"
     case spawnSubtask = "spawn_subtask"
+    case runShortcut = "run_shortcut"
+    case runAppleScript = "run_applescript"
+    case safariRead = "safari_read"
+    case safariNavigate = "safari_navigate"
 
     /// Compile-time exhaustive resource classification for the scheduler and ResourceBroker.
     /// - `compute`: no screen or window required.
@@ -34,11 +38,11 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
     /// - `foreground`: exclusive global GUI lease (pointer, keyboard, open_app, open_url, focus_window).
     public var resourceClass: ToolResourceClass {
         switch self {
-        case .memoryRecall, .memoryRemember, .spawnSubtask:
+        case .memoryRecall, .memoryRemember, .spawnSubtask, .runShortcut:
             return .compute
-        case .listScopedWindows, .readWindow, .captureScreen:
+        case .listScopedWindows, .readWindow, .captureScreen, .safariRead:
             return .backgroundRead
-        case .press, .setValue:
+        case .press, .setValue, .runAppleScript, .safariNavigate:
             return .backgroundWrite
         case .focusWindow, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse:
             return .foreground
@@ -47,9 +51,9 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
 
     public var isMutating: Bool {
         switch self {
-        case .listScopedWindows, .readWindow, .captureScreen, .memoryRecall, .spawnSubtask:
+        case .listScopedWindows, .readWindow, .captureScreen, .memoryRecall, .spawnSubtask, .safariRead:
             return false
-        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse, .memoryRemember:
+        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse, .memoryRemember, .runShortcut, .runAppleScript, .safariNavigate:
             return true
         }
     }
@@ -319,6 +323,56 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
                 ],
                 "required": ["plan_json"]
             ]
+        case .runShortcut:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "name": ["type": "string", "minLength": 1, "maxLength": 120],
+                    "input": ["type": "string", "maxLength": 2048]
+                ],
+                "required": ["name"]
+            ]
+        case .runAppleScript:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "template_id": [
+                        "type": "string",
+                        "enum": VettedAppleScriptTemplate.allCases.map(\.rawValue)
+                    ],
+                    "path": ["type": "string", "maxLength": 1024]
+                ],
+                "required": ["template_id"]
+            ]
+        case .safariRead:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "action": [
+                        "type": "string",
+                        "enum": ["list_tabs", "page_info", "get_page_content"]
+                    ],
+                    "tab_handle": ["type": "string", "maxLength": 128]
+                ],
+                "required": ["action"]
+            ]
+        case .safariNavigate:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "action": [
+                        "type": "string",
+                        "enum": ["navigate_to_url", "create_tab", "switch_tab", "close_tab"]
+                    ],
+                    "url": ["type": "string", "maxLength": 2048],
+                    "tab_handle": ["type": "string", "maxLength": 128]
+                ],
+                "required": ["action"]
+            ]
         }
     }
 
@@ -360,6 +414,14 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
             return "Save a short reusable UI shortcut or tip (scope: app saves immediately as agent-sourced, especially when nudged for a new app) or propose a global fact (scope: global requires explicit user approval). Never save secrets, passwords, or private message content."
         case .spawnSubtask:
             return "Propose a validated SubtaskPlan (up to 6 subtasks) to split work across parallel or dependency-ordered workers."
+        case .runShortcut:
+            return "Tier 1 API tool: run a named macOS Shortcut from the user's allow-list in Settings (preferred over GUI clicking)."
+        case .runAppleScript:
+            return "Tier 1 API tool: run a vetted AppleScript template ID with typed parameters. Arbitrary script text is always refused."
+        case .safariRead:
+            return "Tier 1 API tool: read tabs, page info, or extracted page content via Apple's Safari MCP server (safaridriver --mcp)."
+        case .safariNavigate:
+            return "Tier 1 API tool: navigate or manage tabs via Apple's Safari MCP server (safaridriver --mcp)."
         }
     }
 }
@@ -383,6 +445,10 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
     case memoryRecall(query: String, app: String?)
     case memoryRemember(scope: String, kind: String, text: String, app: String?)
     case spawnSubtask(planJSON: String)
+    case runShortcut(name: String, input: String?)
+    case runAppleScript(templateID: String, path: String?)
+    case safariRead(action: String, tabHandle: String?)
+    case safariNavigate(action: String, url: String?, tabHandle: String?)
 
     public var name: MacToolName {
         switch self {
@@ -404,6 +470,10 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .memoryRecall: return .memoryRecall
         case .memoryRemember: return .memoryRemember
         case .spawnSubtask: return .spawnSubtask
+        case .runShortcut: return .runShortcut
+        case .runAppleScript: return .runAppleScript
+        case .safariRead: return .safariRead
+        case .safariNavigate: return .safariNavigate
         }
     }
 
@@ -429,6 +499,10 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .memoryRecall(let query, let app): return "query=\(query)|app=\(app ?? "")"
         case .memoryRemember(let scope, let kind, let text, let app): return "scope=\(scope)|kind=\(kind)|text=\(text)|app=\(app ?? "")"
         case .spawnSubtask(let planJSON): return "plan_bytes=\(planJSON.utf8.count)"
+        case .runShortcut(let name, let input): return "shortcut=\(name)|input_bytes=\(input?.utf8.count ?? 0)"
+        case .runAppleScript(let tid, let path): return "template_id=\(tid)|path=\(path ?? "")"
+        case .safariRead(let action, let handle): return "safari_read=\(action)|tab=\(handle ?? "")"
+        case .safariNavigate(let action, let url, let handle): return "safari_nav=\(action)|url=\(url ?? "")|tab=\(handle ?? "")"
         }
     }
 }
@@ -825,53 +899,121 @@ public enum MacToolContractValidator {
                 throw MacToolContractError.forbiddenCharacters
             }
             return .spawnSubtask(planJSON: trimmed)
+
+        case .runShortcut:
+            let allowed = Set(["name", "input"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let rawName = arguments["name"] as? String else {
+                throw MacToolContractError.missingRequiredField
+            }
+            let cleanName = try validateAppName(rawName)
+            var input: String? = nil
+            if let rawInput = arguments["input"] {
+                guard let str = rawInput as? String else {
+                    throw MacToolContractError.invalidArguments
+                }
+                guard str.utf8.count <= 2048 else {
+                    throw MacToolContractError.textTooLong
+                }
+                guard !containsForbiddenScalar(str) else {
+                    throw MacToolContractError.forbiddenCharacters
+                }
+                input = str
+            }
+            return .runShortcut(name: cleanName, input: input)
+
+        case .runAppleScript:
+            let allowed = Set(["template_id", "path"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let rawTID = arguments["template_id"] as? String else {
+                throw MacToolContractError.missingRequiredField
+            }
+            guard let template = VettedAppleScriptTemplate(rawValue: rawTID) else {
+                throw MacToolContractError.invalidArguments
+            }
+            var path: String? = nil
+            if let rawPath = arguments["path"] {
+                guard let pathStr = rawPath as? String else {
+                    throw MacToolContractError.invalidArguments
+                }
+                let trimmed = pathStr.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, trimmed.utf8.count <= 1024, !containsForbiddenScalar(trimmed) else {
+                    throw MacToolContractError.invalidArguments
+                }
+                path = trimmed
+            }
+            if template.requiresPath && path == nil {
+                throw MacToolContractError.missingRequiredField
+            }
+            return .runAppleScript(templateID: template.rawValue, path: path)
+
+        case .safariRead:
+            let allowed = Set(["action", "tab_handle"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let action = arguments["action"] as? String,
+                  ["list_tabs", "page_info", "get_page_content"].contains(action) else {
+                throw MacToolContractError.invalidArguments
+            }
+            var tabHandle: String? = nil
+            if let rawHandle = arguments["tab_handle"] {
+                guard let h = rawHandle as? String, h.utf8.count <= 128, !containsForbiddenScalar(h) else {
+                    throw MacToolContractError.invalidArguments
+                }
+                tabHandle = h
+            }
+            return .safariRead(action: action, tabHandle: tabHandle)
+
+        case .safariNavigate:
+            let allowed = Set(["action", "url", "tab_handle"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let action = arguments["action"] as? String,
+                  ["navigate_to_url", "create_tab", "switch_tab", "close_tab"].contains(action) else {
+                throw MacToolContractError.invalidArguments
+            }
+            var url: String? = nil
+            if let rawURL = arguments["url"] {
+                guard let urlStr = rawURL as? String else {
+                    throw MacToolContractError.invalidArguments
+                }
+                url = try validateURLString(urlStr)
+            }
+            var tabHandle: String? = nil
+            if let rawHandle = arguments["tab_handle"] {
+                guard let h = rawHandle as? String, h.utf8.count <= 128, !containsForbiddenScalar(h) else {
+                    throw MacToolContractError.invalidArguments
+                }
+                tabHandle = h
+            }
+            if action == "navigate_to_url" && url == nil {
+                throw MacToolContractError.missingRequiredField
+            }
+            if (action == "switch_tab" || action == "close_tab") && tabHandle == nil {
+                throw MacToolContractError.missingRequiredField
+            }
+            return .safariNavigate(action: action, url: url, tabHandle: tabHandle)
         }
     }
 
     public static func isSensitiveAction(
         call: ValidatedMacToolCall,
+        elementRole: String? = nil,
         elementLabel: String? = nil,
         dialogContext: String? = nil
     ) -> Bool {
-        switch call {
-        case .pressKey(let combo):
-            let normalized = normalizeComboForSafety(combo)
-            if destructiveCombos.contains(normalized) {
-                return true
-            }
-        case .typeText(let text, let submit), .pasteText(let text, let submit):
-            if containsDangerousShellText(text) != nil {
-                return true
-            }
-            if submit && text.contains("\n") {
-                return true
-            }
-        case .setValue(_, let text):
-            if containsDangerousShellText(text) != nil {
-                return true
-            }
-        case .memoryRemember(let scope, _, _, _):
-            if scope == "global" {
-                return true
-            }
-        default:
-            break
-        }
-
-        let cleanedLabel = ElementTextHygiene.clean(elementLabel, maxLength: 200).lowercased()
-        if !cleanedLabel.isEmpty && matchesSensitiveKeyword(cleanedLabel) {
-            return true
-        }
-
-        let cleanedDialog = ElementTextHygiene.clean(dialogContext, maxLength: 240).lowercased()
-        if !cleanedDialog.isEmpty && matchesSensitiveKeyword(cleanedDialog) {
-            // Backing out of a risky dialog (Cancel / Close / Hủy / Đóng) stays safe.
-            if !cleanedLabel.isEmpty && backOutKeywords.contains(where: { cleanedLabel == $0 || cleanedLabel.contains($0) }) {
-                return false
-            }
-            return true
-        }
-        return false
+        IrreversibleActionClassifier.classify(
+            call: call,
+            elementRole: elementRole,
+            elementLabel: elementLabel,
+            dialogTitle: dialogContext
+        ) != nil
     }
 
     private static func matchesSensitiveKeyword(_ loweredText: String) -> Bool {

@@ -44,6 +44,7 @@ public struct MemoryGuardEvaluation: Equatable, Sendable {
 /// every memory write path.
 public final class MemoryWriteGuard: @unchecked Sendable {
     public static let maxTextLength = 140
+    public static let maxCustomInstructionLength = 600
     public static let maxAppNameLength = 120
 
     private let store: SharedMemoryStore
@@ -165,6 +166,11 @@ public final class MemoryWriteGuard: @unchecked Sendable {
             return MemoryGuardEvaluation(sanitizedText: "", appliedRedactions: [], rejectionReason: .emptyText)
         }
 
+        if kind == .customInstruction {
+            // Agents and automatic writers must never create user custom instructions via `evaluate`.
+            return MemoryGuardEvaluation(sanitizedText: "", appliedRedactions: [], rejectionReason: .unsupportedScope)
+        }
+
         if kind == .shortcut {
             guard let normalized = try? MacToolContractValidator.validateKeyCombo(cleaned) else {
                 return MemoryGuardEvaluation(sanitizedText: "", appliedRedactions: [], rejectionReason: .invalidShortcut)
@@ -284,6 +290,80 @@ public final class MemoryWriteGuard: @unchecked Sendable {
         do {
             let entry = try await store.updateEntryText(id: id, text: eval.sanitizedText, now: now)
             return .saved(entry)
+        } catch {
+            return .rejected(.emptyText)
+        }
+    }
+
+    /// Evaluates a user-authored custom instruction. Exempt from agent prompt-injection
+    /// and secret-declaration rules, but still strips control/bidi characters, rejects
+    /// blocked apps, and enforces the 600-character cap.
+    public static func evaluateCustomInstructionStatic(
+        scope: MemoryScope,
+        appName: String? = nil,
+        bundleIdentifier: String? = nil,
+        text: String
+    ) -> MemoryGuardEvaluation {
+        guard scope == .global || scope == .app else {
+            return MemoryGuardEvaluation(sanitizedText: "", appliedRedactions: [], rejectionReason: .unsupportedScope)
+        }
+        if scope == .app {
+            let candidateName = appName ?? ""
+            if WindowScopeManager.isBlockedApp(bundleIdentifier: bundleIdentifier, appName: candidateName) {
+                return MemoryGuardEvaluation(sanitizedText: "", appliedRedactions: [], rejectionReason: .blockedApp)
+            }
+            if candidateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                (bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                return MemoryGuardEvaluation(sanitizedText: "", appliedRedactions: [], rejectionReason: .emptyText)
+            }
+        }
+        let cleaned = stripControlAndBidi(text)
+        guard !cleaned.isEmpty else {
+            return MemoryGuardEvaluation(sanitizedText: "", appliedRedactions: [], rejectionReason: .emptyText)
+        }
+        guard cleaned.count <= maxCustomInstructionLength else {
+            return MemoryGuardEvaluation(sanitizedText: "", appliedRedactions: [], rejectionReason: .tooLong)
+        }
+        return MemoryGuardEvaluation(sanitizedText: cleaned, appliedRedactions: [], rejectionReason: nil)
+    }
+
+    /// Saves or updates a user-authored custom instruction (global or per-app).
+    public func saveCustomInstruction(
+        scope: MemoryScope,
+        appName: String? = nil,
+        bundleIdentifier: String? = nil,
+        text: String,
+        existingID: String? = nil,
+        now: Date = Date()
+    ) async -> MemoryWriteResult {
+        let eval = Self.evaluateCustomInstructionStatic(
+            scope: scope,
+            appName: appName,
+            bundleIdentifier: bundleIdentifier,
+            text: text
+        )
+        if let reason = eval.rejectionReason {
+            return .rejected(reason)
+        }
+        let cleanAppName = appName.map { String(Self.stripControlAndBidi($0).prefix(Self.maxAppNameLength)) }
+        do {
+            if let existingID {
+                let updated = try await store.updateEntryText(id: existingID, text: eval.sanitizedText, now: now)
+                return .saved(updated)
+            }
+            let outcome = try await store.insertOrDeduplicate(
+                scope: scope,
+                appName: cleanAppName,
+                bundleIdentifier: bundleIdentifier,
+                kind: .customInstruction,
+                text: eval.sanitizedText,
+                sourceBackend: "user",
+                source: .user,
+                status: .active,
+                pinned: true,
+                now: now
+            )
+            return outcome.isDuplicate ? .duplicate(outcome.entry) : .saved(outcome.entry)
         } catch {
             return .rejected(.emptyText)
         }

@@ -43,6 +43,18 @@ struct SettingsView: View {
     @AppStorage(AgentPresencePreferences.modeKey) private var presenceModeRaw: String = AgentPresenceMode.cursorAndHighlight.rawValue
     @AppStorage(AgentPresencePreferences.voiceOverKey) private var presenceVoiceOverEnabled: Bool = true
     @AppStorage(ParallelPreferences.enabledKey) private var parallelEnabled: Bool = false
+    @AppStorage(UserDefaultsActionSpeedPreferences.storageKey) private var actionSpeedRaw: String = ActionSpeed.balanced.rawValue
+    @AppStorage(UserDefaultsScreenPrivacyPreferences.storageKey) private var screenPrivacyRaw: String = ScreenPrivacyMode.sensitivePatterns.rawValue
+    @State private var budgetMaxRequests: Int = UserDefaultsUsageBudgetPreferences.shared.config.maxModelRequests
+    @State private var budgetMaxSteps: Int = UserDefaultsUsageBudgetPreferences.shared.config.maxSteps
+    @State private var budgetWarningPercent: Int = UserDefaultsUsageBudgetPreferences.shared.config.warningThresholdPercent
+    @State private var allowedShortcutsText: String = UserDefaultsShortcutAllowListPreferences.shared.allowedShortcuts.joined(separator: ", ")
+    @State private var schedulesGlobalPaused: Bool = false
+    @State private var scheduleList: [RecurringTaskSchedule] = []
+    @State private var newScheduleName: String = ""
+    @State private var newSchedulePrompt: String = ""
+    @State private var newScheduleHour: Int = 8
+    @State private var newScheduleMinute: Int = 30
     @AppStorage(ParallelPreferences.maxWorkersKey) private var parallelMaxWorkers: Int = 3
     @AppStorage(ParallelPreferences.autoRunReadOnlyKey) private var parallelAutoRunReadOnly: Bool = false
     @AppStorage(ParallelPreferences.minFreeMemoryMBKey) private var parallelMinFreeMemoryMB: Int = 1024
@@ -100,7 +112,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.7.7 · Apache-2.0")
+                Text("FreeJump 0.7.8 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -150,6 +162,11 @@ struct SettingsView: View {
                 Task { await model.refreshAgents() }
             }
             openAtLogin = (SMAppService.mainApp.status == .enabled)
+            Task {
+                let snap = await RecurringTaskScheduler.shared.snapshot()
+                schedulesGlobalPaused = snap.globalPaused
+                scheduleList = snap.schedules
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshPermissions()
@@ -806,6 +823,201 @@ struct SettingsView: View {
                 Text(Localizer.string("settings.parallel.serial_note"))
                     .font(.system(size: 11))
                     .foregroundStyle(FJTheme.textTertiary)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(Localizer.string("settings.speed.heading"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(FJTheme.textPrimary)
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Localizer.string("settings.speed.title"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(FJTheme.textPrimary)
+                        Text(Localizer.string("settings.speed.desc"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(FJTheme.textSecondary)
+                    }
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { ActionSpeed(rawValue: actionSpeedRaw) ?? .balanced },
+                        set: { newSpeed in
+                            actionSpeedRaw = newSpeed.rawValue
+                            UserDefaultsActionSpeedPreferences.shared.speed = newSpeed
+                        }
+                    )) {
+                        Text(Localizer.string("settings.speed.deliberate")).tag(ActionSpeed.deliberate)
+                        Text(Localizer.string("settings.speed.balanced")).tag(ActionSpeed.balanced)
+                        Text(Localizer.string("settings.speed.fast")).tag(ActionSpeed.fast)
+                    }
+                    .labelsHidden()
+                    .frame(width: 150)
+                }
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Localizer.string("settings.screen_privacy.title"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(FJTheme.textPrimary)
+                        Text(Localizer.string("settings.screen_privacy.desc"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(FJTheme.textSecondary)
+                    }
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { ScreenPrivacyMode(rawValue: screenPrivacyRaw) ?? .sensitivePatterns },
+                        set: { newMode in
+                            screenPrivacyRaw = newMode.rawValue
+                            UserDefaultsScreenPrivacyPreferences.shared.mode = newMode
+                        }
+                    )) {
+                        Text(Localizer.string("settings.screen_privacy.off")).tag(ScreenPrivacyMode.off)
+                        Text(Localizer.string("settings.screen_privacy.sensitive")).tag(ScreenPrivacyMode.sensitivePatterns)
+                        Text(Localizer.string("settings.screen_privacy.strict")).tag(ScreenPrivacyMode.strict)
+                    }
+                    .labelsHidden()
+                    .frame(width: 180)
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(Localizer.string("settings.budget.heading"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(FJTheme.textPrimary)
+                HStack {
+                    Text(Localizer.string("settings.budget.max_requests"))
+                        .font(.system(size: 12.5))
+                    Spacer()
+                    Stepper(value: $budgetMaxRequests, in: 0...200, step: 5) {
+                        Text(budgetMaxRequests == 0 ? Localizer.string("settings.budget.unlimited") : "\(budgetMaxRequests)")
+                            .font(.system(size: 12, design: .monospaced))
+                    }
+                    .onChange(of: budgetMaxRequests) { _, val in
+                        var cfg = UserDefaultsUsageBudgetPreferences.shared.config
+                        cfg.maxModelRequests = val
+                        UserDefaultsUsageBudgetPreferences.shared.config = cfg
+                    }
+                }
+                HStack {
+                    Text(Localizer.string("settings.budget.max_steps"))
+                        .font(.system(size: 12.5))
+                    Spacer()
+                    Stepper(value: $budgetMaxSteps, in: 0...100, step: 2) {
+                        Text(budgetMaxSteps == 0 ? Localizer.string("settings.budget.unlimited") : "\(budgetMaxSteps)")
+                            .font(.system(size: 12, design: .monospaced))
+                    }
+                    .onChange(of: budgetMaxSteps) { _, val in
+                        var cfg = UserDefaultsUsageBudgetPreferences.shared.config
+                        cfg.maxSteps = val
+                        UserDefaultsUsageBudgetPreferences.shared.config = cfg
+                    }
+                }
+                HStack {
+                    Text(Localizer.string("settings.budget.warning_percent"))
+                        .font(.system(size: 12.5))
+                    Spacer()
+                    Picker("", selection: $budgetWarningPercent) {
+                        Text("50%").tag(50)
+                        Text("75%").tag(75)
+                        Text("90%").tag(90)
+                    }
+                    .labelsHidden()
+                    .frame(width: 90)
+                    .onChange(of: budgetWarningPercent) { _, val in
+                        var cfg = UserDefaultsUsageBudgetPreferences.shared.config
+                        cfg.warningThresholdPercent = val
+                        UserDefaultsUsageBudgetPreferences.shared.config = cfg
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(Localizer.string("settings.shortcuts.heading"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(FJTheme.textPrimary)
+                Text(Localizer.string("settings.shortcuts.desc"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(FJTheme.textSecondary)
+                HStack {
+                    TextField(Localizer.string("settings.shortcuts.placeholder"), text: $allowedShortcutsText)
+                        .textFieldStyle(.roundedBorder)
+                    Button(Localizer.string("action.save")) {
+                        let list = allowedShortcutsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        UserDefaultsShortcutAllowListPreferences.shared.allowedShortcuts = list
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(Localizer.string("settings.schedules.heading"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                    Spacer()
+                    Toggle(Localizer.string("settings.schedules.pause_all"), isOn: Binding(
+                        get: { schedulesGlobalPaused },
+                        set: { paused in
+                            schedulesGlobalPaused = paused
+                            Task { await RecurringTaskScheduler.shared.setGlobalPaused(paused) }
+                        }
+                    ))
+                    .font(.system(size: 12))
+                }
+                Text(Localizer.string("settings.schedules.desc"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(FJTheme.textSecondary)
+                ForEach(scheduleList) { sched in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(sched.name)
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text(String(format: "%02d:%02d · %@", sched.hour, sched.minute, sched.prompt))
+                                .font(.system(size: 11))
+                                .foregroundStyle(FJTheme.textSecondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            Task {
+                                await RecurringTaskScheduler.shared.deleteSchedule(id: sched.id)
+                                scheduleList = await RecurringTaskScheduler.shared.snapshot().schedules
+                            }
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                HStack(spacing: 6) {
+                    TextField(Localizer.string("settings.schedules.name_placeholder"), text: $newScheduleName)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 130)
+                    TextField(Localizer.string("settings.schedules.prompt_placeholder"), text: $newSchedulePrompt)
+                        .textFieldStyle(.roundedBorder)
+                    Button(Localizer.string("settings.schedules.add_btn")) {
+                        let name = newScheduleName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let prompt = newSchedulePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !name.isEmpty, !prompt.isEmpty else { return }
+                        let item = RecurringTaskSchedule(name: name, prompt: prompt, hour: newScheduleHour, minute: newScheduleMinute)
+                        newScheduleName = ""
+                        newSchedulePrompt = ""
+                        Task {
+                            await RecurringTaskScheduler.shared.upsertSchedule(item, approveNow: true)
+                            scheduleList = await RecurringTaskScheduler.shared.snapshot().schedules
+                        }
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
             }
 
             Divider()

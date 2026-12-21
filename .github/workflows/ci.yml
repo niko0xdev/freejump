@@ -10,7 +10,15 @@ permissions:
 
 jobs:
   build-and-test:
-    runs-on: macos-15
+    # Supported matrix: macOS 14 (Sonoma) and macOS 15 (Sequoia) hosted runners.
+    # macOS 26/27 hosted GitHub Actions runners are not yet generally available here;
+    # macOS 27.2 Build 26B123 (arm64, Swift 6.4.2) is verified locally on each release.
+    # Note: GitHub Actions jobs may fail to start if repository billing is suspended.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,6 +33,9 @@ jobs:
 
       - name: Run unit tests
         run: swift test
+
+      - name: Run FreeJumpEval baseline check
+        run: swift run FreeJumpEval
 
       - name: Bundle FreeJump.app into temporary directory
         run: |

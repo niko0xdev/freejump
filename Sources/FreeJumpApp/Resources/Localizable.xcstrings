@@ -49,6 +49,23 @@
         }
       }
     },
+    "action.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thêm"
+          }
+        }
+      }
+    },
     "action.add_folder": {
       "localizations": {
         "en": {
@@ -189,6 +206,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Thu gọn"
+          }
+        }
+      }
+    },
+    "action.continue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiếp tục"
           }
         }
       }
@@ -501,6 +535,7 @@
       }
     },
     "action.save": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -565,6 +600,7 @@
       }
     },
     "action.stop": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1716,6 +1752,91 @@
         }
       }
     },
+    "memory.custom_app_placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App name"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên ứng dụng"
+          }
+        }
+      }
+    },
+    "memory.custom_rule_placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per-app preference (takes effect next turn)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quy tắc riêng cho app (áp dụng lượt sau)"
+          }
+        }
+      }
+    },
+    "memory.custom_save_global": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save instructions"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lưu hướng dẫn"
+          }
+        }
+      }
+    },
+    "memory.custom_saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom instructions saved."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã lưu hướng dẫn tùy chỉnh."
+          }
+        }
+      }
+    },
+    "memory.custom_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom Instructions (Global)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hướng dẫn tùy chỉnh (Toàn cục)"
+          }
+        }
+      }
+    },
     "memory.delete_a11y": {
       "localizations": {
         "en": {
@@ -2116,6 +2237,23 @@
         }
       }
     },
+    "memory.promote_skill": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Promote to skill"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đưa thành kỹ năng"
+          }
+        }
+      }
+    },
     "memory.reject_reason": {
       "localizations": {
         "en": {
@@ -2176,6 +2314,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ứng dụng đã gặp chưa có mẹo"
+          }
+        }
+      }
+    },
+    "memory.skill_import_btn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import pack"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập gói"
+          }
+        }
+      }
+    },
+    "memory.skill_imported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported skill pack for %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã nhập gói kỹ năng cho %@."
+          }
+        }
+      }
+    },
+    "memory.skill_promoted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Promoted %@ tips to a skill pack."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã chuyển mẹo của %@ thành gói kỹ năng."
+          }
+        }
+      }
+    },
+    "memory.skills_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No custom skill packs installed."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa cài gói kỹ năng tùy chỉnh nào."
+          }
+        }
+      }
+    },
+    "memory.skills_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skill Packs (JSON)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gói kỹ năng (JSON)"
           }
         }
       }
@@ -2496,6 +2719,198 @@
           "stringUnit": {
             "state": "translated",
             "value": "Đang chạy"
+          }
+        }
+      }
+    },
+    "parallel.approval.approve_batch": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve read-only batch"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duyệt nhóm chỉ đọc"
+          }
+        }
+      }
+    },
+    "parallel.approval.queued_more": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+%lld queued"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+%lld đang chờ"
+          }
+        }
+      }
+    },
+    "parallel.pill.agents_working": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld agents working"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld agent đang chạy"
+          }
+        }
+      }
+    },
+    "parallel.plan.approve": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approve plan"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chấp thuận"
+          }
+        }
+      }
+    },
+    "parallel.plan.read_only": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ đọc"
+          }
+        }
+      }
+    },
+    "parallel.plan.reject": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reject"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Từ chối"
+          }
+        }
+      }
+    },
+    "parallel.plan.remove_a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove subtask %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xoá tác vụ con %@"
+          }
+        }
+      }
+    },
+    "parallel.plan.requires_approval": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approval required"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cần xác nhận"
+          }
+        }
+      }
+    },
+    "parallel.plan.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proposed subtask plan"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kế hoạch tác vụ con đề xuất"
+          }
+        }
+      }
+    },
+    "parallel.workers.cancel_a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel worker %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Huỷ worker %@"
+          }
+        }
+      }
+    },
+    "parallel.workers.details": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show worker activity"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện hoạt động worker"
+          }
+        }
+      }
+    },
+    "parallel.workers.heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld workers"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld worker"
           }
         }
       }
@@ -2980,6 +3395,102 @@
         }
       }
     },
+    "presence.vo.acting": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump: %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump: %@."
+          }
+        }
+      }
+    },
+    "presence.vo.approval": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump needs approval: %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump cần xác nhận: %@."
+          }
+        }
+      }
+    },
+    "presence.vo.done": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump completed: %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump đã xong: %@."
+          }
+        }
+      }
+    },
+    "presence.vo.failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump stopped: %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump đã dừng: %@."
+          }
+        }
+      }
+    },
+    "presence.vo.looking": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump: %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump: %@."
+          }
+        }
+      }
+    },
+    "presence.vo.thinking": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump is thinking."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump đang suy nghĩ."
+          }
+        }
+      }
+    },
     "scope.blocked_note": {
       "localizations": {
         "en": {
@@ -3122,6 +3633,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "FreeJump chạy trực tiếp agent CLI đã cài bằng tài khoản và cấu hình sẵn có."
+          }
+        }
+      }
+    },
+    "settings.budget.heading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage Budget Limits"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giới hạn sử dụng"
+          }
+        }
+      }
+    },
+    "settings.budget.max_requests": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Max model requests per task"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Số lần gọi model tối đa / tác vụ"
+          }
+        }
+      }
+    },
+    "settings.budget.max_steps": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Max steps per task"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Số bước tối đa / tác vụ"
+          }
+        }
+      }
+    },
+    "settings.budget.unlimited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlimited"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không giới hạn"
+          }
+        }
+      }
+    },
+    "settings.budget.warning_percent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warning notice threshold"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ngưỡng cảnh báo"
           }
         }
       }
@@ -3622,6 +4218,118 @@
         }
       }
     },
+    "settings.parallel.auto_run_read_only": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-run read-only plans without asking"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tự động chạy kế hoạch chỉ đọc không cần hỏi"
+          }
+        }
+      }
+    },
+    "settings.parallel.enabled_desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow the main agent to propose splitting multi-app read tasks across parallel workers. Changes apply to the next plan."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cho phép agent chính đề xuất chia tác vụ đọc nhiều app cho các worker song song. Thay đổi áp dụng cho kế hoạch tiếp theo."
+          }
+        }
+      }
+    },
+    "settings.parallel.enabled_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable parallel sub-agents"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bật sub-agent song song"
+          }
+        }
+      }
+    },
+    "settings.parallel.heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parallel sub-agents"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sub-agent song song"
+          }
+        }
+      }
+    },
+    "settings.parallel.max_workers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Max parallel workers"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Số worker song song tối đa"
+          }
+        }
+      }
+    },
+    "settings.parallel.min_memory": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimum free memory guard"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ngưỡng RAM trống tối thiểu"
+          }
+        }
+      }
+    },
+    "settings.parallel.serial_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GUI actions that move the pointer or type still run one at a time through the exclusive foreground lease."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Các thao tác GUI di chuyển con trỏ hoặc gõ phím vẫn chạy tuần tự từng cái một qua khoá foreground độc quyền."
+          }
+        }
+      }
+    },
     "settings.permissions.mac_always_ask": {
       "localizations": {
         "en": {
@@ -3666,6 +4374,150 @@
           "stringUnit": {
             "state": "translated",
             "value": "Thư mục làm việc"
+          }
+        }
+      }
+    },
+    "settings.presence.accessibility_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump automatically respects macOS Reduce Motion and Increase Contrast. The overlay is click-through and excluded from screen captures."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump tự động tuân theo Giảm chuyển động và Tăng độ tương phản của macOS. Lớp phủ cho phép bấm xuyên qua và không xuất hiện trong ảnh chụp màn hình."
+          }
+        }
+      }
+    },
+    "settings.presence.heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent presence"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện diện của agent"
+          }
+        }
+      }
+    },
+    "settings.presence.mode_cursor_highlight": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cursor & highlight"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con trỏ & khung nổi bật"
+          }
+        }
+      }
+    },
+    "settings.presence.mode_desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show a virtual cursor and highlight around the component or window the agent is using."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiển thị con trỏ ảo và khung nổi bật quanh thành phần hoặc cửa sổ agent đang thao tác."
+          }
+        }
+      }
+    },
+    "settings.presence.mode_highlight": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Highlight only"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ khung nổi bật"
+          }
+        }
+      }
+    },
+    "settings.presence.mode_off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tắt"
+          }
+        }
+      }
+    },
+    "settings.presence.mode_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-screen indicator"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chỉ báo trên màn hình"
+          }
+        }
+      }
+    },
+    "settings.presence.voiceover_desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speak concise, rate-limited updates when the agent reads, acts, asks approval, or finishes."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đọc thông báo ngắn gọn, giới hạn tần suất khi agent đọc, thao tác, xin phép hoặc hoàn tất."
+          }
+        }
+      }
+    },
+    "settings.presence.voiceover_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VoiceOver announcements"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thông báo VoiceOver"
           }
         }
       }
@@ -3730,6 +4582,346 @@
           "stringUnit": {
             "state": "translated",
             "value": "HTTP thường chỉ được phép trên loopback (127.0.0.1, ::1, localhost)."
+          }
+        }
+      }
+    },
+    "settings.schedules.add_btn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thêm"
+          }
+        }
+      }
+    },
+    "settings.schedules.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheduled tasks run read-only tools only and skip automatically when locked or asleep."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác vụ định kỳ chỉ được dùng công cụ đọc và tự bỏ qua khi máy khóa hoặc ngủ."
+          }
+        }
+      }
+    },
+    "settings.schedules.heading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recurring Read-Only Tasks"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác vụ chỉ đọc định kỳ"
+          }
+        }
+      }
+    },
+    "settings.schedules.name_placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schedule name"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tên lịch"
+          }
+        }
+      }
+    },
+    "settings.schedules.pause_all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause all"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tạm dừng tất cả"
+          }
+        }
+      }
+    },
+    "settings.schedules.prompt_placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only prompt (e.g. Summarise Mail & Slack)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yêu cầu chỉ đọc (vd: Tóm tắt Mail & Slack)"
+          }
+        }
+      }
+    },
+    "settings.screen_privacy.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hides emails, phones, cards, IBANs, and API keys on-device before sending screenshots."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Che email, số điện thoại, thẻ, IBAN và API key cục bộ trước khi gửi ảnh chụp."
+          }
+        }
+      }
+    },
+    "settings.screen_privacy.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tắt"
+          }
+        }
+      }
+    },
+    "settings.screen_privacy.sensitive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sensitive patterns"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mẫu nhạy cảm"
+          }
+        }
+      }
+    },
+    "settings.screen_privacy.strict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strict"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nghiêm ngặt"
+          }
+        }
+      }
+    },
+    "settings.screen_privacy.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen privacy filter"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bộ lọc riêng tư màn hình"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comma-separated Shortcut names the agent may run via run_shortcut."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Danh sách tên Shortcut (phân cách bằng dấu phẩy) agent được phép chạy."
+          }
+        }
+      }
+    },
+    "settings.shortcuts.heading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowed Shortcuts (Tier 1 API)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcuts được phép (Tier 1 API)"
+          }
+        }
+      }
+    },
+    "settings.shortcuts.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g. Morning Check, Open Work"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vd: Morning Check, Mở Việc"
+          }
+        }
+      }
+    },
+    "settings.speed.balanced": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Balanced"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cân bằng"
+          }
+        }
+      }
+    },
+    "settings.speed.deliberate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deliberate"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chậm rãi"
+          }
+        }
+      }
+    },
+    "settings.speed.desc": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scales settle delays and virtual cursor glide time immediately."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Điều chỉnh độ trễ và tốc độ con trỏ ảo ngay lập tức."
+          }
+        }
+      }
+    },
+    "settings.speed.fast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhanh"
+          }
+        }
+      }
+    },
+    "settings.speed.heading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speed & Screen Privacy"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tốc độ & Quyền riêng tư màn hình"
+          }
+        }
+      }
+    },
+    "settings.speed.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Action speed"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tốc độ thao tác"
           }
         }
       }
@@ -5315,550 +6507,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "PHIÊN HIỆN TẠI"
-          }
-        }
-      }
-    },
-    "settings.presence.heading": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent presence"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hiện diện của agent"
-          }
-        }
-      }
-    },
-    "settings.presence.mode_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On-screen indicator"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chỉ báo trên màn hình"
-          }
-        }
-      }
-    },
-    "settings.presence.mode_desc": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show a virtual cursor and highlight around the component or window the agent is using."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hiển thị con trỏ ảo và khung nổi bật quanh thành phần hoặc cửa sổ agent đang thao tác."
-          }
-        }
-      }
-    },
-    "settings.presence.mode_off": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tắt"
-          }
-        }
-      }
-    },
-    "settings.presence.mode_highlight": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Highlight only"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chỉ khung nổi bật"
-          }
-        }
-      }
-    },
-    "settings.presence.mode_cursor_highlight": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cursor & highlight"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Con trỏ & khung nổi bật"
-          }
-        }
-      }
-    },
-    "settings.presence.voiceover_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "VoiceOver announcements"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thông báo VoiceOver"
-          }
-        }
-      }
-    },
-    "settings.presence.voiceover_desc": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Speak concise, rate-limited updates when the agent reads, acts, asks approval, or finishes."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Đọc thông báo ngắn gọn, giới hạn tần suất khi agent đọc, thao tác, xin phép hoặc hoàn tất."
-          }
-        }
-      }
-    },
-    "settings.presence.accessibility_note": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump automatically respects macOS Reduce Motion and Increase Contrast. The overlay is click-through and excluded from screen captures."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump tự động tuân theo Giảm chuyển động và Tăng độ tương phản của macOS. Lớp phủ cho phép bấm xuyên qua và không xuất hiện trong ảnh chụp màn hình."
-          }
-        }
-      }
-    },
-    "presence.vo.approval": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump needs approval: %@."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump cần xác nhận: %@."
-          }
-        }
-      }
-    },
-    "presence.vo.acting": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump: %@."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump: %@."
-          }
-        }
-      }
-    },
-    "presence.vo.looking": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump: %@."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump: %@."
-          }
-        }
-      }
-    },
-    "presence.vo.thinking": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump is thinking."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump đang suy nghĩ."
-          }
-        }
-      }
-    },
-    "presence.vo.done": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump completed: %@."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump đã xong: %@."
-          }
-        }
-      }
-    },
-    "presence.vo.failed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump stopped: %@."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FreeJump đã dừng: %@."
-          }
-        }
-      }
-    },
-    "settings.parallel.heading": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Parallel sub-agents"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sub-agent song song"
-          }
-        }
-      }
-    },
-    "settings.parallel.enabled_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enable parallel sub-agents"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bật sub-agent song song"
-          }
-        }
-      }
-    },
-    "settings.parallel.enabled_desc": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow the main agent to propose splitting multi-app read tasks across parallel workers. Changes apply to the next plan."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cho phép agent chính đề xuất chia tác vụ đọc nhiều app cho các worker song song. Thay đổi áp dụng cho kế hoạch tiếp theo."
-          }
-        }
-      }
-    },
-    "settings.parallel.max_workers": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Max parallel workers"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Số worker song song tối đa"
-          }
-        }
-      }
-    },
-    "settings.parallel.auto_run_read_only": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto-run read-only plans without asking"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tự động chạy kế hoạch chỉ đọc không cần hỏi"
-          }
-        }
-      }
-    },
-    "settings.parallel.min_memory": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Minimum free memory guard"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ngưỡng RAM trống tối thiểu"
-          }
-        }
-      }
-    },
-    "settings.parallel.serial_note": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GUI actions that move the pointer or type still run one at a time through the exclusive foreground lease."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Các thao tác GUI di chuyển con trỏ hoặc gõ phím vẫn chạy tuần tự từng cái một qua khoá foreground độc quyền."
-          }
-        }
-      }
-    },
-    "parallel.plan.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Proposed subtask plan"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kế hoạch tác vụ con đề xuất"
-          }
-        }
-      }
-    },
-    "parallel.plan.read_only": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read-only"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chỉ đọc"
-          }
-        }
-      }
-    },
-    "parallel.plan.requires_approval": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approval required"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cần xác nhận"
-          }
-        }
-      }
-    },
-    "parallel.plan.approve": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approve plan"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chấp thuận"
-          }
-        }
-      }
-    },
-    "parallel.plan.reject": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reject"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Từ chối"
-          }
-        }
-      }
-    },
-    "parallel.plan.remove_a11y": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove subtask %@"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Xoá tác vụ con %@"
-          }
-        }
-      }
-    },
-    "parallel.workers.heading": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld workers"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld worker"
-          }
-        }
-      }
-    },
-    "parallel.workers.cancel_a11y": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cancel worker %@"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Huỷ worker %@"
-          }
-        }
-      }
-    },
-    "parallel.workers.details": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show worker activity"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hiện hoạt động worker"
-          }
-        }
-      }
-    },
-    "parallel.pill.agents_working": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld agents working"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld agent đang chạy"
-          }
-        }
-      }
-    },
-    "parallel.approval.queued_more": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "+%lld queued"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "+%lld đang chờ"
-          }
-        }
-      }
-    },
-    "parallel.approval.approve_batch": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approve read-only batch"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Duyệt nhóm chỉ đọc"
           }
         }
       }

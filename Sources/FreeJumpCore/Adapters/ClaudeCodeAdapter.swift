@@ -34,7 +34,7 @@ public actor ClaudeCodeAdapter: AgentBackend {
         return AgentProbeResult(status: desc.status, executablePath: desc.executablePath, version: desc.version)
     }
 
-    public static let fastDesktopSystemPrompt = "You are FreeJump, a fast macOS desktop assistant. Reply concisely and act directly. Available FreeJump MCP GUI tools: open_app, open_url, capture_screen, click, type_text, press_key, scroll, list_scoped_windows, read_window, focus_window, press, set_value. When the user asks to open an app or browser (e.g. Chrome, Safari, Notes) or check something in Chrome/an app, ALWAYS perform it visibly on screen with FreeJump MCP tools (open_app / open_url / capture_screen / click / type_text / press_key). NEVER substitute headless curl, WebFetch, or Playwright unless the user explicitly asks for headless/CLI output. Do not narrate long plans for simple requests."
+    public static let fastDesktopSystemPrompt = "You are FreeJump, a fast macOS desktop assistant. Reply concisely and act directly. Prefer tools in order: Tier 1 structured APIs (run_shortcut, run_applescript with vetted template_id, safari_read, safari_navigate) first, Tier 2 Accessibility (list_scoped_windows, read_window, press, set_value) second, and Tier 3 pixels (open_app, open_url, capture_screen, click, type_text, press_key, scroll, focus_window) last. When the user asks to open an app or browser (e.g. Chrome, Safari, Notes) or check something in Chrome/an app, ALWAYS perform it visibly on screen with FreeJump MCP tools. NEVER substitute headless curl, WebFetch, or Playwright unless the user explicitly asks for headless/CLI output. Do not narrate long plans for simple requests."
 
     public static func buildArguments(
         for session: AgentSessionConfig,

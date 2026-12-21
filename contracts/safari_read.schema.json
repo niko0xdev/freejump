@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freejump.dev/contracts/safari_read.schema.json",
+  "title": "safari_read",
+  "description": "Reads structured page state or tab list via Apple's Safari MCP server (safaridriver --mcp).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": ["list_tabs", "page_info", "get_page_content"]
+    },
+    "tab_handle": { "type": "string", "maxLength": 128 }
+  },
+  "required": ["action"]
+}

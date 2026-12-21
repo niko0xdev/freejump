@@ -3,6 +3,24 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.8] - 2026-12-21
+
+December 2026 desktop-agent roadmap features (`#83`–`#93`) plus macOS `14`/`26`/`27` compatibility matrix and CI updates (`#94`): action speed setting, EN/VI irreversible-action guard with countdown, custom instructions, extensible JSON skill packs, on-device Vision screen privacy filter, usage budget meter and pauses, mid-task steering, background AX/PID execution path, API-first tool tiers (`22` MCP tools), recurring read-only tasks, and the `FreeJumpEval` benchmark/safety suite.
+
+### Added
+- **Action Speed Setting (`ActionSpeed`, `#91`)**: `Deliberate` (`1.75×`, `0.30 s`), `Balanced` (`1.0×`, `0.18 s` default), and `Fast` (`0.55×`, `0.095 s`) controlling settle delays and virtual cursor glide speed immediately without relaunch.
+- **Irreversible-Action Guard (`IrreversibleActionClassifier`, `#92`)**: Bilingual EN/VI classifier covering `send`, `delete`, `purchase`, `post`, `account_or_security`, and `shell_or_shortcut` with benign false-positive filtering, category badges, and a `3 s` visible countdown on confirmation cards even in Auto mode.
+- **Custom Instructions (`MemoryKind.customInstruction`, `MemoryWriteGuard`, `MemoryContextBuilder`, `#89`)**: User-written global and per-app rules (`600`-char cap, control/bidi stripped, exempt from agent write rules) injected FIRST across all 5 backends.
+- **Extensible Skill Packs (`AppSkillPack`, `AppSkillPackValidator`, `AppSkillPackStore`, `docs/SKILLS.md`, `#93`)**: Data-only JSON packs under `~/Library/Application Support/FreeJump/skills/`, validated against size, prompt-injection, secret, and executable markers, with Import/Export and `"Promote to skill"` in **Settings › Memory**.
+- **On-Device Screen Privacy Filter (`ScreenPrivacyFilter`, `#86`)**: Vision OCR redaction for emails, phones, card numbers, IBANs, JWTs, and API keys (`Off`, `Sensitive patterns` default, `Strict`) with frame-fingerprint caching and zero OCR logging, applied to Fast GUI and `capture_screen` before JPEG encoding.
+- **Task Usage Meter & Budget Limits (`UsageBudget`, `UsageTracker`, `#90`)**: Tracks token totals, model requests, steps, and optional cost caps per task/session with non-blocking threshold warnings and single Continue/Stop pauses (`FastGUIBackend` SSE usage parsing + CLI adapters).
+- **Mid-Task Steering (`AgentBackend.steer`, `TurnCoordinator.steer`, `#85`)**: Keeps composer active while running; Fast GUI injects steering updates first in the next step prompt, while CLI adapters cleanly cancel and restart with combined context preserving single-terminal-event and generation-fencing guarantees.
+- **Background GUI Actions (`ActionExecutionPath`, `CGEvent.postToPid`, `#83`)**: Attempts `background_ax` and `background_pid_event` before foreground fallback and reports `execution_path` and `fallback_reason` honestly.
+- **API-First Tool Tiers (`APITierExecutor`, `22` MCP tools, `#84`)**: Adds `run_shortcut` (allow-listed Shortcuts), `run_applescript` (vetted `template_id` only; arbitrary script text refused), `safari_read`, and `safari_navigate` (`safaridriver --mcp`), with schemas in `contracts/`.
+- **Recurring Read-Only Tasks (`RecurringTaskScheduler`, `#87`)**: Schedule read-only briefs (`compute` + `background_read` only), DST/wake catch-up, locked/asleep skip, edit re-approval, global pause switch, and content-free audit log.
+- **Public Eval Suite (`FreeJumpEval`, `#88`)**: Single-command `15`-task + `10`-injection benchmark writing JSON and Markdown reports (`docs/eval/baseline-v0.7.8.{json,md}`).
+- **Compatibility Matrix & CI (`.github/workflows/ci.yml`, `#94`)**: Added `macos-14` / `macos-15` matrix and documented macOS `14`/`26`/`27` verification status.
+
 ## [0.7.7] - 2026-12-21
 
 Skydive-style voice microphone button on the floating composer pill, upgraded 4-state live waveform/spinner button across both surfaces, frosted floating voice status pill, Escape/button cancellation, and updated EN/VI localisation and unit tests.

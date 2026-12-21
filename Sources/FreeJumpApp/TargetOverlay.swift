@@ -374,7 +374,12 @@ final class TargetOverlayController {
                 }
                 .opacity(cursor.dimmed ? 0.55 : 1.0)
                 .offset(x: cursor.point.x, y: cursor.point.y)
-                .animation(reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.18), value: cursor.point)
+                .animation(
+                    reduceMotion
+                        ? .easeInOut(duration: 0.12)
+                        : .easeInOut(duration: UserDefaultsActionSpeedPreferences.shared.speed.cursorGlideSeconds),
+                    value: cursor.point
+                )
             }
             .allowsHitTesting(false)
         }
