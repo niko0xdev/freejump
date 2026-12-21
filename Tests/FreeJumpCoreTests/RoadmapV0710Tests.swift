@@ -223,7 +223,7 @@ struct RoadmapV0710Tests {
         let pack = WorkflowToSkillPackConverter.convert(name: "Notes Search", steps: steps)
         #expect(!pack.playbook.contains("private-note-query"))
         #expect(pack.playbook.contains("{{input_1}}"))
-        try AppSkillPackValidator.validate(pack)
+        _ = try AppSkillPackValidator.validate(pack)
     }
 
     @Test("ActionAuditLog stores sanitized metadata only & never persists raw typed text")

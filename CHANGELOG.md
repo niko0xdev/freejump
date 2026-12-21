@@ -5,7 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.7.12] - 2026-12-21
 
-Open-source launch polish release: refreshed `v0.7.12` launch kit and Retina social preview banner, updated `README.md`, `SECURITY.md`, and GitHub issue/release templates, neutral Fast GUI provider placeholder, Swift 6.3 `@Sendable` warning fix in `AppleSpeechTranscriber`, and macOS `26.5.1` (`arm64`) Developer ID + Apple notarized release verification.
+Open-source launch polish release: refreshed `v0.7.12` launch kit and Retina social preview banner, updated `README.md`, `SECURITY.md`, and GitHub issue/release templates, neutral Fast GUI provider placeholder, Swift 6.3 `@Sendable` warning fix in `AppleSpeechTranscriber`, autonomous FJ agent loop (`#110`), and macOS `26.5.1` (`arm64`) Developer ID + Apple notarized release verification.
+
+### Added
+- **Autonomous FJ Agent Loop (`AgentTaskState`, `FastGUIBackend`, `FastGUICommandParser`, `AppSkills`, `AutonomousAgentTests`, `#110`)**: Added structured multi-step `plan` / `step_done` / `ask` task tracking with premature-done guard, `AgentTurnMemoryCompactor` for multi-turn context compaction, Tier-1 read/browser/AppleScript/memory commands (`windows`, `focus_window`, `read_window`, `applescript`, `safari_*`, `browser_*`, `recall`), self-recovery (full AX refresh, forced screenshot, primary-model escalation, auto-focus after background read), default `maxSteps = 24`, and Smart Auto + AX/Vision defaults for new installs.
 
 ### Changed
 - **Minimalist-modern UI/UX overhaul (`Sources/FreeJumpApp/`)**: New Cool-Slate + Electric Indigo/Cyan design system (`FJTheme`, `FJMotion`), hairline `0.5pt` borders, zero drop shadows, compact auto-sizing composer (floating pill `46pt` → `36pt`), flat `FJTextFieldStyle`, hover/press micro-interactions, animated running-pill border, sliding Settings tabs, and a redesigned virtual agent cursor (Bezier pointer, motion ribbon, click ripple, phase-aware collaborator pill) with corner-bracket HUD highlights.
