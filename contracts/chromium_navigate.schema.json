@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freejump.dev/contracts/chromium_navigate.schema.json",
+  "title": "chromium_navigate",
+  "description": "Tier 1 Chromium CDP navigation tool: navigates active tab to an http/https URL strictly over loopback.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "url": { "type": "string", "minLength": 1, "maxLength": 2048 },
+    "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+    "host": { "type": "string", "maxLength": 64 }
+  },
+  "required": ["url"]
+}

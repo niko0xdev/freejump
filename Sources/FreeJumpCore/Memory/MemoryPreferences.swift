@@ -6,6 +6,7 @@ public enum MemoryBackendID: String, CaseIterable, Codable, Identifiable, Sendab
     case codex = "codex"
     case openCode = "opencode"
     case pi = "pi"
+    case geminiCLI = "gemini-cli"
 
     public var id: Self { self }
 
@@ -16,6 +17,7 @@ public enum MemoryBackendID: String, CaseIterable, Codable, Identifiable, Sendab
         case .codex: return "Codex"
         case .openCode: return "OpenCode"
         case .pi: return "Pi"
+        case .geminiCLI: return "Gemini CLI"
         }
     }
 }

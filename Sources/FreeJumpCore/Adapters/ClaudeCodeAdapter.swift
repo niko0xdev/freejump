@@ -67,7 +67,7 @@ public actor ClaudeCodeAdapter: AgentBackend {
                 args += ["--model", session.profile.model]
             }
             switch session.profile.permissionMode {
-            case .readOnly:
+            case .readOnly, .dryRun:
                 args += [
                     "--tools", "Read,Glob,Grep",
                     "--permission-mode", "plan",
@@ -109,7 +109,7 @@ public actor ClaudeCodeAdapter: AgentBackend {
         }
 
         switch session.profile.permissionMode {
-        case .readOnly:
+        case .readOnly, .dryRun:
             args += ["--permission-mode", "plan", "--disallowedTools", "Edit,Write,MultiEdit,Bash"]
         case .ask:
             args += ["--permission-mode", "default"]

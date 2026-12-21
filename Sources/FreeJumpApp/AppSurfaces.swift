@@ -63,11 +63,31 @@ struct WindowDragArea: NSViewRepresentable {
     }
 }
 
-/// Registers the global `⌥ Space` panel hotkey without requiring Input Monitoring permission.
+/// Registers the customizable global summon hotkey (default `⌥ Space`) without requiring Input Monitoring permission.
 @MainActor
 final class GlobalHotKeyManager {
-    init(keyCode: UInt32 = UInt32(kVK_Space), modifiers: UInt32 = UInt32(optionKey), onTrigger: @escaping () -> Void) {
-        HotKeyCenter.shared.register(id: HotKeyID.openPanel, keyCode: keyCode, modifiers: modifiers, onPress: onTrigger)
+    private let onTrigger: () -> Void
+    private(set) var isRegistered: Bool = false
+
+    init(shortcut: TalkShortcut = SummonShortcutPreferences.shared.shortcut, onTrigger: @escaping () -> Void) {
+        self.onTrigger = onTrigger
+        self.isRegistered = HotKeyCenter.shared.register(
+            id: HotKeyID.openPanel,
+            keyCode: shortcut.keyCode,
+            modifiers: shortcut.modifiers,
+            onPress: onTrigger
+        )
+    }
+
+    @discardableResult
+    func reregister(shortcut: TalkShortcut) -> Bool {
+        self.isRegistered = HotKeyCenter.shared.register(
+            id: HotKeyID.openPanel,
+            keyCode: shortcut.keyCode,
+            modifiers: shortcut.modifiers,
+            onPress: onTrigger
+        )
+        return isRegistered
     }
 }
 

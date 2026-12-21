@@ -3,16 +3,23 @@ import Foundation
 public enum VettedAppleScriptTemplate: String, Codable, CaseIterable, Sendable {
     case finderOpenPath = "finder_open_path"
     case finderRevealPath = "finder_reveal_path"
+    case finderSelectedFiles = "finder_selected_files"
     case mailUnreadCount = "mail_unread_count"
+    case mailRecentMessages = "mail_recent_messages"
     case calendarTodayEvents = "calendar_today_events"
     case notesListTitles = "notes_list_titles"
+    case notesReadNote = "notes_read_note"
+    case remindersListOpen = "reminders_list_open"
     case safariFrontTabInfo = "safari_front_tab_info"
+    case chromeFrontTabInfo = "chrome_front_tab_info"
+    case systemAppearanceToggle = "system_appearance_toggle"
 
     public var isMutating: Bool {
         switch self {
-        case .finderOpenPath, .finderRevealPath:
+        case .finderOpenPath, .finderRevealPath, .systemAppearanceToggle:
             return true
-        case .mailUnreadCount, .calendarTodayEvents, .notesListTitles, .safariFrontTabInfo:
+        case .finderSelectedFiles, .mailUnreadCount, .mailRecentMessages, .calendarTodayEvents,
+             .notesListTitles, .notesReadNote, .remindersListOpen, .safariFrontTabInfo, .chromeFrontTabInfo:
             return false
         }
     }
@@ -21,7 +28,9 @@ public enum VettedAppleScriptTemplate: String, Codable, CaseIterable, Sendable {
         switch self {
         case .finderOpenPath, .finderRevealPath:
             return true
-        case .mailUnreadCount, .calendarTodayEvents, .notesListTitles, .safariFrontTabInfo:
+        case .finderSelectedFiles, .mailUnreadCount, .mailRecentMessages, .calendarTodayEvents,
+             .notesListTitles, .notesReadNote, .remindersListOpen, .safariFrontTabInfo,
+             .chromeFrontTabInfo, .systemAppearanceToggle:
             return false
         }
     }
@@ -39,8 +48,32 @@ public enum VettedAppleScriptTemplate: String, Codable, CaseIterable, Sendable {
                 throw APITierError.invalidParameter("A valid local path is required.")
             }
             return #"tell application "Finder" to reveal POSIX file "\#(Self.escapeAppleScript(clean))""#
+        case .finderSelectedFiles:
+            return #"""
+            tell application "Finder"
+                set sel to selection
+                set outLines to {}
+                repeat with i in sel
+                    set end of outLines to POSIX path of (i as alias)
+                end repeat
+                set AppleScript's text item delimiters to linefeed
+                return outLines as text
+            end tell
+            """#
         case .mailUnreadCount:
             return #"tell application "Mail" to return unread count of inbox"#
+        case .mailRecentMessages:
+            return #"""
+            tell application "Mail"
+                set outLines to {}
+                set msgs to messages 1 thru (min of {10, count of messages of inbox}) of inbox
+                repeat with m in msgs
+                    set end of outLines to ((sender of m) & " — " & (subject of m))
+                end repeat
+                set AppleScript's text item delimiters to linefeed
+                return outLines as text
+            end tell
+            """#
         case .calendarTodayEvents:
             return #"""
             set todayStart to current date
@@ -66,11 +99,53 @@ public enum VettedAppleScriptTemplate: String, Codable, CaseIterable, Sendable {
                 return titleList as text
             end tell
             """#
+        case .notesReadNote:
+            let query = (path ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty, query.count <= 200, !MacToolContractValidator.containsForbiddenScalar(query) else {
+                throw APITierError.invalidParameter("Pass the note title in 'path'.")
+            }
+            return #"""
+            tell application "Notes"
+                set matches to (every note whose name contains "\#(Self.escapeAppleScript(query))")
+                if (count of matches) is 0 then return "No matching note found"
+                return plaintext of item 1 of matches
+            end tell
+            """#
+        case .remindersListOpen:
+            return #"""
+            tell application "Reminders"
+                set outLines to {}
+                set itemsList to (reminders whose completed is false)
+                set cap to count of itemsList
+                if cap > 20 then set cap to 20
+                repeat with i from 1 to cap
+                    set end of outLines to (name of item i of itemsList)
+                end repeat
+                set AppleScript's text item delimiters to linefeed
+                return outLines as text
+            end tell
+            """#
         case .safariFrontTabInfo:
             return #"""
             tell application "Safari"
                 if (count of windows) is 0 then return "No open Safari window"
                 return (name of current tab of front window) & linefeed & (URL of current tab of front window)
+            end tell
+            """#
+        case .chromeFrontTabInfo:
+            return #"""
+            tell application "Google Chrome"
+                if (count of windows) is 0 then return "No open Chrome window"
+                return (title of active tab of front window) & linefeed & (URL of active tab of front window)
+            end tell
+            """#
+        case .systemAppearanceToggle:
+            return #"""
+            tell application "System Events"
+                tell appearance preferences
+                    set dark mode to not dark mode
+                    return "dark_mode=" & (dark mode as text)
+                end tell
             end tell
             """#
         }
@@ -211,7 +286,7 @@ public actor LiveAPITierDriver: APITierDriver {
             "params": [
                 "protocolVersion": "2024-11-05",
                 "capabilities": [String: Any](),
-                "clientInfo": ["name": "freejump", "version": "0.7.9"]
+                "clientInfo": ["name": "freejump", "version": "0.7.10"]
             ]
         ]
         let initializedMsg: [String: Any] = [

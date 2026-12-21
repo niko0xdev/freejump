@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freejump.dev/contracts/chromium_read.schema.json",
+  "title": "chromium_read",
+  "description": "Tier 1 Chromium CDP read tool: reads active tab title, URL, password-scrubbed DOM text, and discovered WebMCP tools strictly over loopback.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+    "host": { "type": "string", "maxLength": 64 }
+  },
+  "required": []
+}

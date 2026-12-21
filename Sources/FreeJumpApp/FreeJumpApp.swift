@@ -19,6 +19,22 @@ final class FreeJumpAppDelegate: NSObject, NSApplicationDelegate {
             self?.onLaunch?()
         }
     }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard let action = URLSchemeRouter.parse(url) else { continue }
+            switch action {
+            case .open:
+                NotificationCenter.default.post(name: .freeJumpExternalPrefill, object: nil, userInfo: ["prompt": "", "guideMode": false])
+            case .prefillAsk(let prompt):
+                NotificationCenter.default.post(name: .freeJumpExternalPrefill, object: nil, userInfo: ["prompt": prompt, "guideMode": false])
+            case .prefillGuide(let prompt):
+                NotificationCenter.default.post(name: .freeJumpExternalPrefill, object: nil, userInfo: ["prompt": prompt, "guideMode": true])
+            case .doctor:
+                NotificationCenter.default.post(name: .freeJumpExternalDoctor, object: nil)
+            }
+        }
+    }
 }
 
 @main
@@ -68,6 +84,14 @@ struct FreeJumpApp: App {
 
             Button(Localizer.string("action.doctor")) {
                 doctorWindow.show(model: model, permissionSetup: permissionSetup)
+            }
+
+            Button(Localizer.string(model.isRecordingWorkflow ? "workflow.stop_recording" : "workflow.start_recording")) {
+                model.toggleWorkflowRecording()
+            }
+
+            Button(Localizer.string("updates.menu_check")) {
+                Task { await model.checkForUpdatesInteractively() }
             }
 
             Divider()
@@ -130,6 +154,36 @@ final class LaunchCoordinator: ObservableObject {
                 )
             }
         }
+        NotificationCenter.default.addObserver(forName: .freeJumpSummonShortcutChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.hotKey?.reregister(shortcut: SummonShortcutPreferences.shared.shortcut)
+                model.writeReadinessSnapshot()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: .freeJumpExternalMCPChanged, object: nil, queue: .main) { [weak model] _ in
+            Task { @MainActor in
+                model?.syncExternalMCPServer()
+                model?.writeReadinessSnapshot()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: .freeJumpExternalPrefill, object: nil, queue: .main) { [weak model, weak floating, weak windows] note in
+            let prompt = (note.userInfo?["prompt"] as? String) ?? ""
+            let guide = (note.userInfo?["guideMode"] as? Bool) ?? false
+            Task { @MainActor in
+                guard let model, let floating, let windows else { return }
+                if guide { model.setDefaultPermissionMode(.readOnly) }
+                if !prompt.isEmpty { model.draft = prompt }
+                floating.show(model: model, expanded: windows, settings: settings, doctor: doctor, permissionSetup: permissionSetup)
+            }
+        }
+        NotificationCenter.default.addObserver(forName: .freeJumpExternalDoctor, object: nil, queue: .main) { [weak model] _ in
+            Task { @MainActor in
+                guard let model else { return }
+                doctor.show(model: model, permissionSetup: permissionSetup)
+            }
+        }
+        model.syncExternalMCPServer()
+        model.writeReadinessSnapshot()
         VoiceController.shared.attach(model: model) { [weak floating, weak windows] in
             guard let floating, let windows else { return }
             // Voice lands in the composer, so make sure one is on screen.
@@ -202,6 +256,16 @@ final class ChatWindowModel: ObservableObject {
     @Published var dismissedLastResult = false
     @Published var showMemoryFirstRunNotice = false
     @Published var lastMemoryConfirmation: (itemID: UUID, entryID: String)? = nil
+    @Published var attachments: [ComposerContextAttachment] = []
+    @Published var lockedAppTarget: String? = AppTrustPolicyStore.shared.lockedAppTarget
+    @Published var isRecordingWorkflow = false
+    @Published var recordedWorkflowSteps: [RecordedWorkflowStep] = []
+    @Published var showWorkflowReviewSheet = false
+    @Published var availableUpdate: AvailableRelease? = nil
+    @Published var updateStatusMessage: String? = nil
+    @Published var externalMCPRunning = false
+    private var externalMCPBridge: MCPBridgeServer?
+    private var useDemoModeOnce = false
 
     static let defaultPermissionModeKey = "io.github.niko0xdev.freejump.default-permission-mode"
     static let useFastGUIKey = "io.github.niko0xdev.freejump.use-fast-gui"
@@ -331,7 +395,12 @@ final class ChatWindowModel: ObservableObject {
             memoryGuard: memoryWriteGuard,
             memoryBuilder: memoryContextBuilder,
             memoryPreferences: memoryPreferences,
-            discoveryHook: discoveryHook
+            discoveryHook: discoveryHook,
+            permissionModeProvider: { [weak self] in
+                guard let self else { return .ask }
+                return MainActor.assumeIsolated { self.defaultPermissionMode }
+            },
+            auditLog: ActionAuditLog.shared
         )
 
         axDistributedObserver = DistributedNotificationCenter.default().addObserver(
@@ -571,6 +640,160 @@ final class ChatWindowModel: ObservableObject {
         for item in latest where item.isGranted {
             requestedPermissions.remove(item.kind)
         }
+        writeReadinessSnapshot()
+    }
+
+    func writeReadinessSnapshot() {
+        var perms: [String: String] = [:]
+        var problems: [String] = []
+        for s in permissionStatuses {
+            perms[s.kind.rawValue] = s.state.rawValue
+            if s.kind == .accessibility && !s.isGranted {
+                problems.append("missing_accessibility")
+            }
+        }
+        let snapshot = ReadinessSnapshot(
+            version: "0.7.10",
+            activeBackend: useFastGUIEngine ? "fast-gui" : selectedAgentKind.rawValue,
+            permissionMode: defaultPermissionMode.rawValue,
+            summonShortcut: SummonShortcutPreferences.shared.shortcut.displayString,
+            voiceShortcut: VoiceController.shared.settings.talkShortcut.displayString,
+            externalMCPEnabled: ExternalMCPPreferences.shared.isEnabled,
+            permissions: perms,
+            problems: problems
+        )
+        _ = ReadinessStatusWriter.write(snapshot)
+    }
+
+    func syncExternalMCPServer() {
+        let prefs = ExternalMCPPreferences.shared
+        if !prefs.isEnabled {
+            externalMCPBridge?.stop()
+            externalMCPBridge = nil
+            externalMCPRunning = false
+            return
+        }
+        guard externalMCPBridge == nil, let executor = actionExecutor else {
+            externalMCPRunning = (externalMCPBridge != nil)
+            return
+        }
+        let token = prefs.readOrCreateToken()
+        let bridge = MCPBridgeServer(
+            socketPath: prefs.socketPath,
+            sessionToken: token,
+            expectedGeneration: nil,
+            currentGenerationProvider: { [weak self] in
+                guard let self else { return 0 }
+                return await self.coordinator.generation
+            },
+            handler: { name, args in
+                await executor.executeTool(name: name, arguments: args)
+            }
+        )
+        do {
+            try bridge.start()
+            externalMCPBridge = bridge
+            externalMCPRunning = true
+        } catch {
+            externalMCPRunning = false
+            status = "External MCP failed: \(error.localizedDescription)"
+        }
+    }
+
+    func toggleSingleAppLockToFrontmost() {
+        if lockedAppTarget != nil {
+            AppTrustPolicyStore.shared.setLockedApp(nil)
+            lockedAppTarget = nil
+            status = Localizer.string("trust.unlocked")
+            return
+        }
+        let front = guiDriver.frontmostAppInfo()
+        guard !front.appName.isEmpty else { return }
+        if AppTrustPolicyStore.shared.setLockedApp(front.appName) {
+            lockedAppTarget = front.appName
+            status = Localizer.format("trust.locked_to", front.appName)
+        } else {
+            status = Localizer.string("trust.cannot_lock_blocked")
+        }
+    }
+
+    func addAttachment(_ item: ComposerContextAttachment) {
+        guard attachments.count < ComposerContextAttachment.maxAttachments else { return }
+        attachments.append(item)
+    }
+
+    func removeAttachment(id: UUID) {
+        attachments.removeAll { $0.id == id }
+    }
+
+    func attachContext(kind: String) {
+        let provider = LiveComposerContextProvider.shared
+        switch kind {
+        case "selection":
+            switch provider.captureSelectedText() {
+            case .success(let att): addAttachment(att)
+            case .failure(let err): status = "Selection: \(err)"
+            }
+        case "finder":
+            switch provider.captureFinderSelection() {
+            case .success(let att): addAttachment(att)
+            case .failure(let err): status = "Finder: \(err)"
+            }
+        case "clipboard":
+            switch provider.captureClipboard() {
+            case .success(let att): addAttachment(att)
+            case .failure(let err): status = "Clipboard: \(err)"
+            }
+        case "snip":
+            Task {
+                switch await provider.captureRegionSnip() {
+                case .success(let att): addAttachment(att)
+                case .failure: break
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    func toggleWorkflowRecording() {
+        Task {
+            if isRecordingWorkflow {
+                let captured = await WorkflowRecorder.shared.stop()
+                isRecordingWorkflow = false
+                recordedWorkflowSteps = captured
+                showWorkflowReviewSheet = true
+            } else {
+                await WorkflowRecorder.shared.start()
+                isRecordingWorkflow = true
+                status = Localizer.string("workflow.recording_active")
+            }
+        }
+    }
+
+    func runDemoTurn() {
+        useDemoModeOnce = true
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            draft = "Demo walkthrough"
+        }
+        submit(from: .panel)
+    }
+
+    func checkForUpdatesInteractively() async {
+        updateStatusMessage = Localizer.string("updates.checking")
+        switch await GitHubReleaseUpdateChecker.shared.checkForUpdate() {
+        case .success(let release):
+            if let release {
+                availableUpdate = release
+                updateStatusMessage = Localizer.format("updates.available", release.tagName)
+                NSWorkspace.shared.open(release.htmlURL)
+            } else {
+                availableUpdate = nil
+                updateStatusMessage = Localizer.string("updates.up_to_date")
+            }
+        case .failure:
+            updateStatusMessage = Localizer.string("updates.check_failed")
+        }
     }
 
     func requestPermission(_ kind: MacPermissionKind) async {
@@ -758,15 +981,93 @@ final class ChatWindowModel: ObservableObject {
         guard canSubmit else { return }
 
         let profile = effectiveProfile
-        let prompt = draft
+        let rawPrompt = draft
         draft = ""
         dismissedLastResult = false
         let ws = workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser
+
+        // Check slash commands & saved snippets before routing.
+        var prompt = rawPrompt
+        if let match = SlashCommandParser.parse(rawPrompt, snippets: PromptSnippetStore.shared.snippets) {
+            switch match {
+            case .builtIn(let cmd, let arg):
+                switch cmd {
+                case .guide:
+                    setDefaultPermissionMode(.readOnly)
+                    guard !arg.isEmpty else { return }
+                    prompt = arg
+                case .dry:
+                    setDefaultPermissionMode(.dryRun)
+                    guard !arg.isEmpty else { return }
+                    prompt = arg
+                case .ask:
+                    setDefaultPermissionMode(.ask)
+                    guard !arg.isEmpty else { return }
+                    prompt = arg
+                case .auto:
+                    setDefaultPermissionMode(.auto)
+                    guard !arg.isEmpty else { return }
+                    prompt = arg
+                case .lock:
+                    if arg.isEmpty {
+                        toggleSingleAppLockToFrontmost()
+                    } else if AppTrustPolicyStore.shared.setLockedApp(arg) {
+                        lockedAppTarget = arg
+                        status = Localizer.format("trust.locked_to", arg)
+                    } else {
+                        status = Localizer.string("trust.cannot_lock_blocked")
+                    }
+                    return
+                case .unlock:
+                    AppTrustPolicyStore.shared.setLockedApp(nil)
+                    lockedAppTarget = nil
+                    status = Localizer.string("trust.unlocked")
+                    return
+                case .record:
+                    toggleWorkflowRecording()
+                    return
+                case .clear:
+                    stop(clear: true)
+                    return
+                case .demo:
+                    useDemoModeOnce = true
+                    prompt = arg.isEmpty ? "Demo walkthrough" : arg
+                case .brief:
+                    prompt = arg.isEmpty ? "Summarize unread Mail, today's Calendar events, and open Reminders using read-only tools." : arg
+                }
+            case .snippet(_, let expanded):
+                prompt = expanded
+            }
+        }
+
+        // Compose attached context (bounded untrusted framing) + first image for Fast GUI.
+        let currentAttachments = attachments
+        attachments = []
+        let attachedImageBase64 = currentAttachments.compactMap(\.firstImageBase64JPEG).first
+        prompt = ComposerContextFormatter.composePrompt(userPrompt: prompt, attachments: currentAttachments)
 
         // Steer the running task when the user sends a follow-up mid-turn.
         if busy {
             Task {
                 _ = try? await coordinator.steer(prompt: prompt)
+            }
+            return
+        }
+
+        // Zero-key offline demo turn.
+        if useDemoModeOnce {
+            useDemoModeOnce = false
+            Task {
+                let demo = DemoFixtureBackend(presenceSink: presenceSink)
+                await coordinator.configureSession(
+                    backend: demo,
+                    executablePath: "freejump://demo",
+                    profile: profile,
+                    secret: "",
+                    workspaceURL: ws,
+                    mcpServer: nil
+                )
+                _ = try? await coordinator.send(prompt: prompt)
             }
             return
         }
@@ -830,6 +1131,9 @@ final class ChatWindowModel: ObservableObject {
                     )
                     fastGUIBackend = created
                     backend = created
+                }
+                if let attachedImageBase64 {
+                    await backend.setNextAttachedImageBase64JPEG(attachedImageBase64)
                 }
                 await coordinator.configureSession(
                     backend: backend,
@@ -1090,6 +1394,8 @@ final class ChatWindowModel: ObservableObject {
                     return (appName: info.appName, bundleIdentifier: info.bundleIdentifier)
                 }
             )
+        case .geminiCLI:
+            backend = GeminiCLIAdapter(memoryBuilder: memoryContextBuilder)
         }
         activeBackend = backend
         return backend
@@ -1169,6 +1475,35 @@ struct ChatWindow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshPermissions()
+        }
+        .sheet(isPresented: $model.showWorkflowReviewSheet) {
+            WorkflowReviewSheet(
+                steps: model.recordedWorkflowSteps,
+                onSaved: { pack in
+                    model.status = "Saved skill pack: \(pack.appName)"
+                },
+                onClose: {
+                    model.showWorkflowReviewSheet = false
+                }
+            )
+        }
+        .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
+            for provider in providers {
+                if provider.hasItemConformingToTypeIdentifier("public.file-url") {
+                    provider.loadItem(forTypeIdentifier: "public.file-url", options: nil) { item, _ in
+                        if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                            Task { @MainActor in model.addAttachment(.filePath(path: url.path)) }
+                        }
+                    }
+                } else if provider.hasItemConformingToTypeIdentifier("public.image") {
+                    provider.loadDataRepresentation(forTypeIdentifier: "public.image") { data, _ in
+                        if let data, data.count <= ComposerContextAttachment.maxImageBytes {
+                            Task { @MainActor in model.addAttachment(.imageData(data: data, label: "Dropped Image")) }
+                        }
+                    }
+                }
+            }
+            return true
         }
     }
 
@@ -1260,6 +1595,22 @@ struct ChatWindow: View {
                         }
                         Button(Localizer.string("action.reset_position")) {
                             floating?.resetPosition()
+                        }
+                        Divider()
+                        Button(Localizer.string(model.lockedAppTarget == nil ? "trust.lock_frontmost" : "trust.unlock_app")) {
+                            model.toggleSingleAppLockToFrontmost()
+                        }
+                        Button(Localizer.string(model.isRecordingWorkflow ? "workflow.stop_recording" : "workflow.start_recording")) {
+                            model.toggleWorkflowRecording()
+                        }
+                        Button(Localizer.string("demo.try_btn")) {
+                            model.runDemoTurn()
+                        }
+                        Menu(Localizer.string("context.attach_menu")) {
+                            Button(Localizer.string("context.selection")) { model.attachContext(kind: "selection") }
+                            Button(Localizer.string("context.finder")) { model.attachContext(kind: "finder") }
+                            Button(Localizer.string("context.clipboard")) { model.attachContext(kind: "clipboard") }
+                            Button(Localizer.string("context.snip")) { model.attachContext(kind: "snip") }
                         }
                     } label: {
                         Image(systemName: "chevron.down")
@@ -1369,11 +1720,88 @@ struct ChatWindow: View {
     }
 
     private var panelLayout: some View {
-        VStack(spacing: 6) {
+        let suggestions = SlashCommandParser.suggestions(for: model.draft, snippets: PromptSnippetStore.shared.snippets)
+        return VStack(spacing: 6) {
+            if model.isRecordingWorkflow || model.lockedAppTarget != nil || !model.attachments.isEmpty {
+                HStack(spacing: 5) {
+                    if model.isRecordingWorkflow {
+                        Button { model.toggleWorkflowRecording() } label: {
+                            HStack(spacing: 4) {
+                                Circle().fill(FJTheme.statusError).frame(width: 6, height: 6)
+                                Text(Localizer.string("workflow.recording_badge"))
+                            }
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(FJTheme.statusError.opacity(0.16), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if let locked = model.lockedAppTarget {
+                        Button { model.toggleSingleAppLockToFrontmost() } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "lock.fill").font(.system(size: 9))
+                                Text(locked)
+                                Image(systemName: "xmark").font(.system(size: 8))
+                            }
+                            .font(.system(size: 10.5, weight: .medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(FJTheme.bgPopover.opacity(0.92), in: Capsule())
+                            .overlay(Capsule().strokeBorder(FJTheme.borderDefault, lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    ForEach(model.attachments) { att in
+                        Button { model.removeAttachment(id: att.id) } label: {
+                            HStack(spacing: 3) {
+                                Text(att.chipLabel).lineLimit(1)
+                                Image(systemName: "xmark").font(.system(size: 8))
+                            }
+                            .font(.system(size: 10.5, weight: .medium))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(FJTheme.accentDefault.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(maxWidth: 368, alignment: .leading)
+            }
+
             if model.busy || model.stopping || model.pendingApproval != nil || model.pendingPermission != nil {
                 runningPillView
             } else {
                 idlePillView
+            }
+
+            if !suggestions.isEmpty && !model.busy {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(suggestions) { item in
+                        Button {
+                            model.draft = "\(item.trigger) "
+                        } label: {
+                            HStack {
+                                Text(item.trigger)
+                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(FJTheme.textPrimary)
+                                Text(item.isBuiltIn ? Localizer.string("slash.\(item.title).hint") : item.title)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(FJTheme.textSecondary)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 4)
+                .frame(width: 368)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(FJTheme.borderDefault, lineWidth: 0.8))
             }
 
             if VoiceStatusRow(voice: voice).isVisible {

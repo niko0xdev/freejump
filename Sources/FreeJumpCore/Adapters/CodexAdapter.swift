@@ -64,7 +64,7 @@ public actor CodexAdapter: AgentBackend {
         let sandbox: String
         let approvalPolicy: String
         switch session.profile.permissionMode {
-        case .readOnly:
+        case .readOnly, .dryRun:
             sandbox = "read-only"
             approvalPolicy = "never"
         case .ask:

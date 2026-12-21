@@ -187,6 +187,9 @@ public protocol WindowScopeDriver: AnyObject {
 
 public extension WindowScopeDriver {
     func windowFrame(_ token: UUID, matching identity: NativeWindowIdentity) -> AgentPresenceRect? { nil }
+    func availableWindows(includingOffScreenForAppNames: Set<String>) -> [(token: UUID, identity: NativeWindowIdentity)] {
+        availableWindows()
+    }
 }
 
 /// Manages session-scoped windows for any macOS app via Accessibility.
@@ -277,6 +280,10 @@ public final class WindowScopeManager: @unchecked Sendable {
         return defaultBlockedAppNames.contains { $0.caseInsensitiveCompare(appName) == .orderedSame }
     }
 
+    public static func isBlockedByPolicyOrDefault(bundleIdentifier: String?, appName: String) -> Bool {
+        AppTrustPolicyStore.shared.isBlocked(bundleIdentifier: bundleIdentifier, appName: appName)
+    }
+
     public var isTrusted: Bool { driver.isTrusted }
 
     /// Lists all discoverable windows across running apps (for the native UI picker only).
@@ -292,8 +299,8 @@ public final class WindowScopeManager: @unchecked Sendable {
             return []
         }
 
-        let discovered = driver.availableWindows().filter {
-            if Self.isBlockedApp(bundleIdentifier: $0.identity.bundleIdentifier, appName: $0.identity.appName) {
+        let discovered = driver.availableWindows(includingOffScreenForAppNames: allowedAppNames ?? []).filter {
+            if Self.isBlockedByPolicyOrDefault(bundleIdentifier: $0.identity.bundleIdentifier, appName: $0.identity.appName) {
                 return false
             }
             if let allowed = allowedAppNames {
@@ -580,10 +587,18 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
     public var isTrusted: Bool { AXIsProcessTrusted() }
 
     public func availableWindows() -> [(token: UUID, identity: NativeWindowIdentity)] {
+        availableWindows(includingOffScreenForAppNames: [])
+    }
+
+    /// Discovers running windows across macOS. When `includingOffScreenForAppNames` is non-empty
+    /// (used for parallel workers with explicit `assignedApps`), relaxes `optionOnScreenOnly`
+    /// and raises AX timeout to `0.35 s` only for those explicitly requested apps.
+    public func availableWindows(includingOffScreenForAppNames targetAppNames: Set<String>) -> [(token: UUID, identity: NativeWindowIdentity)] {
         windowElements = [:]
         elementHandles = [:]
         guard isTrusted else { return [] }
         let ownPID = ProcessInfo.processInfo.processIdentifier
+        let lowerTargets = Set(targetAppNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
         var results: [(token: UUID, identity: NativeWindowIdentity)] = []
 
         // Fast pre-filter (<2ms) using WindowServer metadata before making any AX Mach IPC calls.
@@ -602,16 +617,19 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
         let winAttrs = [kAXRoleAttribute, kAXTitleAttribute]
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated && app.processIdentifier != ownPID {
             let appName = app.localizedName ?? app.bundleIdentifier ?? "App"
-            // Skip blocked password managers BEFORE touching AX IPC.
-            if WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: appName) {
+            // Skip blocked password managers and user-blocked apps BEFORE touching AX IPC.
+            if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: appName) {
                 continue
             }
-            if !visibleStandardPIDs.isEmpty && !visibleStandardPIDs.contains(app.processIdentifier) {
+            let isExplicitTarget = lowerTargets.contains(appName.lowercased())
+                || (app.bundleIdentifier.map { lowerTargets.contains($0.lowercased()) } ?? false)
+            if !isExplicitTarget && !visibleStandardPIDs.isEmpty && !visibleStandardPIDs.contains(app.processIdentifier) {
                 continue
             }
             guard let launchDate = app.launchDate ?? Self.kernelStartDate(pid: app.processIdentifier) else { continue }
             let root = AXUIElementCreateApplication(app.processIdentifier)
-            guard AXUIElementSetMessagingTimeout(root, 0.10) == .success,
+            let timeout: Float = isExplicitTarget ? 0.35 : 0.10
+            guard AXUIElementSetMessagingTimeout(root, timeout) == .success,
                   let windows = copyAttr(root, kAXWindowsAttribute) as? [AXUIElement] else {
                 continue
             }

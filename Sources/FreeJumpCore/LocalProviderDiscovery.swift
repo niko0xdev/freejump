@@ -314,4 +314,50 @@ public enum LocalProviderDiscovery {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
+
+    /// Probes strictly loopback local LLM servers (Ollama on `:11434`, LM Studio on `:1234`).
+    /// Never connects to non-loopback addresses.
+    public static func discoverLocalServers(timeout: TimeInterval = 0.45) async -> [DiscoveredAPIProvider] {
+        var found: [DiscoveredAPIProvider] = []
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = timeout
+        let session = URLSession(configuration: cfg)
+
+        // 1. Ollama (http://127.0.0.1:11434/api/tags)
+        if let ollamaURL = URL(string: "http://127.0.0.1:11434/api/tags"),
+           let (data, resp) = try? await session.data(from: ollamaURL),
+           let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let models = obj["models"] as? [[String: Any]],
+           let first = models.first?["name"] as? String, !first.isEmpty {
+            found.append(DiscoveredAPIProvider(
+                sourceLabel: "Ollama (Local)",
+                protocolKind: .openAIChatCompletions,
+                baseURLString: "http://127.0.0.1:11434/v1",
+                model: first,
+                authMode: .none,
+                secret: ""
+            ))
+        }
+
+        // 2. LM Studio (http://127.0.0.1:1234/v1/models)
+        if let lmURL = URL(string: "http://127.0.0.1:1234/v1/models"),
+           let (data, resp) = try? await session.data(from: lmURL),
+           let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let models = obj["data"] as? [[String: Any]],
+           let first = models.first?["id"] as? String, !first.isEmpty {
+            found.append(DiscoveredAPIProvider(
+                sourceLabel: "LM Studio (Local)",
+                protocolKind: .openAIChatCompletions,
+                baseURLString: "http://127.0.0.1:1234/v1",
+                model: first,
+                authMode: .none,
+                secret: ""
+            ))
+        }
+
+        return found
+    }
 }

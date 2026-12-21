@@ -302,9 +302,9 @@ struct TurnCoordinatorSteeringTests {
 
 @Suite("APITier & RecurringTasks (#84, #87)")
 struct APITierAndScheduleTests {
-    @Test func toolContractExposes22ToolsAndRejectsArbitraryAppleScript() {
+    @Test func toolContractExposes25ToolsAndRejectsArbitraryAppleScript() {
         let defs = MacToolContractValidator.toolDefinitions()
-        #expect(defs.count == 22)
+        #expect(defs.count == 25)
         #expect(defs.allSatisfy { ($0["resource_class"] as? String)?.isEmpty == false })
 
         #expect(throws: MacToolContractError.unexpectedField) {

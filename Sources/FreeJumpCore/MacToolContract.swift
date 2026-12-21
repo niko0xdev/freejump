@@ -30,6 +30,9 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
     case runAppleScript = "run_applescript"
     case safariRead = "safari_read"
     case safariNavigate = "safari_navigate"
+    case chromiumRead = "chromium_read"
+    case chromiumNavigate = "chromium_navigate"
+    case chromiumWebMCP = "chromium_webmcp"
 
     /// Compile-time exhaustive resource classification for the scheduler and ResourceBroker.
     /// - `compute`: no screen or window required.
@@ -40,9 +43,9 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
         switch self {
         case .memoryRecall, .memoryRemember, .spawnSubtask, .runShortcut:
             return .compute
-        case .listScopedWindows, .readWindow, .captureScreen, .safariRead:
+        case .listScopedWindows, .readWindow, .captureScreen, .safariRead, .chromiumRead:
             return .backgroundRead
-        case .press, .setValue, .runAppleScript, .safariNavigate:
+        case .press, .setValue, .runAppleScript, .safariNavigate, .chromiumNavigate, .chromiumWebMCP:
             return .backgroundWrite
         case .focusWindow, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse:
             return .foreground
@@ -51,9 +54,9 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
 
     public var isMutating: Bool {
         switch self {
-        case .listScopedWindows, .readWindow, .captureScreen, .memoryRecall, .spawnSubtask, .safariRead:
+        case .listScopedWindows, .readWindow, .captureScreen, .memoryRecall, .spawnSubtask, .safariRead, .chromiumRead:
             return false
-        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse, .memoryRemember, .runShortcut, .runAppleScript, .safariNavigate:
+        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse, .memoryRemember, .runShortcut, .runAppleScript, .safariNavigate, .chromiumNavigate, .chromiumWebMCP:
             return true
         }
     }
@@ -378,6 +381,40 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
                 ],
                 "required": ["action"]
             ]
+        case .chromiumRead:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "port": ["type": "integer", "minimum": 1024, "maximum": 65535],
+                    "host": ["type": "string", "maxLength": 64]
+                ],
+                "required": []
+            ]
+        case .chromiumNavigate:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "url": ["type": "string", "minLength": 1, "maxLength": 2048],
+                    "port": ["type": "integer", "minimum": 1024, "maximum": 65535],
+                    "host": ["type": "string", "maxLength": 64]
+                ],
+                "required": ["url"]
+            ]
+        case .chromiumWebMCP:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "action": ["type": "string", "enum": ["list", "call"]],
+                    "tool_name": ["type": "string", "maxLength": 64],
+                    "arguments_json": ["type": "string", "maxLength": 4096],
+                    "port": ["type": "integer", "minimum": 1024, "maximum": 65535],
+                    "host": ["type": "string", "maxLength": 64]
+                ],
+                "required": ["action"]
+            ]
         }
     }
 
@@ -427,6 +464,12 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
             return "Tier 1 API tool: read tabs, page info, or extracted page content via Apple's Safari MCP server (safaridriver --mcp)."
         case .safariNavigate:
             return "Tier 1 API tool: navigate or manage tabs via Apple's Safari MCP server (safaridriver --mcp)."
+        case .chromiumRead:
+            return "Tier 1 API tool: read active Chrome/Arc/Brave tab title, URL, password-scrubbed text, and WebMCP tools strictly over loopback CDP."
+        case .chromiumNavigate:
+            return "Tier 1 API tool: navigate active Chrome/Arc/Brave tab to an http/https URL strictly over loopback CDP."
+        case .chromiumWebMCP:
+            return "Tier 1 API tool: list or invoke structured WebMCP tools exposed by the current webpage over loopback CDP."
         }
     }
 }
@@ -454,6 +497,9 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
     case runAppleScript(templateID: String, path: String?)
     case safariRead(action: String, tabHandle: String?)
     case safariNavigate(action: String, url: String?, tabHandle: String?)
+    case chromiumRead(port: Int, host: String)
+    case chromiumNavigate(url: String, port: Int, host: String)
+    case chromiumWebMCP(action: String, toolName: String?, argumentsJSON: String?, port: Int, host: String)
 
     public var name: MacToolName {
         switch self {
@@ -479,6 +525,9 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .runAppleScript: return .runAppleScript
         case .safariRead: return .safariRead
         case .safariNavigate: return .safariNavigate
+        case .chromiumRead: return .chromiumRead
+        case .chromiumNavigate: return .chromiumNavigate
+        case .chromiumWebMCP: return .chromiumWebMCP
         }
     }
 
@@ -508,6 +557,9 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .runAppleScript(let tid, let path): return "template_id=\(tid)|path=\(path ?? "")"
         case .safariRead(let action, let handle): return "safari_read=\(action)|tab=\(handle ?? "")"
         case .safariNavigate(let action, let url, let handle): return "safari_nav=\(action)|url=\(url ?? "")|tab=\(handle ?? "")"
+        case .chromiumRead(let port, let host): return "chromium_read=\(host):\(port)"
+        case .chromiumNavigate(let url, let port, let host): return "chromium_nav=\(host):\(port)|url=\(url)"
+        case .chromiumWebMCP(let action, let tool, let args, let port, let host): return "chromium_webmcp=\(host):\(port)|\(action)|\(tool ?? "")|\(args?.utf8.count ?? 0)"
         }
     }
 }
@@ -1012,6 +1064,67 @@ public enum MacToolContractValidator {
                 throw MacToolContractError.missingRequiredField
             }
             return .safariNavigate(action: action, url: url, tabHandle: tabHandle)
+
+        case .chromiumRead:
+            let allowed = Set(["port", "host"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            let host = (arguments["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "127.0.0.1"
+            let port = (arguments["port"] as? Int) ?? ChromiumLoopbackGuard.defaultPort
+            guard (try? ChromiumLoopbackGuard.validateEndpoint(host: host, port: port)) != nil else {
+                throw MacToolContractError.invalidURL
+            }
+            return .chromiumRead(port: port, host: host)
+
+        case .chromiumNavigate:
+            let allowed = Set(["url", "port", "host"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let urlStr = arguments["url"] as? String else {
+                throw MacToolContractError.missingRequiredField
+            }
+            let validatedURL = try validateURLString(urlStr)
+            let host = (arguments["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "127.0.0.1"
+            let port = (arguments["port"] as? Int) ?? ChromiumLoopbackGuard.defaultPort
+            guard (try? ChromiumLoopbackGuard.validateEndpoint(host: host, port: port)) != nil else {
+                throw MacToolContractError.invalidURL
+            }
+            return .chromiumNavigate(url: validatedURL, port: port, host: host)
+
+        case .chromiumWebMCP:
+            let allowed = Set(["action", "tool_name", "arguments_json", "port", "host"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let action = arguments["action"] as? String, action == "list" || action == "call" else {
+                throw MacToolContractError.invalidArguments
+            }
+            let host = (arguments["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "127.0.0.1"
+            let port = (arguments["port"] as? Int) ?? ChromiumLoopbackGuard.defaultPort
+            guard (try? ChromiumLoopbackGuard.validateEndpoint(host: host, port: port)) != nil else {
+                throw MacToolContractError.invalidURL
+            }
+            var toolName: String? = nil
+            if let rawName = arguments["tool_name"] as? String {
+                let clean = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty, clean.count <= 64, !containsForbiddenScalar(clean) else {
+                    throw MacToolContractError.invalidArguments
+                }
+                toolName = clean
+            }
+            if action == "call" && toolName == nil {
+                throw MacToolContractError.missingRequiredField
+            }
+            var argsJSON: String? = nil
+            if let rawArgs = arguments["arguments_json"] as? String {
+                guard rawArgs.utf8.count <= 4096, !containsForbiddenScalar(rawArgs) else {
+                    throw MacToolContractError.invalidArguments
+                }
+                argsJSON = rawArgs
+            }
+            return .chromiumWebMCP(action: action, toolName: toolName, argumentsJSON: argsJSON, port: port, host: host)
         }
     }
 

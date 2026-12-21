@@ -62,6 +62,24 @@ struct SettingsView: View {
     @State private var openAtLogin: Bool = false
     @State private var loginItemError: String?
     @State private var showFastGUIKeySheet: Bool = false
+    @State private var showAuditLogSheet: Bool = false
+    @State private var recordingSummonShortcut: Bool = false
+    @State private var summonShortcutError: String? = nil
+    @State private var summonKeyMonitor: Any? = nil
+    @State private var summonShortcutDisplay: String = SummonShortcutPreferences.shared.shortcut.displayString
+    @State private var newSnippetTrigger: String = ""
+    @State private var newSnippetTitle: String = ""
+    @State private var newSnippetTemplate: String = ""
+    @State private var snippetList: [PromptSnippet] = PromptSnippetStore.shared.snippets
+    @State private var newBlockedApp: String = ""
+    @State private var blockedApps: [String] = Array(AppTrustPolicyStore.shared.customBlockedApps).sorted()
+    @State private var externalMCPEnabled: Bool = ExternalMCPPreferences.shared.isEnabled
+    @State private var externalMCPCopyMessage: String? = nil
+    @State private var auditLogEnabled: Bool = AuditLogPreferences.shared.isEnabled
+    @State private var autoCheckUpdates: Bool = UserDefaults.standard.bool(forKey: GitHubReleaseUpdateChecker.autoCheckKey)
+    @State private var linkedDisplaysEnabled: Bool = LinkedDisplayPreferences.shared.config.enabled
+    @State private var actionDisplayID: UInt32 = LinkedDisplayPreferences.shared.config.actionDisplayID ?? CGMainDisplayID()
+    @State private var referenceDisplayID: UInt32 = LinkedDisplayPreferences.shared.config.referenceDisplayID ?? CGMainDisplayID()
 
     init(
         initialTab: SettingsTab = .agents,
@@ -112,7 +130,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.7.9 · Apache-2.0")
+                Text("FreeJump 0.7.10 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -677,16 +695,40 @@ struct SettingsView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(FJTheme.textPrimary)
                 Spacer()
-                Text("⌥ Space")
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundStyle(FJTheme.textPrimary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(FJTheme.bgHover, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
-                    )
+                Button {
+                    if recordingSummonShortcut {
+                        stopRecordingSummonShortcut()
+                    } else {
+                        startRecordingSummonShortcut()
+                    }
+                } label: {
+                    Text(recordingSummonShortcut ? Localizer.string("voice.settings.press_keys") : summonShortcutDisplay)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(FJTheme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(recordingSummonShortcut ? FJTheme.accentDefault.opacity(0.18) : FJTheme.bgHover, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                if summonShortcutDisplay != TalkShortcut.openPanel.displayString {
+                    Button(Localizer.string("action.reset")) {
+                        SummonShortcutPreferences.shared.resetToDefault()
+                        summonShortcutDisplay = SummonShortcutPreferences.shared.shortcut.displayString
+                        summonShortcutError = nil
+                        NotificationCenter.default.post(name: .freeJumpSummonShortcutChanged, object: nil)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11))
+                }
+            }
+            if let summonShortcutError {
+                Text(summonShortcutError)
+                    .font(.system(size: 11))
+                    .foregroundStyle(FJTheme.statusError)
             }
 
             HStack {
@@ -1033,12 +1075,226 @@ struct SettingsView: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(FJTheme.bgBody.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+
+            Divider()
+
+            // External MCP Server
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(Localizer.string("settings.external_mcp.toggle"), isOn: $externalMCPEnabled)
+                    .font(.system(size: 13, weight: .medium))
+                    .onChange(of: externalMCPEnabled) { _, enabled in
+                        ExternalMCPPreferences.shared.isEnabled = enabled
+                        NotificationCenter.default.post(name: .freeJumpExternalMCPChanged, object: nil)
+                    }
+                Text(Localizer.string("settings.external_mcp.desc"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(FJTheme.textSecondary)
+                if externalMCPEnabled {
+                    HStack(spacing: 8) {
+                        Button(Localizer.string("settings.external_mcp.copy_json")) {
+                            let exe = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/FreeJumpMCP").path
+                            let json = ExternalMCPPreferences.shared.clientConfigJSON(executablePath: exe)
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(json, forType: .string)
+                            externalMCPCopyMessage = Localizer.string("action.copied")
+                        }
+                        .buttonStyle(FJSecondaryButtonStyle())
+                        Button(Localizer.string("settings.external_mcp.copy_codex")) {
+                            let exe = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/FreeJumpMCP").path
+                            let toml = ExternalMCPPreferences.shared.codexConfigTOML(executablePath: exe)
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(toml, forType: .string)
+                            externalMCPCopyMessage = Localizer.string("action.copied")
+                        }
+                        .buttonStyle(FJSecondaryButtonStyle())
+                        Button(Localizer.string("settings.external_mcp.rotate")) {
+                            ExternalMCPPreferences.shared.rotateToken()
+                            NotificationCenter.default.post(name: .freeJumpExternalMCPChanged, object: nil)
+                            externalMCPCopyMessage = Localizer.string("settings.external_mcp.rotated")
+                        }
+                        .buttonStyle(FJSecondaryButtonStyle())
+                    }
+                    if let externalMCPCopyMessage {
+                        Text(externalMCPCopyMessage)
+                            .font(.system(size: 11))
+                            .foregroundStyle(FJTheme.statusSuccess)
+                    }
+                }
+            }
+
+            Divider()
+
+            // Prompt Snippets
+            VStack(alignment: .leading, spacing: 8) {
+                Text(Localizer.string("settings.snippets.heading"))
+                    .font(.system(size: 13, weight: .semibold))
+                ForEach(snippetList) { item in
+                    HStack {
+                        Text("/\(item.trigger)")
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        Text("— \(item.title)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(FJTheme.textSecondary)
+                        Spacer()
+                        Button(role: .destructive) {
+                            PromptSnippetStore.shared.delete(id: item.id)
+                            snippetList = PromptSnippetStore.shared.snippets
+                        } label: {
+                            Image(systemName: "trash").font(.system(size: 11))
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                HStack(spacing: 6) {
+                    TextField("/trigger", text: $newSnippetTrigger).textFieldStyle(.roundedBorder).frame(width: 90)
+                    TextField(Localizer.string("settings.snippets.title_placeholder"), text: $newSnippetTitle).textFieldStyle(.roundedBorder).frame(width: 120)
+                    TextField(Localizer.string("settings.snippets.template_placeholder"), text: $newSnippetTemplate).textFieldStyle(.roundedBorder)
+                    Button(Localizer.string("action.add")) {
+                        if let _ = try? PromptSnippetStore.shared.upsert(PromptSnippet(trigger: newSnippetTrigger, title: newSnippetTitle, template: newSnippetTemplate)) {
+                            snippetList = PromptSnippetStore.shared.snippets
+                            newSnippetTrigger = ""
+                            newSnippetTitle = ""
+                            newSnippetTemplate = ""
+                        }
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
+            }
+
+            Divider()
+
+            // App Blocklist & Trust Policy
+            VStack(alignment: .leading, spacing: 8) {
+                Text(Localizer.string("trust.heading"))
+                    .font(.system(size: 13, weight: .semibold))
+                Text(Localizer.string("trust.desc"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(FJTheme.textSecondary)
+                HStack(spacing: 6) {
+                    TextField(Localizer.string("trust.placeholder"), text: $newBlockedApp).textFieldStyle(.roundedBorder)
+                    Button(Localizer.string("action.add")) {
+                        if AppTrustPolicyStore.shared.addBlockedApp(newBlockedApp) {
+                            blockedApps = Array(AppTrustPolicyStore.shared.customBlockedApps).sorted()
+                            newBlockedApp = ""
+                        }
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
+                ForEach(blockedApps, id: \.self) { app in
+                    HStack {
+                        Text(app).font(.system(size: 12, design: .monospaced))
+                        Spacer()
+                        Button(role: .destructive) {
+                            AppTrustPolicyStore.shared.removeBlockedApp(app)
+                            blockedApps = Array(AppTrustPolicyStore.shared.customBlockedApps).sorted()
+                        } label: {
+                            Image(systemName: "trash").font(.system(size: 11))
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+
+            Divider()
+
+            // Multi-display Linked Screens
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(Localizer.string("displays.link_toggle"), isOn: $linkedDisplaysEnabled)
+                    .font(.system(size: 13, weight: .medium))
+                    .onChange(of: linkedDisplaysEnabled) { _, on in
+                        LinkedDisplayPreferences.shared.config = LinkedDisplayConfig(enabled: on, actionDisplayID: actionDisplayID, referenceDisplayID: referenceDisplayID)
+                    }
+                Text(Localizer.string("displays.link_desc"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(FJTheme.textSecondary)
+            }
+
+            Divider()
+
+            // Sanitized Action Audit Log & Updates
+            HStack {
+                Toggle(Localizer.string("audit.toggle"), isOn: $auditLogEnabled)
+                    .font(.system(size: 13, weight: .medium))
+                    .onChange(of: auditLogEnabled) { _, on in
+                        AuditLogPreferences.shared.isEnabled = on
+                    }
+                Spacer()
+                Button(Localizer.string("audit.view_btn")) {
+                    showAuditLogSheet = true
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
+            }
+            .sheet(isPresented: $showAuditLogSheet) {
+                AuditLogSheet { showAuditLogSheet = false }
+            }
+
+            Divider()
+
+            HStack {
+                Toggle(Localizer.string("updates.auto_check"), isOn: $autoCheckUpdates)
+                    .font(.system(size: 13, weight: .medium))
+                    .onChange(of: autoCheckUpdates) { _, on in
+                        UserDefaults.standard.set(on, forKey: GitHubReleaseUpdateChecker.autoCheckKey)
+                    }
+                Spacer()
+                Button(Localizer.string("updates.check_btn")) {
+                    Task { await model.checkForUpdatesInteractively() }
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
+            }
+            if let msg = model.updateStatusMessage {
+                Text(msg)
+                    .font(.system(size: 11))
+                    .foregroundStyle(FJTheme.textSecondary)
+            }
         }
+        .onDisappear { stopRecordingSummonShortcut() }
+    }
+
+    private func startRecordingSummonShortcut() {
+        recordingSummonShortcut = true
+        summonShortcutError = nil
+        summonKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                stopRecordingSummonShortcut()
+                return nil
+            }
+            var mods: UInt32 = 0
+            let flags = event.modifierFlags
+            if flags.contains(.command) { mods |= TalkShortcut.command }
+            if flags.contains(.option) { mods |= TalkShortcut.option }
+            if flags.contains(.control) { mods |= TalkShortcut.control }
+            if flags.contains(.shift) { mods |= TalkShortcut.shift }
+            let candidate = TalkShortcut(keyCode: UInt32(event.keyCode), modifiers: mods)
+            if let err = SummonShortcutPreferences.validate(candidate, voiceShortcut: VoiceController.shared.settings.talkShortcut) {
+                switch err {
+                case .needsModifier: summonShortcutError = Localizer.string("voice.shortcut.needs_modifier")
+                case .reservedBySystem: summonShortcutError = Localizer.format("voice.shortcut.reserved", candidate.displayString)
+                case .sameAsVoiceShortcut: summonShortcutError = Localizer.string("settings.general.shortcut_collision")
+                }
+                return nil
+            }
+            SummonShortcutPreferences.shared.shortcut = candidate
+            summonShortcutDisplay = candidate.displayString
+            summonShortcutError = nil
+            NotificationCenter.default.post(name: .freeJumpSummonShortcutChanged, object: nil)
+            stopRecordingSummonShortcut()
+            return nil
+        }
+    }
+
+    private func stopRecordingSummonShortcut() {
+        if let monitor = summonKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            summonKeyMonitor = nil
+        }
+        recordingSummonShortcut = false
     }
 
     private func permissionTitle(_ mode: PermissionMode) -> String {
         switch mode {
         case .readOnly: return Localizer.string("perm.read_only.title")
+        case .dryRun: return Localizer.string("perm.dry_run.title")
         case .ask: return Localizer.string("perm.ask.title")
         case .auto: return Localizer.string("perm.auto.title")
         }
@@ -1047,6 +1303,7 @@ struct SettingsView: View {
     private func permissionDesc(_ mode: PermissionMode) -> String {
         switch mode {
         case .readOnly: return Localizer.string("perm.read_only.desc")
+        case .dryRun: return Localizer.string("perm.dry_run.desc")
         case .ask: return Localizer.string("perm.ask.desc")
         case .auto: return Localizer.string("perm.auto.desc")
         }
@@ -1119,8 +1376,36 @@ private struct FastGUIProviderSheet: View {
                     Picker("Auth", selection: $authMode) {
                         Text("Bearer").tag(RouterAuthMode.bearer)
                         Text("x-api-key").tag(RouterAuthMode.apiKey)
+                        Text("None (Local)").tag(RouterAuthMode.none)
                     }
                     .frame(maxWidth: .infinity)
+                }
+
+                HStack(spacing: 8) {
+                    Button("Use Ollama (Local)") {
+                        baseURL = "http://127.0.0.1:11434/v1"
+                        protocolKind = .openAIChatCompletions
+                        authMode = .none
+                        Task {
+                            let found = await LocalProviderDiscovery.discoverLocalServers()
+                            if let ollama = found.first(where: { $0.sourceLabel.contains("Ollama") }) {
+                                modelName = ollama.model
+                            }
+                        }
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                    Button("Use LM Studio (Local)") {
+                        baseURL = "http://127.0.0.1:1234/v1"
+                        protocolKind = .openAIChatCompletions
+                        authMode = .none
+                        Task {
+                            let found = await LocalProviderDiscovery.discoverLocalServers()
+                            if let lm = found.first(where: { $0.sourceLabel.contains("LM Studio") }) {
+                                modelName = lm.model
+                            }
+                        }
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
                 }
             }
 
@@ -1158,7 +1443,7 @@ private struct FastGUIProviderSheet: View {
                     }
                 }
                 .buttonStyle(FJPrimaryButtonStyle())
-                .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(authMode.requiresSecret && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(20)

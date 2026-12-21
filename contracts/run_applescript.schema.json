@@ -11,10 +11,16 @@
       "enum": [
         "finder_open_path",
         "finder_reveal_path",
+        "finder_selected_files",
         "mail_unread_count",
+        "mail_recent_messages",
         "calendar_today_events",
         "notes_list_titles",
-        "safari_front_tab_info"
+        "notes_read_note",
+        "reminders_list_open",
+        "safari_front_tab_info",
+        "chrome_front_tab_info",
+        "system_appearance_toggle"
       ]
     },
     "path": { "type": "string", "maxLength": 1024 }

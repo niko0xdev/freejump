@@ -39,6 +39,7 @@ public enum RouterAuthMode: String, Codable, CaseIterable, Identifiable, Sendabl
 
 public enum PermissionMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case readOnly = "read-only"
+    case dryRun = "dry-run"
     case ask
     case auto
 
@@ -47,6 +48,7 @@ public enum PermissionMode: String, Codable, CaseIterable, Identifiable, Sendabl
     public var displayName: String {
         switch self {
         case .readOnly: return "Read-only"
+        case .dryRun: return "Dry-run"
         case .ask: return "Ask"
         case .auto: return "Auto"
         }
@@ -542,6 +544,22 @@ public struct SecretRedactor: Sendable {
     public static func redact(_ text: String, secret: String) -> String {
         guard !secret.isEmpty else { return text }
         return text.replacingOccurrences(of: secret, with: "[REDACTED]")
+    }
+
+    private static let secretPatternRegexes: [NSRegularExpression] = [
+        #"\b(?:sk-|sk_|ghp_|gho_|ghu_|ghs_|ghr_|xoxb-|xoxp-|xoxa-|AKIA|AIza)[A-Za-z0-9_-]{8,}\b"#,
+        #"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"#,
+        #"(?i)\b(?:bearer|token|api[_-]?key|password|secret)\s*[:=]\s*[^\s"']{6,}"#
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
+    /// Redacts well-known API keys, JWTs, bearer tokens, and optional active secret.
+    public static func redactPatterns(_ text: String, activeSecret: String = "") -> String {
+        var out = redact(text, secret: activeSecret)
+        for regex in secretPatternRegexes {
+            let range = NSRange(out.startIndex..<out.endIndex, in: out)
+            out = regex.stringByReplacingMatches(in: out, range: range, withTemplate: "[REDACTED]")
+        }
+        return out
     }
 
     private static let replacement = Array("[REDACTED]".utf8)

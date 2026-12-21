@@ -5,6 +5,7 @@ public enum AgentKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case codex
     case openCode = "opencode"
     case pi
+    case geminiCLI = "gemini-cli"
 
     public var id: Self { self }
 
@@ -14,6 +15,7 @@ public enum AgentKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .codex: return "Codex"
         case .openCode: return "OpenCode"
         case .pi: return "Pi"
+        case .geminiCLI: return "Gemini CLI"
         }
     }
 
@@ -23,6 +25,7 @@ public enum AgentKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .codex: return "codex"
         case .openCode: return "opencode"
         case .pi: return "pi"
+        case .geminiCLI: return "gemini"
         }
     }
 
@@ -32,6 +35,7 @@ public enum AgentKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .codex: return ">= 0.100.0"
         case .openCode: return ">= 1.0.0"
         case .pi: return ">= 0.1.0 (pi-coding-agent)"
+        case .geminiCLI: return ">= 0.1.0"
         }
     }
 
@@ -45,6 +49,8 @@ public enum AgentKind: String, Codable, CaseIterable, Identifiable, Sendable {
             return [.anthropicMessages, .openAIChatCompletions, .openAIResponses]
         case .pi:
             return [.anthropicMessages, .openAIChatCompletions, .openAIResponses]
+        case .geminiCLI:
+            return [.openAIChatCompletions]
         }
     }
 
@@ -54,7 +60,7 @@ public enum AgentKind: String, Codable, CaseIterable, Identifiable, Sendable {
             return AgentCapabilities(
                 streaming: true,
                 mcp: true,
-                permissionModes: [.readOnly, .ask, .auto],
+                permissionModes: [.readOnly, .dryRun, .ask, .auto],
                 sessionResume: true,
                 supportedProtocols: supportedProtocols
             )
@@ -62,7 +68,7 @@ public enum AgentKind: String, Codable, CaseIterable, Identifiable, Sendable {
             return AgentCapabilities(
                 streaming: true,
                 mcp: true,
-                permissionModes: [.readOnly, .ask, .auto],
+                permissionModes: [.readOnly, .dryRun, .ask, .auto],
                 sessionResume: true,
                 supportedProtocols: supportedProtocols
             )
@@ -70,7 +76,7 @@ public enum AgentKind: String, Codable, CaseIterable, Identifiable, Sendable {
             return AgentCapabilities(
                 streaming: true,
                 mcp: true,
-                permissionModes: [.readOnly, .ask, .auto],
+                permissionModes: [.readOnly, .dryRun, .ask, .auto],
                 sessionResume: true,
                 supportedProtocols: supportedProtocols
             )
@@ -78,8 +84,16 @@ public enum AgentKind: String, Codable, CaseIterable, Identifiable, Sendable {
             return AgentCapabilities(
                 streaming: true,
                 mcp: false,
-                permissionModes: [.readOnly, .ask, .auto],
+                permissionModes: [.readOnly, .dryRun, .ask, .auto],
                 sessionResume: true,
+                supportedProtocols: supportedProtocols
+            )
+        case .geminiCLI:
+            return AgentCapabilities(
+                streaming: true,
+                mcp: false,
+                permissionModes: [.readOnly, .dryRun, .ask, .auto],
+                sessionResume: false,
                 supportedProtocols: supportedProtocols
             )
         }

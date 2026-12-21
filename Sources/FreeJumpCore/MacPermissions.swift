@@ -187,7 +187,10 @@ public enum MacPermissionService {
     public static func accessibilityPaneDisplayName(
         osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
     ) -> String {
-        if osVersion.majorVersion > 27 || (osVersion.majorVersion == 27 && osVersion.minorVersion >= 2) {
+        if osVersion.majorVersion > 27 || (osVersion.majorVersion == 27 && osVersion.minorVersion >= 3) {
+            return "System & App Protection Override"
+        }
+        if osVersion.majorVersion == 27 && osVersion.minorVersion >= 2 {
             return "Device Control and Data Access"
         }
         return "Accessibility"

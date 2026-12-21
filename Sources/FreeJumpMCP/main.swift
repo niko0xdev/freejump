@@ -8,8 +8,23 @@ import FreeJumpCore
 struct FreeJumpMCPServer {
     static func main() {
         let env = ProcessInfo.processInfo.environment
-        let socketPath = env["FREEJUMP_MCP_SOCKET"] ?? ""
-        let token = env["FREEJUMP_MCP_TOKEN"] ?? ""
+        let args = CommandLine.arguments
+        var socketPath = env["FREEJUMP_MCP_SOCKET"] ?? ""
+        var token = env["FREEJUMP_MCP_TOKEN"] ?? ""
+
+        if args.contains("--external") {
+            if socketPath.isEmpty {
+                socketPath = ExternalMCPPreferences.shared.socketPath
+            }
+            if let tfIdx = args.firstIndex(of: "--token-file"), tfIdx + 1 < args.count {
+                token = ExternalMCPTokenFileValidator.readSecureToken(atPath: args[tfIdx + 1]) ?? ""
+            } else if token.isEmpty {
+                token = ExternalMCPPreferences.shared.readToken() ?? ""
+            }
+            if token.isEmpty {
+                FileHandle.standardError.write(Data("FreeJumpMCP --external: missing FREEJUMP_MCP_TOKEN or Keychain token. Enable External MCP in FreeJump Settings › General.\n".utf8))
+            }
+        }
 
         let stdin = FileHandle.standardInput
         let stdout = FileHandle.standardOutput
@@ -75,7 +90,7 @@ struct FreeJumpMCPServer {
                     ],
                     "serverInfo": [
                         "name": "freejump-mcp",
-                        "version": "0.7.9"
+                        "version": "0.7.10"
                     ]
                 ]
             ]

@@ -138,6 +138,10 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
     /// Keep the microphone open and act on speech that starts with the wake phrase.
     public var handsFree: Bool = false
     public var wakePhrase: String = WakePhrase.defaultPhrase
+    /// Opt-in full-duplex barge-in: speaking while TTS or a turn is active interrupts & steers.
+    public var bargeInEnabled: Bool = false
+    /// Optional realtime voice bridge provider (Preview).
+    public var realtimeVoiceProvider: RealtimeVoiceProvider = .off
 
     public init() {}
 
@@ -148,7 +152,7 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case engine, language, talkShortcut, sendAfterSpeaking, earlyTranscription, fallbackToApple
         case serviceBaseURL, serviceModel, localWhisperURL, localWhisperModel
-        case speakReplies, handsFree, wakePhrase
+        case speakReplies, handsFree, wakePhrase, bargeInEnabled, realtimeVoiceProvider
     }
 
     public init(from decoder: Decoder) throws {
@@ -167,6 +171,8 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
         speakReplies = (try? c.decodeIfPresent(Bool.self, forKey: .speakReplies)) ?? d.speakReplies
         handsFree = (try? c.decodeIfPresent(Bool.self, forKey: .handsFree)) ?? d.handsFree
         wakePhrase = (try? c.decodeIfPresent(String.self, forKey: .wakePhrase)) ?? d.wakePhrase
+        bargeInEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .bargeInEnabled)) ?? d.bargeInEnabled
+        realtimeVoiceProvider = (try? c.decodeIfPresent(RealtimeVoiceProvider.self, forKey: .realtimeVoiceProvider)) ?? d.realtimeVoiceProvider
         if talkShortcut.problem != nil { talkShortcut = d.talkShortcut }
     }
 
