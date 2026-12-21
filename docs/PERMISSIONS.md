@@ -9,7 +9,8 @@ FreeJump **never prompts for macOS permissions automatically on launch**. You ca
 | **Accessibility** | Required *(for Mac control)* | Read bounded, non-secure UI trees from scoped app windows and execute actions (`focus_window`, `press`, `set_value`) after your explicit one-use confirmation. | No |
 | **Screen Recording** | Recommended | Optional future visual screen context sharing. Not required for text chat or Accessibility-based window control. | Yes |
 | **Input Monitoring** | Optional | Not required for the global `⌥ Space` shortcut (FreeJump uses a Carbon hotkey that does not need Input Monitoring). Reserved for optional future shortcuts. | Yes |
-| **Microphone** | Optional | Optional push-to-talk voice input. | No |
+| **Microphone** | Optional | Push to talk and optional hands-free listening ([Voice](VOICE.md)). Audio stays in memory. | No |
+| **Speech Recognition** | Optional | Turns speech into text with Apple's recognition on this Mac. Nothing is sent for it. | No |
 
 ## Why FreeJump Uses a Drag-and-Drop Helper
 

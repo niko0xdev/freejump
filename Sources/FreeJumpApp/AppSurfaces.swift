@@ -63,38 +63,11 @@ struct WindowDragArea: NSViewRepresentable {
     }
 }
 
-/// Registers a global Carbon hotkey (`⌥ Space`) without requiring Input Monitoring permission.
+/// Registers the global `⌥ Space` panel hotkey without requiring Input Monitoring permission.
+@MainActor
 final class GlobalHotKeyManager {
-    private static var handler: (() -> Void)?
-    private var hotKeyRef: EventHotKeyRef?
-    private var eventHandlerRef: EventHandlerRef?
-
     init(keyCode: UInt32 = UInt32(kVK_Space), modifiers: UInt32 = UInt32(optionKey), onTrigger: @escaping () -> Void) {
-        Self.handler = onTrigger
-
-        var eventType = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
-        let callback: EventHandlerUPP = { _, _, _ in
-            DispatchQueue.main.async {
-                GlobalHotKeyManager.handler?()
-            }
-            return noErr
-        }
-        InstallEventHandler(GetApplicationEventTarget(), callback, 1, &eventType, nil, &eventHandlerRef)
-
-        let hotKeyID = EventHotKeyID(signature: OSType(0x464A4D50), id: 1) // "FJMP"
-        RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef)
-    }
-
-    deinit {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-        }
-        if let eventHandlerRef {
-            RemoveEventHandler(eventHandlerRef)
-        }
+        HotKeyCenter.shared.register(id: HotKeyID.openPanel, keyCode: keyCode, modifiers: modifiers, onPress: onTrigger)
     }
 }
 
@@ -464,6 +437,8 @@ final class FloatingComposerController: ObservableObject {
 @MainActor
 final class ExpandedChatController: ObservableObject {
     private var controller: NSWindowController?
+
+    var isVisible: Bool { controller?.window?.isVisible == true }
 
     func show(
         model: ChatWindowModel,

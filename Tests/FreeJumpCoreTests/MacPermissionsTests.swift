@@ -7,7 +7,9 @@ struct MacPermissionsTests {
     @Test("Covers all four Skydive/Freefall macOS permission kinds with valid Settings URLs")
     func permissionDefinitionsAndURLs() {
         let kinds = MacPermissionKind.allCases
-        #expect(kinds == [.accessibility, .screenRecording, .inputMonitoring, .microphone])
+        #expect(kinds == [.accessibility, .screenRecording, .inputMonitoring, .microphone, .speechRecognition])
+        #expect(MacPermissionKind.speechRecognition.usesSystemPrompt && MacPermissionKind.microphone.usesSystemPrompt)
+        #expect(!MacPermissionKind.accessibility.usesSystemPrompt)
         #expect(MacPermissionKind.accessibility.isRequiredForCore == true)
         #expect(MacPermissionKind.screenRecording.isRecommended == true)
         #expect(MacPermissionKind.screenRecording.requiresRelaunchAfterGrant == true)

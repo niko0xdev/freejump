@@ -4,12 +4,14 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import IOKit.hid
+import Speech
 
 public enum MacPermissionKind: String, CaseIterable, Identifiable, Codable, Sendable {
     case accessibility
     case screenRecording
     case inputMonitoring
     case microphone
+    case speechRecognition
 
     public var id: Self { self }
 
@@ -25,6 +27,12 @@ public enum MacPermissionKind: String, CaseIterable, Identifiable, Codable, Send
         self == .screenRecording || self == .inputMonitoring
     }
 
+    /// Granted through the system's own prompt rather than by dragging
+    /// FreeJump into a list in System Settings.
+    public var usesSystemPrompt: Bool {
+        self == .microphone || self == .speechRecognition
+    }
+
     public var settingsURLString: String {
         switch self {
         case .accessibility:
@@ -35,6 +43,8 @@ public enum MacPermissionKind: String, CaseIterable, Identifiable, Codable, Send
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
         case .microphone:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        case .speechRecognition:
+            return "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition"
         }
     }
 
@@ -44,6 +54,7 @@ public enum MacPermissionKind: String, CaseIterable, Identifiable, Codable, Send
         case .screenRecording: return "rectangle.dashed.badge.record"
         case .inputMonitoring: return "keyboard"
         case .microphone: return "mic"
+        case .speechRecognition: return "waveform"
         }
     }
 }
@@ -120,6 +131,18 @@ public enum MacPermissionService {
             @unknown default:
                 state = .notDetermined
             }
+
+        case .speechRecognition:
+            switch SFSpeechRecognizer.authorizationStatus() {
+            case .authorized:
+                state = .granted
+            case .denied, .restricted:
+                state = .denied
+            case .notDetermined:
+                state = .notDetermined
+            @unknown default:
+                state = .notDetermined
+            }
         }
         return MacPermissionStatus(kind: kind, state: state)
     }
@@ -144,6 +167,16 @@ public enum MacPermissionService {
             let current = AVCaptureDevice.authorizationStatus(for: .audio)
             if current == .notDetermined {
                 _ = await AVCaptureDevice.requestAccess(for: .audio)
+            } else if current != .authorized {
+                openSystemSettings(for: kind)
+            }
+
+        case .speechRecognition:
+            let current = SFSpeechRecognizer.authorizationStatus()
+            if current == .notDetermined {
+                _ = await withCheckedContinuation { (continuation: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+                    SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+                }
             } else if current != .authorized {
                 openSystemSettings(for: kind)
             }

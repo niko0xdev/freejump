@@ -3,6 +3,16 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Voice input** ([`docs/VOICE.md`](docs/VOICE.md)):
+  - Push to talk on its own shortcut (default ⌃⌥V, recordable in **Settings › Voice**), plus a mic button in the composer with a live waveform. The text lands in the composer to edit before sending, unless **Send right away** is on.
+  - Speech to text on this Mac by default (SpeechAnalyzer on macOS 26 and later, on-device `SFSpeechRecognizer` earlier), a Whisper server on localhost, or any OpenAI-compatible transcription service with its key in the Keychain, with Apple's on-device speech as the fallback.
+  - Silence gate, noise tag cleanup, a 120-second cap, whole-utterance stop words in English and Vietnamese, and early transcription in the pause before release.
+  - Opt-in spoken summaries of finished turns, and opt-in hands-free listening gated by a wake phrase (on-device engines only).
+  - **Speech Recognition** permission in Settings and Doctor.
+
 ## [0.7.1] - 2026-12-21
 
 Patch release fixing app activation for running apps like Slack, Electron AX window reading, Vietnamese instant routing, Fast GUI streaming/parsing with adaptive-thinking models, and macOS permission status & relaunch UX.

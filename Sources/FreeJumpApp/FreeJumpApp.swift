@@ -130,6 +130,18 @@ final class LaunchCoordinator: ObservableObject {
                 )
             }
         }
+        VoiceController.shared.attach(model: model) { [weak floating, weak windows] in
+            guard let floating, let windows else { return }
+            // Voice lands in the composer, so make sure one is on screen.
+            if windows.isVisible || floating.isVisible { return }
+            floating.show(
+                model: model,
+                expanded: windows,
+                settings: settings,
+                doctor: doctor,
+                permissionSetup: permissionSetup
+            )
+        }
         takeoverMonitor = GlobalTakeoverMonitor(
             isAgentActing: { [weak model] in
                 guard let model else { return false }
@@ -698,6 +710,7 @@ struct ChatWindow: View {
     @State private var confirmClear = false
     @State private var pillInputHeight: CGFloat = 28
     @AppStorage("io.github.niko0xdev.freejump.appearance") private var appearanceRaw: String = FJAppearance.system.rawValue
+    @ObservedObject private var voice = VoiceController.shared
 
     private var compact: Bool { surface == .panel }
 
@@ -1147,6 +1160,10 @@ struct ChatWindow: View {
                 }
             }
 
+            if VoiceStatusRow(voice: voice).isVisible {
+                VoiceStatusRow(voice: voice)
+            }
+
             HStack(spacing: 6) {
                 Button {
                     model.chooseWorkspace()
@@ -1178,6 +1195,8 @@ struct ChatWindow: View {
                 .accessibilityLabel(Localizer.string("action.mac_scope"))
 
                 Spacer(minLength: 4)
+
+                VoiceMicButton(voice: voice)
 
                 if model.busy || model.stopping {
                     stopIconButton

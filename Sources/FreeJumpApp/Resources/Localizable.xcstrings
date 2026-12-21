@@ -1577,13 +1577,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Optional voice commands (push-to-talk, planned for v2)."
+            "value": "Push to talk: hold the talk keys and speak."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lệnh giọng nói tuỳ chọn (nhấn để nói, dự kiến cho v2)."
+            "value": "Nhấn giữ để nói: giữ phím nói rồi nói."
           }
         }
       }
@@ -1632,6 +1632,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ghi màn hình (Screen Recording)"
+          }
+        }
+      }
+    },
+    "mac_perm.speechRecognition.desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turns push to talk into text on this Mac."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chuyển lời nói khi giữ phím thành chữ ngay trên máy."
+          }
+        }
+      }
+    },
+    "mac_perm.speechRecognition.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech Recognition"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhận dạng giọng nói"
           }
         }
       }
@@ -2982,6 +3014,22 @@
         }
       }
     },
+    "settings.tab.voice": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voice"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giọng nói"
+          }
+        }
+      }
+    },
     "status.completed": {
       "localizations": {
         "en": {
@@ -3139,6 +3187,1238 @@
           "stringUnit": {
             "state": "translated",
             "value": "Đang suy luận…"
+          }
+        }
+      }
+    },
+    "voice.action.stop_speaking": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dừng"
+          }
+        }
+      }
+    },
+    "voice.early.auto": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When on this Mac"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khi chạy trên máy"
+          }
+        }
+      }
+    },
+    "voice.early.off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tắt"
+          }
+        }
+      }
+    },
+    "voice.early.on": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Luôn luôn"
+          }
+        }
+      }
+    },
+    "voice.engine.apple": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On this Mac"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trên máy này"
+          }
+        }
+      }
+    },
+    "voice.engine.apple_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple's speech recognition, on device. Nothing is sent."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhận dạng giọng nói của Apple, chạy trên máy. Không gửi gì đi."
+          }
+        }
+      }
+    },
+    "voice.engine.local_whisper": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whisper here"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whisper trên máy"
+          }
+        }
+      }
+    },
+    "voice.engine.local_whisper_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Whisper server you run on this Mac (whisper.cpp, faster-whisper). Only localhost is accepted."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server Whisper bạn tự chạy trên máy (whisper.cpp, faster-whisper). Chỉ chấp nhận localhost."
+          }
+        }
+      }
+    },
+    "voice.engine.service": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Service"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dịch vụ"
+          }
+        }
+      }
+    },
+    "voice.engine.service_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An OpenAI-compatible /v1/audio/transcriptions endpoint: OpenAI, Groq, or your router. Your recording is sent there."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endpoint /v1/audio/transcriptions tương thích OpenAI: OpenAI, Groq hoặc router của bạn. Bản ghi âm sẽ được gửi tới đó."
+          }
+        }
+      }
+    },
+    "voice.error.bad_response": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech service sent no text."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dịch vụ giọng nói không trả về chữ."
+          }
+        }
+      }
+    },
+    "voice.error.http": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech service failed (HTTP %d)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dịch vụ giọng nói lỗi (HTTP %d)."
+          }
+        }
+      }
+    },
+    "voice.error.insecure_url": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech URL must use https."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URL giọng nói phải dùng https."
+          }
+        }
+      }
+    },
+    "voice.error.invalid_url": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech URL is not valid."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URL giọng nói không hợp lệ."
+          }
+        }
+      }
+    },
+    "voice.error.language": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language not available on this Mac."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chưa hỗ trợ ngôn ngữ này."
+          }
+        }
+      }
+    },
+    "voice.error.missing_key": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No speech key. See Settings › Voice."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có key giọng nói. Xem Cài đặt."
+          }
+        }
+      }
+    },
+    "voice.error.not_loopback": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whisper must run on this Mac."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whisper phải chạy trên máy này."
+          }
+        }
+      }
+    },
+    "voice.error.permission": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Speech Recognition first."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hãy cho phép Nhận dạng giọng nói."
+          }
+        }
+      }
+    },
+    "voice.error.timed_out": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech service timed out."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dịch vụ giọng nói quá thời gian."
+          }
+        }
+      }
+    },
+    "voice.error.too_long": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too long (%d s). Say it in parts."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quá dài (%d giây). Hãy nói từng phần."
+          }
+        }
+      }
+    },
+    "voice.error.unauthorised": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech key was refused."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key giọng nói bị từ chối."
+          }
+        }
+      }
+    },
+    "voice.error.unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech is not available right now."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giọng nói tạm thời không dùng được."
+          }
+        }
+      }
+    },
+    "voice.error.unreachable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech service did not answer."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dịch vụ giọng nói không phản hồi."
+          }
+        }
+      }
+    },
+    "voice.language.en_gb": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English (UK)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiếng Anh (Anh)"
+          }
+        }
+      }
+    },
+    "voice.language.en_us": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English (US)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiếng Anh (Mỹ)"
+          }
+        }
+      }
+    },
+    "voice.language.system": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same as this Mac"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Theo ngôn ngữ của máy"
+          }
+        }
+      }
+    },
+    "voice.language.vi": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiếng Việt"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiếng Việt"
+          }
+        }
+      }
+    },
+    "voice.mic.help": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Talk (or hold %@)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nói (hoặc giữ %@)"
+          }
+        }
+      }
+    },
+    "voice.mic.start": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start talking"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bắt đầu nói"
+          }
+        }
+      }
+    },
+    "voice.mic.stop": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish talking"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nói xong"
+          }
+        }
+      }
+    },
+    "voice.note.failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not transcribe. Try again."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không chuyển được thành chữ. Thử lại."
+          }
+        }
+      }
+    },
+    "voice.note.fallback": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used %@ instead."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã dùng %@ thay thế."
+          }
+        }
+      }
+    },
+    "voice.note.handsfree_permissions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hands-free needs mic and speech access."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rảnh tay cần quyền micrô và giọng nói."
+          }
+        }
+      }
+    },
+    "voice.note.hold_keys": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No audio: hold the talk keys."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có âm thanh: hãy giữ phím nói."
+          }
+        }
+      }
+    },
+    "voice.note.mic_denied": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow the microphone first."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hãy cho phép micrô trước."
+          }
+        }
+      }
+    },
+    "voice.note.no_mic": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No microphone is available."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không có micrô nào dùng được."
+          }
+        }
+      }
+    },
+    "voice.note.no_speech": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No speech heard."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không nghe thấy lời nói."
+          }
+        }
+      }
+    },
+    "voice.note.nothing_to_send": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing to send yet."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có gì để gửi."
+          }
+        }
+      }
+    },
+    "voice.note.nothing_to_stop": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Heard stop. Nothing is running."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã nghe lệnh dừng. Không có gì đang chạy."
+          }
+        }
+      }
+    },
+    "voice.note.stopped": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Heard stop. Turn stopped."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã nghe lệnh dừng. Đã dừng lượt."
+          }
+        }
+      }
+    },
+    "voice.settings.after_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After you speak"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sau khi nói"
+          }
+        }
+      }
+    },
+    "voice.settings.allow": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cho phép"
+          }
+        }
+      }
+    },
+    "voice.settings.change_shortcut": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click, then press a new shortcut. Esc cancels."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bấm vào rồi nhấn tổ hợp mới. Esc để huỷ."
+          }
+        }
+      }
+    },
+    "voice.settings.early": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start transcribing early"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chuyển thành chữ sớm"
+          }
+        }
+      }
+    },
+    "voice.settings.engine_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech to text"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chuyển giọng nói thành chữ"
+          }
+        }
+      }
+    },
+    "voice.settings.fallback": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If it fails, use Apple's speech on this Mac"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nếu lỗi, dùng giọng nói Apple trên máy"
+          }
+        }
+      }
+    },
+    "voice.settings.hands_free": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listen for the wake phrase"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nghe câu gọi"
+          }
+        }
+      }
+    },
+    "voice.settings.hands_free_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The microphone stays open. Only speech that starts with “%@” is used; “send”, “clear”, and “stop” work too. Everything else is dropped."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Micrô luôn mở. Chỉ lời bắt đầu bằng “%@” mới được dùng; “gửi đi”, “xoá hết” và “dừng” cũng hoạt động. Mọi lời khác bị bỏ qua."
+          }
+        }
+      }
+    },
+    "voice.settings.hands_free_local_only": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hands-free needs speech to text on this Mac, so a service never hears the room."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rảnh tay cần chuyển giọng nói trên máy, để dịch vụ bên ngoài không nghe thấy cả căn phòng."
+          }
+        }
+      }
+    },
+    "voice.settings.hands_free_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hands-free"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rảnh tay"
+          }
+        }
+      }
+    },
+    "voice.settings.intro": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold the talk keys, speak, and let go. What you said lands in the composer so you can check it before sending."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giữ phím nói, nói, rồi thả ra. Lời bạn nói được đưa vào ô soạn để bạn xem lại trước khi gửi."
+          }
+        }
+      }
+    },
+    "voice.settings.key": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API key"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API key"
+          }
+        }
+      }
+    },
+    "voice.settings.key_invalid": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That key could not be saved."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không lưu được key này."
+          }
+        }
+      }
+    },
+    "voice.settings.key_placeholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste key"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dán key"
+          }
+        }
+      }
+    },
+    "voice.settings.key_saved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved in Keychain"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã lưu trong Keychain"
+          }
+        }
+      }
+    },
+    "voice.settings.language": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ngôn ngữ"
+          }
+        }
+      }
+    },
+    "voice.settings.model": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model"
+          }
+        }
+      }
+    },
+    "voice.settings.press_keys": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press keys…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bấm tổ hợp phím…"
+          }
+        }
+      }
+    },
+    "voice.settings.privacy_body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio is kept in memory only, never written to disk or logs. Voice can fill, send, or clear the composer and stop a turn, but it can never approve an action: approvals always need a click."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Âm thanh chỉ giữ trong bộ nhớ, không ghi ra đĩa hay log. Giọng nói có thể điền, gửi, xoá ô soạn và dừng lượt, nhưng không bao giờ phê duyệt hành động: phê duyệt luôn cần một cú bấm."
+          }
+        }
+      }
+    },
+    "voice.settings.privacy_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your voice"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giọng nói của bạn"
+          }
+        }
+      }
+    },
+    "voice.settings.save_key": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lưu"
+          }
+        }
+      }
+    },
+    "voice.settings.send_after": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send right away"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gửi ngay"
+          }
+        }
+      }
+    },
+    "voice.settings.send_after_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off: the text waits in the composer for you to edit and send. Saying “stop” always stops the running turn."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tắt: văn bản chờ trong ô soạn để bạn sửa rồi gửi. Nói “dừng” luôn dừng lượt đang chạy."
+          }
+        }
+      }
+    },
+    "voice.settings.speak_replies": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read replies aloud"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đọc to câu trả lời"
+          }
+        }
+      }
+    },
+    "voice.settings.speak_replies_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A short summary of each finished turn, spoken on this Mac. The talk keys stop it."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tóm tắt ngắn mỗi lượt xong, đọc ngay trên máy. Phím nói sẽ dừng đọc."
+          }
+        }
+      }
+    },
+    "voice.settings.talk_shortcut": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Talk shortcut"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phím nói"
+          }
+        }
+      }
+    },
+    "voice.settings.talk_shortcut_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold %@ in any app to talk. ⌥ Space still opens the panel."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giữ %@ ở bất kỳ app nào để nói. ⌥ Space vẫn mở panel."
+          }
+        }
+      }
+    },
+    "voice.settings.url": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URL"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URL"
+          }
+        }
+      }
+    },
+    "voice.settings.wake_phrase": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wake phrase"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Câu gọi"
+          }
+        }
+      }
+    },
+    "voice.shortcut.needs_modifier": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add ⌃, ⌥, or ⌘ to the shortcut."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hãy thêm ⌃, ⌥ hoặc ⌘ vào tổ hợp."
+          }
+        }
+      }
+    },
+    "voice.shortcut.reserved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS already uses %@. Pick another."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS đã dùng %@. Hãy chọn phím khác."
+          }
+        }
+      }
+    },
+    "voice.shortcut.same_as_panel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌥ Space opens the panel. Pick another."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌥ Space dùng để mở panel. Hãy chọn phím khác."
+          }
+        }
+      }
+    },
+    "voice.shortcut.taken": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another app uses this shortcut. Pick another."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App khác đang dùng phím này. Hãy chọn phím khác."
+          }
+        }
+      }
+    },
+    "voice.status.hands_free": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hands-free: say “%@, …”"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rảnh tay: nói “%@, …”"
+          }
+        }
+      }
+    },
+    "voice.status.listening": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening… release %@ when done"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang nghe… thả %@ khi nói xong"
+          }
+        }
+      }
+    },
+    "voice.status.speaking": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading the reply aloud"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang đọc câu trả lời"
+          }
+        }
+      }
+    },
+    "voice.status.transcribing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang chuyển thành chữ…"
           }
         }
       }

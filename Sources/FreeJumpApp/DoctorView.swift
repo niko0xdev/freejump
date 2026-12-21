@@ -140,7 +140,7 @@ struct DoctorView: View {
                                 .buttonStyle(FJSecondaryButtonStyle())
                             } else if !perm.isGranted {
                                 Button(Localizer.string("action.request")) {
-                                    if perm.kind != .microphone {
+                                    if !perm.kind.usesSystemPrompt {
                                         permissionSetup?.show(kind: perm.kind, model: model)
                                     }
                                     Task { await model.requestPermission(perm.kind) }
