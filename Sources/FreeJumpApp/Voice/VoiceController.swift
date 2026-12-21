@@ -52,6 +52,8 @@ final class VoiceController: ObservableObject {
     // Hands-free
     private var vad = EnergyVAD()
     private var handsFreeBusy = false
+    private var bargeIn = VoiceBargeInDetector()
+    private var bargeInStartedAt = Date()
 
     private enum Mode { case none, pushToTalk, handsFree }
     private var mode: Mode = .none
@@ -345,6 +347,20 @@ final class VoiceController: ObservableObject {
                 break
             }
         case .handsFree:
+            if settings.bargeInEnabled && (phase == .speaking || (model?.busy == true)) {
+                let linearRMS = Float(pow(10.0, level / 20.0))
+                let elapsedMs = Date().timeIntervalSince(bargeInStartedAt) * 1000.0
+                if bargeIn.consume(level: linearRMS, timestampMs: elapsedMs, isAgentActive: true) {
+                    stopSpeaking()
+                    if let model, model.busy {
+                        model.status = Localizer.string("voice.status.barge_in")
+                    }
+                    handsFreeBusy = false
+                    vad = EnergyVAD()
+                    _ = vad.feed(window)
+                    return
+                }
+            }
             guard !handsFreeBusy, phase != .speaking else { return }
             if case .speechEnded(let pcm)? = vad.feed(window) {
                 handsFreeUtterance(pcm)

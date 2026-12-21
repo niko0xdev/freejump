@@ -138,7 +138,12 @@ public actor FastGUIBackend: AgentBackend {
     private var latestElementTable: ActionableElementSnapshot?
     private var previousElementTable: ActionableElementSnapshot?
     private var pendingInspectJPEG: String?
+    private var pendingAttachedImageJPEG: String?
     private var lastOpenWindows: [String] = []
+
+    public func setNextAttachedImageBase64JPEG(_ jpeg: String?) {
+        pendingAttachedImageJPEG = jpeg
+    }
     private var lastSkillAppKey: String? = nil
     private var stepStartFrontApp: (appName: String, bundleIdentifier: String?) = ("", nil)
 
@@ -476,6 +481,21 @@ public actor FastGUIBackend: AgentBackend {
                 userSections.append("[USER STEERING UPDATE — HIGHEST PRIORITY]\nThe user sent updated instructions while you were working. Follow these immediately, overriding any conflicting earlier plan:\n- \(merged)")
             }
             userSections.append("Step \(step)/\(maxSteps)")
+            let frontInfo = guiDriver.frontmostAppInfo()
+            if let interruption = SystemInterruptionDetector.detect(
+                appName: frontInfo.appName,
+                bundleIdentifier: frontInfo.bundleIdentifier,
+                windowTitle: frontInfo.windowTitle
+            ) {
+                userSections.append(interruption.observationBanner)
+            }
+            let linkedCfg = LinkedDisplayPreferences.shared.config
+            if linkedCfg.enabled,
+               let actionID = linkedCfg.actionDisplayID,
+               let refID = linkedCfg.referenceDisplayID,
+               actionID != refID {
+                userSections.append("\(LinkedDisplayContext.referenceBanner) Action display ID: \(actionID); Read-only reference display ID: \(refID). Only click/type on the Action display.")
+            }
             userSections.append(screenContext.textSummary)
             if !notes.isEmpty {
                 userSections.append("Notes:\n" + notes.suffix(6).map { "- \($0)" }.joined(separator: "\n"))
@@ -501,7 +521,8 @@ public actor FastGUIBackend: AgentBackend {
                 }
             }
 
-            let stepImage = pendingInspectJPEG ?? screenContext.jpegBase64
+            let stepImage = pendingAttachedImageJPEG ?? pendingInspectJPEG ?? screenContext.jpegBase64
+            pendingAttachedImageJPEG = nil
             pendingInspectJPEG = nil
             history.append(FastGUIMessage(
                 role: "user",
@@ -1501,7 +1522,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.9", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.10", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:

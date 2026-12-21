@@ -144,6 +144,7 @@ public actor AgentRegistry {
         case .codex: return major > 0 || minor >= 100
         case .openCode: return major >= 1
         case .pi: return major > 0 || minor >= 1
+        case .geminiCLI: return major > 0 || minor >= 1
         }
     }
 
@@ -157,6 +158,8 @@ public actor AgentRegistry {
             return "Install OpenCode (`opencode`) via Bun or Homebrew and ensure it is in ~/.bun/bin or /opt/homebrew/bin."
         case .pi:
             return "Install Pi coding agent (`pi`) if you want to use it; it is optional and does not support MCP Mac control."
+        case .geminiCLI:
+            return "Install Gemini CLI (`gemini`) via npm or Homebrew (`npm i -g @google/gemini-cli`)."
         }
     }
 

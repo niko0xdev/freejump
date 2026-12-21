@@ -30,7 +30,10 @@ struct MacToolContractTests {
         #expect(try MacToolContractValidator.validate(toolName: "run_applescript", arguments: ["template_id": "mail_unread_count"]) == .runAppleScript(templateID: "mail_unread_count", path: nil))
         #expect(try MacToolContractValidator.validate(toolName: "safari_read", arguments: ["action": "list_tabs"]) == .safariRead(action: "list_tabs", tabHandle: nil))
         #expect(try MacToolContractValidator.validate(toolName: "safari_navigate", arguments: ["action": "navigate_to_url", "url": "https://example.com"]) == .safariNavigate(action: "navigate_to_url", url: "https://example.com", tabHandle: nil))
-        #expect(MacToolName.allCases.count == 22)
+        #expect(try MacToolContractValidator.validate(toolName: "chromium_read", arguments: ["port": 9222]) == .chromiumRead(port: 9222, host: "127.0.0.1"))
+        #expect(try MacToolContractValidator.validate(toolName: "chromium_navigate", arguments: ["url": "https://example.com"]) == .chromiumNavigate(url: "https://example.com", port: 9222, host: "127.0.0.1"))
+        #expect(try MacToolContractValidator.validate(toolName: "chromium_webmcp", arguments: ["action": "list"]) == .chromiumWebMCP(action: "list", toolName: nil, argumentsJSON: nil, port: 9222, host: "127.0.0.1"))
+        #expect(MacToolName.allCases.count == 25)
 
         let expectedClasses: [MacToolName: ToolResourceClass] = [
             .memoryRecall: .compute,
@@ -41,10 +44,13 @@ struct MacToolContractTests {
             .readWindow: .backgroundRead,
             .captureScreen: .backgroundRead,
             .safariRead: .backgroundRead,
+            .chromiumRead: .backgroundRead,
             .press: .backgroundWrite,
             .setValue: .backgroundWrite,
             .runAppleScript: .backgroundWrite,
             .safariNavigate: .backgroundWrite,
+            .chromiumNavigate: .backgroundWrite,
+            .chromiumWebMCP: .backgroundWrite,
             .focusWindow: .foreground,
             .openApp: .foreground,
             .openURL: .foreground,
@@ -61,7 +67,7 @@ struct MacToolContractTests {
             #expect(tool.resourceClass == cls)
         }
         let defs = MacToolContractValidator.toolDefinitions()
-        #expect(defs.count == 22)
+        #expect(defs.count == 25)
         #expect(defs.allSatisfy { ($0["resource_class"] as? String)?.isEmpty == false })
     }
 

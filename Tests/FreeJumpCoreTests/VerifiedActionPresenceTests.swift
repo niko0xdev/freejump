@@ -142,6 +142,9 @@ struct VerifiedActionPresenceTests {
             (.runAppleScript, { ["template_id": "mail_unread_count"] }, [.awaitingApproval, .failed]),
             (.safariRead, { ["action": "list_tabs"] }, [.looking]),
             (.safariNavigate, { ["action": "navigate_to_url", "url": "https://example.com"] }, []),
+            (.chromiumRead, { ["port": 9222] }, [.looking]),
+            (.chromiumNavigate, { ["url": "https://example.com"] }, []),
+            (.chromiumWebMCP, { ["action": "list"] }, []),
         ]
 
         // Ensure table covers EVERY case in MacToolName.

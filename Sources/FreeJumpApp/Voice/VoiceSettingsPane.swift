@@ -83,6 +83,20 @@ struct VoiceSettingsPane: View {
                 .font(.system(size: 13))
             hint(Localizer.string("voice.settings.speak_replies_hint"))
 
+            Toggle(Localizer.string("voice.settings.barge_in"), isOn: $voice.settings.bargeInEnabled)
+                .font(.system(size: 13))
+            hint(Localizer.string("voice.settings.barge_in_hint"))
+
+            row("voice.settings.realtime") {
+                Picker("", selection: $voice.settings.realtimeVoiceProvider) {
+                    ForEach(RealtimeVoiceProvider.allCases) { p in
+                        Text(p.displayName).tag(p)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 200)
+            }
+
             Divider()
             sectionTitle("voice.settings.hands_free_title")
             Toggle(Localizer.string("voice.settings.hands_free"), isOn: $voice.settings.handsFree)

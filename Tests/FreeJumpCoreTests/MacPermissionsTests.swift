@@ -53,7 +53,8 @@ struct MacPermissionsTests {
         #expect(MacPermissionService.accessibilityPaneDisplayName(osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 2, patchVersion: 0)) == "Accessibility")
         #expect(MacPermissionService.accessibilityPaneDisplayName(osVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 1, patchVersion: 0)) == "Accessibility")
         #expect(MacPermissionService.accessibilityPaneDisplayName(osVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)) == "Device Control and Data Access")
-        #expect(MacPermissionService.accessibilityPaneDisplayName(osVersion: OperatingSystemVersion(majorVersion: 28, minorVersion: 0, patchVersion: 0)) == "Device Control and Data Access")
+        #expect(MacPermissionService.accessibilityPaneDisplayName(osVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)) == "System & App Protection Override")
+        #expect(MacPermissionService.accessibilityPaneDisplayName(osVersion: OperatingSystemVersion(majorVersion: 28, minorVersion: 0, patchVersion: 0)) == "System & App Protection Override")
     }
 
     @Test("Distributed accessibility notification constant matches macOS API")

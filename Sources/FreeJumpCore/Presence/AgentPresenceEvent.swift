@@ -15,6 +15,7 @@ public enum AgentPresenceBackend: String, Codable, Equatable, Sendable {
     case codex = "codex"
     case openCode = "opencode"
     case pi = "pi"
+    case geminiCLI = "gemini_cli"
     case local = "local"
 
     public var displayName: String {
@@ -24,6 +25,7 @@ public enum AgentPresenceBackend: String, Codable, Equatable, Sendable {
         case .codex: return "Codex"
         case .openCode: return "OpenCode"
         case .pi: return "Pi"
+        case .geminiCLI: return "Gemini CLI"
         case .local: return "FreeJump"
         }
     }
@@ -34,6 +36,7 @@ public enum AgentPresenceBackend: String, Codable, Equatable, Sendable {
         case .codex: self = .codex
         case .openCode: self = .openCode
         case .pi: self = .pi
+        case .geminiCLI: self = .geminiCLI
         }
     }
 }

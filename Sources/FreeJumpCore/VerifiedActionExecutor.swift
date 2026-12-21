@@ -54,7 +54,10 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
     private let memoryPreferences: (any MemoryPreferencesProvider)?
     private let discoveryHook: AppDiscoveryHook?
     private let apiTierDriver: any APITierDriver
+    private let chromiumTierDriver: any ChromiumTierDriver
     private let targetPIDProvider: (@Sendable () -> pid_t?)?
+    private let permissionModeProvider: (@Sendable () -> PermissionMode)?
+    private let auditLog: ActionAuditLog?
 
     public init(
         scope: WindowScopeManager,
@@ -77,7 +80,10 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         memoryPreferences: (any MemoryPreferencesProvider)? = nil,
         discoveryHook: AppDiscoveryHook? = nil,
         apiTierDriver: any APITierDriver = LiveAPITierDriver.shared,
-        targetPIDProvider: (@Sendable () -> pid_t?)? = nil
+        chromiumTierDriver: any ChromiumTierDriver = LiveChromiumTierDriver.shared,
+        targetPIDProvider: (@Sendable () -> pid_t?)? = nil,
+        permissionModeProvider: (@Sendable () -> PermissionMode)? = nil,
+        auditLog: ActionAuditLog? = ActionAuditLog.shared
     ) {
         self.scope = scope
         self.approvalGate = approvalGate
@@ -96,7 +102,10 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         self.memoryStore = memoryStore
         self.memoryPreferences = memoryPreferences
         self.apiTierDriver = apiTierDriver
+        self.chromiumTierDriver = chromiumTierDriver
         self.targetPIDProvider = targetPIDProvider
+        self.permissionModeProvider = permissionModeProvider
+        self.auditLog = auditLog
         if let memoryStore {
             let prefs = memoryPreferences ?? UserDefaultsMemoryPreferences.shared
             self.memoryGuard = memoryGuard ?? MemoryWriteGuard(store: memoryStore, preferences: prefs)
@@ -209,13 +218,79 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         bundleIdentifier: String? = nil,
         isSecureField: Bool = false
     ) async -> MacApprovalDecision {
+        // Respect Dry-run mode: never execute mutating actions; preview via presence highlight instead.
+        if let mode = permissionModeProvider?(), mode == .dryRun, call.name.isMutating {
+            await emitPresence(
+                generation: startGen,
+                phase: .looking,
+                point: presencePoint,
+                targetRect: presenceRect,
+                label: "Preview: \(presenceLabel)",
+                toolKind: toolKind,
+                appName: appName.isEmpty ? nil : appName,
+                bundleIdentifier: bundleIdentifier,
+                isSecureField: isSecureField
+            )
+            await auditLog?.record(
+                appName: appName,
+                toolName: toolKind,
+                actionCategory: "dry_run_preview",
+                executionPath: "dry_run",
+                approvalDecision: "preview_only",
+                outcome: "skipped"
+            )
+            return .denied(reason: "Dry-run preview mode: action '\(operationLabel)' was previewed and not executed.")
+        }
+
+        // Enforce per-app trust overrides and custom blocklist.
+        if let effectiveMode = AppTrustPolicyStore.shared.effectivePermissionMode(
+            forApp: appName,
+            bundleIdentifier: bundleIdentifier,
+            defaultMode: permissionModeProvider?() ?? .ask
+        ) {
+            if effectiveMode == .readOnly && call.name.isMutating {
+                return .denied(reason: "App '\(appName)' is set to Read-only in App Trust Policy.")
+            }
+            if effectiveMode == .dryRun && call.name.isMutating {
+                return .denied(reason: "Dry-run preview for '\(appName)': action '\(operationLabel)' was not executed.")
+            }
+            if effectiveMode == .auto && call.name.isMutating {
+                let classification = IrreversibleActionClassifier.classify(
+                    call: call,
+                    elementRole: elementRole,
+                    elementLabel: elementLabel,
+                    dialogTitle: dialogContext
+                )
+                if classification == nil {
+                    guard await generationProvider() == startGen else { return .invalidated }
+                    await auditLog?.record(
+                        appName: appName,
+                        toolName: toolKind,
+                        actionCategory: call.name.resourceClass.rawValue,
+                        executionPath: "per_app_auto",
+                        approvalDecision: "auto",
+                        outcome: "approved"
+                    )
+                    return .approved
+                }
+            }
+        } else if !appName.isEmpty && appName != "Screen" && appName != "Shortcuts" && appName != "AppleScript" {
+            return .denied(reason: "App '\(appName)' is blocked by App Trust Policy.")
+        }
+
         let classification = IrreversibleActionClassifier.classify(
             call: call,
             elementRole: elementRole,
             elementLabel: elementLabel,
             dialogTitle: dialogContext
         )
-        let autoAllowed = (await autoApproveSafeActionsProvider()) && (classification == nil)
+        let effectiveDefaultAuto = await autoApproveSafeActionsProvider()
+        let perAppOverride = AppTrustPolicyStore.shared.effectivePermissionMode(
+            forApp: appName,
+            bundleIdentifier: bundleIdentifier,
+            defaultMode: effectiveDefaultAuto ? .auto : .ask
+        )
+        let autoAllowed = (perAppOverride == .auto) && (classification == nil)
         if autoAllowed {
             guard await generationProvider() == startGen else {
                 return .invalidated
@@ -1686,6 +1761,87 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (false, ["status": "verified", "tier": "api", "output": output])
             case .failure(let err):
                 return (true, ["status": "refused", "tier": "api", "error": "safari_mcp_failed", "message": "\(err)"])
+            }
+
+        case .chromiumRead(let port, let host):
+            let startGen = await generationProvider()
+            await emitPresence(
+                generation: startGen,
+                phase: .looking,
+                label: PresenceLabelSanitiser.label(actionVerb: "Chromium", title: "read"),
+                toolKind: MacToolName.chromiumRead.rawValue,
+                appName: "Google Chrome",
+                bundleIdentifier: "com.google.Chrome"
+            )
+            let res = await chromiumTierDriver.readActiveTab(port: port, host: host)
+            switch res {
+            case .success(let output):
+                await auditLog?.record(appName: "Chromium", toolName: "chromium_read", actionCategory: "background_read", executionPath: "cdp", approvalDecision: "read_only", outcome: "ok")
+                return (false, ["status": "ok", "tier": "api", "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "chromium_cdp_failed", "message": "\(err)"])
+            }
+
+        case .chromiumNavigate(let urlString, let port, let host):
+            let startGen = await generationProvider()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: "Google Chrome",
+                windowTitle: urlString,
+                operationLabel: "Chromium navigate",
+                exactText: urlString,
+                presenceLabel: PresenceLabelSanitiser.label(actionVerb: "Navigate", title: urlString),
+                toolKind: MacToolName.chromiumNavigate.rawValue,
+                bundleIdentifier: "com.google.Chrome"
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            guard let url = URL(string: urlString) else {
+                return (true, ["status": "refused", "error": "invalid_url", "message": "Invalid navigation URL."])
+            }
+            let res = await chromiumTierDriver.navigate(url: url, port: port, host: host)
+            switch res {
+            case .success(let output):
+                await auditLog?.record(appName: "Chromium", toolName: "chromium_navigate", actionCategory: "background_write", executionPath: "cdp", approvalDecision: "approved", outcome: "verified")
+                return (false, ["status": "verified", "tier": "api", "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "chromium_cdp_failed", "message": "\(err)"])
+            }
+
+        case .chromiumWebMCP(let action, let toolName, let argumentsJSON, let port, let host):
+            let startGen = await generationProvider()
+            if action == "call" {
+                let decision = await approveOrAutoApprove(
+                    generation: startGen,
+                    call: call,
+                    appName: "Google Chrome",
+                    windowTitle: toolName ?? "webmcp",
+                    elementLabel: toolName,
+                    operationLabel: "WebMCP call '\(toolName ?? "")'",
+                    exactText: argumentsJSON,
+                    presenceLabel: PresenceLabelSanitiser.label(actionVerb: "WebMCP", title: toolName),
+                    toolKind: MacToolName.chromiumWebMCP.rawValue,
+                    bundleIdentifier: "com.google.Chrome"
+                )
+                guard decision == .approved else {
+                    return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+                }
+                guard await generationProvider() == startGen else {
+                    return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+                }
+            }
+            let res = await chromiumTierDriver.webMCP(action: action, toolName: toolName, argumentsJSON: argumentsJSON, port: port, host: host)
+            switch res {
+            case .success(let output):
+                await auditLog?.record(appName: "Chromium", toolName: "chromium_webmcp", actionCategory: action == "list" ? "background_read" : "background_write", executionPath: "webmcp", approvalDecision: action == "list" ? "read_only" : "approved", outcome: "verified")
+                return (false, ["status": "verified", "tier": "api", "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "chromium_webmcp_failed", "message": "\(err)"])
             }
         }
     }

@@ -105,7 +105,7 @@ public actor PiAdapter: AgentBackend {
             args += ["--session", sessionFilePath]
         }
         switch session.profile.permissionMode {
-        case .readOnly:
+        case .readOnly, .dryRun:
             args += ["--tools", "read,grep,find,ls"]
         case .ask, .auto:
             break

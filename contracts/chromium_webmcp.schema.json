@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://freejump.dev/contracts/chromium_webmcp.schema.json",
+  "title": "chromium_webmcp",
+  "description": "Tier 1 Chromium WebMCP tool: lists or invokes structured tools exposed by the current webpage over loopback CDP.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": { "type": "string", "enum": ["list", "call"] },
+    "tool_name": { "type": "string", "maxLength": 64 },
+    "arguments_json": { "type": "string", "maxLength": 4096 },
+    "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+    "host": { "type": "string", "maxLength": 64 }
+  },
+  "required": ["action"]
+}

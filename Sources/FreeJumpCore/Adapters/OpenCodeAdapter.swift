@@ -82,7 +82,7 @@ public actor OpenCodeAdapter: AgentBackend {
 
         let permissions: [String: Any]
         switch session.profile.permissionMode {
-        case .readOnly:
+        case .readOnly, .dryRun:
             permissions = ["edit": "deny", "bash": "deny", "webfetch": "deny"]
         case .ask:
             permissions = ["edit": "ask", "bash": "ask"]
