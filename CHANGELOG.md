@@ -3,6 +3,20 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.12] - 2026-12-21
+
+Open-source launch polish release: refreshed `v0.7.12` launch kit and Retina social preview banner, updated `README.md`, `SECURITY.md`, and GitHub issue/release templates, neutral Fast GUI provider placeholder, Swift 6.3 `@Sendable` warning fix in `AppleSpeechTranscriber`, and macOS `26.5.1` (`arm64`) Developer ID + Apple notarized release verification.
+
+### Changed
+- **Minimalist-modern UI/UX overhaul (`Sources/FreeJumpApp/`)**: New Cool-Slate + Electric Indigo/Cyan design system (`FJTheme`, `FJMotion`), hairline `0.5pt` borders, zero drop shadows, compact auto-sizing composer (floating pill `46pt` → `36pt`), flat `FJTextFieldStyle`, hover/press micro-interactions, animated running-pill border, sliding Settings tabs, and a redesigned virtual agent cursor (Bezier pointer, motion ribbon, click ripple, phase-aware collaborator pill) with corner-bracket HUD highlights.
+- **Neutral Fast GUI provider placeholder (`RouterSettings`, `FastGUITests`)**: Replaced the hardcoded default placeholder URL/model (`https://api.zrouter.space/v1` / `claude-coding[1m]`) with neutral placeholders (`https://api.example.com/v1` / `claude-sonnet-4-5`).
+- **Open-source launch kit & docs (`docs/LAUNCH_KIT.md`, `docs/assets/social-preview.png`, `README.md`, `SECURITY.md`, `.github/`)**: Refreshed the `2560×1280` social preview banner, rewrote launch copy for `v0.7.12` (covering `25` MCP tools, Chromium Tier-1/WebMCP, Gemini CLI, Homebrew Cask, `scripts/install.sh`, and `24/24` + `16/16` eval baseline), added a 30–60s demo storyboard, updated `SECURITY.md` with `v0.7.x` safeguards, updated bug report template, aligned `.github/workflows/release.yml` to version-only release titles, and recorded macOS `26.5.1` (`arm64`, Swift `6.3`) verification.
+
+### Fixed
+- **MCPBridgeServer FD double-close (`MCPBridge`)**: `stop()` now only calls `shutdown(cfd, SHUT_RDWR)` to wake blocked handlers while `handleClient` exclusively owns calling `close(fd)`, preventing fatal `EXC_GUARD` (`GUARD_TYPE_FD` `CLOSE`) crashes when file descriptor numbers are reused concurrently.
+- **OnDeviceFastDecider verdict parsing (`FastDecisionRouter`, `RoadmapV0710Tests`)**: Parsed the leading alphabetic word (`VISION` / `TEXT`) instead of substring `.contains("VISION")` so `FoundationModels` replies like `"TEXT — no vision needed"` are classified accurately, and added `allowFoundationModels` for deterministic unit tests.
+- **Swift 6.3 `Sendable` warnings (`AppleSpeechTranscriber`)**: Switched to `@preconcurrency import Speech` and moved `SFSpeechRecognitionTask?` inside the locked `Once` helper so timeout and cancellation paths are concurrency-safe with zero warnings.
+
 ## [0.7.11] - 2026-12-21
 
 Multi-app Accessibility speedups, zero-focus-steal background fast-read, crash fix, and expanded built-in macOS app skills.

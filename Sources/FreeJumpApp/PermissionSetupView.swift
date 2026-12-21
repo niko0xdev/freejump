@@ -82,19 +82,19 @@ struct PermissionSetupView: View {
             .help(Localizer.string("action.close"))
             .accessibilityLabel(Localizer.string("action.close"))
         }
-        .padding(.vertical, 14)
-        .padding(.leading, 14)
-        .padding(.trailing, 12)
+        .padding(.vertical, 12)
+        .padding(.leading, 13)
+        .padding(.trailing, 11)
         .frame(width: 390)
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(.regularMaterial)
-                RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(FJTheme.bgPopover.opacity(0.7))
+                RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous).fill(FJTheme.bgPopover.opacity(0.86))
             }
         )
         .overlay(
             RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous)
-                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                .strokeBorder(FJTheme.borderDefault, lineWidth: FJTheme.hairline)
         )
         .task {
             while !Task.isCancelled {

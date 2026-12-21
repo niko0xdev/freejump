@@ -28,7 +28,7 @@ struct AuditLogSheet: View {
 
             HStack(spacing: 8) {
                 TextField(Localizer.string("audit.search_placeholder"), text: $query)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(FJTextFieldStyle())
                     .onChange(of: query) { _, _ in
                         reload()
                     }
@@ -124,7 +124,7 @@ struct WorkflowReviewSheet: View {
             }
 
             TextField(Localizer.string("workflow.name_placeholder"), text: $workflowName)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(FJTextFieldStyle())
 
             if editableSteps.isEmpty {
                 Text(Localizer.string("workflow.empty"))

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.4.0)"
+        description: "Release tag (e.g. v0.7.12)"
         required: true
         type: string
 
@@ -45,5 +45,5 @@ jobs:
             "dist/FreeJump-${version}-arm64.dmg" \
             "dist/FreeJump-${version}-x86_64.dmg" \
             "dist/SHA256SUMS.txt" \
-            --title "FreeJump ${{ inputs.tag }}" \
+            --title "${{ inputs.tag }}" \
             --notes "FreeJump ${{ inputs.tag }} macOS DMGs (Apple Silicon \`arm64\` and Intel \`x86_64\`). Verify SHA-256 with \`shasum -a 256 -c SHA256SUMS.txt\`."

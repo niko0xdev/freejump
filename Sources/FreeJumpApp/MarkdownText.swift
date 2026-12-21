@@ -51,7 +51,7 @@ struct MarkdownText: View {
         case .quote(let text):
             HStack(alignment: .top, spacing: 8) {
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(FJTheme.borderEmphasized)
+                    .fill(FJTheme.accentDefault.opacity(0.55))
                     .frame(width: 2)
                 inlineText(text, size: fontSize, color: FJTheme.textSecondary)
                     .lineSpacing(2)
@@ -66,10 +66,10 @@ struct MarkdownText: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(8)
-            .background(FJTheme.bgBody.opacity(0.85), in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+            .background(FJTheme.bgInput, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                    .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
             )
 
         case .paragraph(let text):

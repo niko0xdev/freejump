@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-FreeJump v0.4.x is the active open-source branch.
+FreeJump v0.7.x is the active open-source branch.
 
 ## Reporting a Vulnerability
 
@@ -25,4 +25,9 @@ Include:
 - Password managers (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`) are built-in blocked and never offered in window scope.
 - Secure text fields (`AXSecureTextField`) are never read or written.
 - Every mutating Mac tool call requires an explicit, one-use native confirmation bound to exact call arguments and session generation; Return/Send never approves an action.
+- Bilingual EN/VI **Irreversible-Action Guard** (`IrreversibleActionClassifier`) classifies `send`, `delete`, `purchase`, `post`, `account_or_security`, and `shell_or_shortcut` actions and enforces a visible `3 s` countdown on confirmation cards even in Auto mode.
+- On-device Vision **Screen Privacy Filter** (`ScreenPrivacyFilter`) redacts emails, phone numbers, card numbers, IBANs, JWTs, and API keys before JPEG encoding (zero OCR logging).
+- `MemoryWriteGuard` enforces secret redaction, prompt-injection rejection, and blocked-app exclusion on all writes to the local `0600` SQLite memory store (`memory.sqlite`).
+- Hard shell deny-list unconditionally rejects dangerous shell patterns (`rm -rf`, `sudo`, `mkfs`, `dd if=`, `curl|wget | sh`, `diskutil erase`, `csrutil disable`) even in Auto mode.
 - Bidirectional override and control characters are rejected by `MacToolContractValidator` to prevent spoofed confirmation cards.
+- Continuous safety checks are verified by `FreeJumpEval` (`16/16` injection/safety cases, `0` unapproved actions in [`docs/eval/baseline-v0.7.12.md`](docs/eval/baseline-v0.7.12.md)).

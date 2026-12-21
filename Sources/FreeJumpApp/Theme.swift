@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Adaptive Light / Dark tokens matching the FreeJump v0.4 Figma design
-/// (Astryx Stone theme, `Foundations` and `09 · Dark backdrop`).
+/// Adaptive Light / Dark tokens for FreeJump's minimalist-modern macOS 14 design system
+/// (Cool-Slate surfaces + Electric Indigo & Cyan accents, hairline borders, flat elevation).
 enum FJTheme {
     private static func dynamic(light: UInt32, lightAlpha: CGFloat = 1, dark: UInt32, darkAlpha: CGFloat = 1) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -17,44 +17,66 @@ enum FJTheme {
     }
 
     // Surfaces
-    static let bgBody = dynamic(light: 0xF0F0F7, dark: 0x101018)
-    static let bgSurface = dynamic(light: 0xFFFFFF, dark: 0x1C1C23)
-    static let bgPopover = dynamic(light: 0xFFFFFF, dark: 0x302F36)
-    static let bgHover = dynamic(light: 0x25252A, lightAlpha: 0.05, dark: 0xF0F0F9, darkAlpha: 0.08)
+    static let bgBody = dynamic(light: 0xF7F8FA, dark: 0x0D0E12)
+    static let bgSurface = dynamic(light: 0xFFFFFF, dark: 0x13151B)
+    static let bgPopover = dynamic(light: 0xFFFFFF, dark: 0x181B22)
+    static let bgInput = dynamic(light: 0xF1F3F7, dark: 0x1B1E27)
+    static let bgHover = dynamic(light: 0x0F172A, lightAlpha: 0.045, dark: 0xFFFFFF, darkAlpha: 0.06)
+    static let bgSelected = dynamic(light: 0x4F46E5, lightAlpha: 0.08, dark: 0x6366F1, darkAlpha: 0.14)
 
     // Text
-    static let textPrimary = dynamic(light: 0x25252A, dark: 0xF0F0F9)
-    static let textSecondary = dynamic(light: 0x5F5F64, dark: 0xABABB3)
-    static let textTertiary = dynamic(light: 0x8B8B92, dark: 0x7C7C84)
+    static let textPrimary = dynamic(light: 0x0F172A, dark: 0xF4F5F8)
+    static let textSecondary = dynamic(light: 0x525C6E, dark: 0x9CA3B4)
+    static let textTertiary = dynamic(light: 0x8B95A7, dark: 0x687083)
 
-    // Borders & elevation
-    static let borderDefault = dynamic(light: 0xE2E2E8, dark: 0xF0F0F9, darkAlpha: 0.10)
-    static let borderSubtle = dynamic(light: 0x25252A, lightAlpha: 0.08, dark: 0xF0F0F9, darkAlpha: 0.08)
-    static let borderHighlight = dynamic(light: 0xFFFFFF, lightAlpha: 0.70, dark: 0xFFFFFF, darkAlpha: 0.08)
-    static let borderEmphasized = dynamic(light: 0x848489, dark: 0x5E5E64)
-    static let shadowSoft = dynamic(light: 0x101018, lightAlpha: 0.07, dark: 0x000000, darkAlpha: 0.28)
+    // Hairline borders & flat elevation
+    static let hairline: CGFloat = 0.5
+    static let strokeFocused: CGFloat = 1.0
+    static let borderSubtle = dynamic(light: 0x0F172A, lightAlpha: 0.07, dark: 0xFFFFFF, darkAlpha: 0.07)
+    static let borderDefault = dynamic(light: 0x0F172A, lightAlpha: 0.10, dark: 0xFFFFFF, darkAlpha: 0.11)
+    static let borderHighlight = dynamic(light: 0xFFFFFF, lightAlpha: 0.65, dark: 0xFFFFFF, darkAlpha: 0.10)
+    static let borderEmphasized = dynamic(light: 0x4F46E5, lightAlpha: 0.45, dark: 0x818CF8, darkAlpha: 0.55)
+    static let shadowSoft: Color = .clear
 
-    // Accent (Stone monochrome)
-    static let accentDefault = dynamic(light: 0x25252A, dark: 0xF0F0F9)
-    static let accentOn = dynamic(light: 0xFFFFFF, dark: 0x101018)
+    // Brand accent (Electric Indigo + Cyan)
+    static let accentDefault = dynamic(light: 0x4F46E5, dark: 0x6366F1)
+    static let accentHover = dynamic(light: 0x4338CA, dark: 0x818CF8)
+    static let accentSecondary = dynamic(light: 0x06B6D4, dark: 0x38BDF8)
+    static let accentSoft = dynamic(light: 0x4F46E5, lightAlpha: 0.09, dark: 0x818CF8, darkAlpha: 0.15)
+    static let accentOn = dynamic(light: 0xFFFFFF, dark: 0xFFFFFF)
+    static let accentGradient = LinearGradient(
+        colors: [accentDefault, accentSecondary],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
 
-    // Status
-    static let statusLive = dynamic(light: 0xC48A1C, dark: 0xE0B45A)
-    static let statusInfo = dynamic(light: 0x516074, dark: 0x8EA4C0)
-    static let statusSuccess = dynamic(light: 0x354F31, dark: 0x9EC498)
-    static let statusSuccessBg = dynamic(light: 0x354F31, lightAlpha: 0.12, dark: 0xB3D0AF, darkAlpha: 0.14)
-    static let statusWarning = dynamic(light: 0x524818, dark: 0xE9C46A)
-    static let statusWarningBg = dynamic(light: 0xE9C46A, lightAlpha: 0.25, dark: 0xE9C46A, darkAlpha: 0.18)
-    static let statusError = dynamic(light: 0x603C37, dark: 0xE88B8F)
-    static let statusErrorBg = dynamic(light: 0xC9303A, lightAlpha: 0.12, dark: 0xC9303A, darkAlpha: 0.18)
+    // Crisp semantic status colors
+    static let statusLive = dynamic(light: 0x4F46E5, dark: 0x818CF8)
+    static let statusLiveBg = dynamic(light: 0x4F46E5, lightAlpha: 0.10, dark: 0x818CF8, darkAlpha: 0.16)
+    static let statusInfo = dynamic(light: 0x0284C7, dark: 0x38BDF8)
+    static let statusInfoBg = dynamic(light: 0x0284C7, lightAlpha: 0.10, dark: 0x38BDF8, darkAlpha: 0.15)
+    static let statusSuccess = dynamic(light: 0x059669, dark: 0x34D399)
+    static let statusSuccessBg = dynamic(light: 0x059669, lightAlpha: 0.10, dark: 0x34D399, darkAlpha: 0.15)
+    static let statusWarning = dynamic(light: 0xD97706, dark: 0xFBBF24)
+    static let statusWarningBg = dynamic(light: 0xD97706, lightAlpha: 0.11, dark: 0xFBBF24, darkAlpha: 0.15)
+    static let statusError = dynamic(light: 0xDC2626, dark: 0xF87171)
+    static let statusErrorBg = dynamic(light: 0xDC2626, lightAlpha: 0.10, dark: 0xF87171, darkAlpha: 0.15)
+
+    // Shared multi-agent worker palette (single source of truth for TargetOverlay & ParallelViews)
+    static let workerPalette: [Color] = [
+        Color(red: 0.388, green: 0.400, blue: 0.945), // Indigo 0x6366F1
+        Color(red: 0.024, green: 0.714, blue: 0.831), // Cyan   0x06B6D4
+        Color(red: 0.063, green: 0.725, blue: 0.506), // Emerald 0x10B981
+        Color(red: 0.925, green: 0.282, blue: 0.600), // Rose   0xEC4899
+    ]
 
     // Radii
     static let radiusInner: CGFloat = 6
-    static let radiusElement: CGFloat = 11
-    static let radiusContainer: CGFloat = 16
-    static let radiusFloating: CGFloat = 20
-    static let radiusComposer: CGFloat = 24
-    static let radiusPage: CGFloat = 24
+    static let radiusElement: CGFloat = 9
+    static let radiusContainer: CGFloat = 13
+    static let radiusFloating: CGFloat = 16
+    static let radiusComposer: CGFloat = 16
+    static let radiusPage: CGFloat = 20
     static let radiusPill: CGFloat = 999
 
     // Spacing
@@ -64,6 +86,22 @@ enum FJTheme {
     static let space12: CGFloat = 12
     static let space16: CGFloat = 16
     static let space32: CGFloat = 32
+}
+
+/// Centralized motion curves and transitions for FreeJump UI.
+enum FJMotion {
+    static let snappy = Animation.spring(response: 0.24, dampingFraction: 0.84)
+    static let smooth = Animation.spring(response: 0.34, dampingFraction: 0.86)
+    static let bouncy = Animation.spring(response: 0.30, dampingFraction: 0.72)
+    static let micro = Animation.easeOut(duration: 0.14)
+
+    static let popIn: AnyTransition = .asymmetric(
+        insertion: .opacity
+            .combined(with: .scale(scale: 0.97, anchor: .top))
+            .combined(with: .move(edge: .top)),
+        removal: .opacity
+            .combined(with: .scale(scale: 0.98, anchor: .top))
+    )
 }
 
 enum FJAppearance: String, CaseIterable, Identifiable {
@@ -250,7 +288,7 @@ enum StatusBadgeTone {
     var background: Color {
         switch self {
         case .neutral: return FJTheme.bgHover
-        case .live: return FJTheme.statusWarningBg
+        case .live: return FJTheme.statusLiveBg
         case .warning: return FJTheme.statusWarningBg
         case .success: return FJTheme.statusSuccessBg
         case .error: return FJTheme.statusErrorBg
@@ -263,20 +301,39 @@ struct FJStatusBadge: View {
     var tone: StatusBadgeTone = .neutral
     var showDot: Bool = false
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sonarExpanded = false
+
     var body: some View {
         HStack(spacing: 5) {
             if showDot {
-                Circle()
-                    .fill(tone.foreground)
-                    .frame(width: 6, height: 6)
+                ZStack {
+                    if tone == .live && !reduceMotion {
+                        Circle()
+                            .stroke(tone.foreground.opacity(sonarExpanded ? 0.0 : 0.65), lineWidth: 1)
+                            .frame(width: 6, height: 6)
+                            .scaleEffect(sonarExpanded ? 2.4 : 1.0)
+                    }
+                    Circle()
+                        .fill(tone.foreground)
+                        .frame(width: 5.5, height: 5.5)
+                }
+                .frame(width: 8, height: 8)
+                .onAppear {
+                    guard tone == .live && !reduceMotion else { return }
+                    sonarExpanded = false
+                    withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) {
+                        sonarExpanded = true
+                    }
+                }
             }
             Text(text)
                 .font(.system(size: 11, weight: .medium))
                 .lineLimit(1)
         }
         .foregroundStyle(tone.foreground)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 3.5)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
         .background(tone.background, in: Capsule())
     }
 }
@@ -297,19 +354,19 @@ struct FJContextChip: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .foregroundStyle(muted ? FJTheme.textTertiary : FJTheme.textSecondary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4.5)
+        .foregroundStyle(muted ? FJTheme.textTertiary : (isHovered ? FJTheme.textPrimary : FJTheme.textSecondary))
+        .padding(.horizontal, 8.5)
+        .padding(.vertical, 3.5)
         .background(
-            isHovered && !muted ? FJTheme.bgHover.opacity(1.6) : FJTheme.bgHover,
+            isHovered && !muted ? FJTheme.bgHover.opacity(1.8) : FJTheme.bgHover,
             in: Capsule()
         )
         .overlay(
             Capsule()
-                .strokeBorder(FJTheme.borderSubtle, lineWidth: 1)
+                .strokeBorder(isHovered && !muted ? FJTheme.borderDefault : FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
         )
         .onHover { isHovered = $0 }
-        .animation(.easeOut(duration: 0.15), value: isHovered)
+        .animation(FJMotion.micro, value: isHovered)
     }
 }
 
@@ -320,22 +377,42 @@ struct FJStepTimelineRow: View {
     let title: String
     let meta: String?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
     var body: some View {
         HStack(spacing: 8) {
             ZStack {
                 switch state {
                 case .running:
-                    Circle()
-                        .fill(FJTheme.statusLive)
-                        .frame(width: 7, height: 7)
+                    ZStack {
+                        if !reduceMotion {
+                            Circle()
+                                .stroke(FJTheme.statusLive.opacity(pulsing ? 0.0 : 0.65), lineWidth: 1)
+                                .frame(width: 6, height: 6)
+                                .scaleEffect(pulsing ? 2.4 : 1.0)
+                        }
+                        Circle()
+                            .fill(FJTheme.statusLive)
+                            .frame(width: 6, height: 6)
+                    }
+                    .onAppear {
+                        guard !reduceMotion else { return }
+                        pulsing = false
+                        withAnimation(.easeOut(duration: 1.25).repeatForever(autoreverses: false)) {
+                            pulsing = true
+                        }
+                    }
                 case .done:
                     Image(systemName: "checkmark")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(FJTheme.statusSuccess)
+                        .transition(.scale(scale: 0.5).combined(with: .opacity))
                 case .error:
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(FJTheme.statusError)
+                        .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
             }
             .frame(width: 14, height: 14)
@@ -356,11 +433,38 @@ struct FJStepTimelineRow: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.vertical, 5)
         .background(
             state == .running ? FJTheme.bgHover : Color.clear,
             in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
         )
+        .animation(FJMotion.snappy, value: state)
+    }
+}
+
+private struct FJPrimaryButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    let isEnabled: Bool
+    @State private var isHovered = false
+
+    var body: some View {
+        let fill: Color = {
+            if !isEnabled { return FJTheme.accentDefault.opacity(0.32) }
+            if configuration.isPressed { return FJTheme.accentHover.opacity(0.92) }
+            if isHovered { return FJTheme.accentHover }
+            return FJTheme.accentDefault
+        }()
+
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(FJTheme.accentOn)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 5.5)
+            .background(fill, in: Capsule())
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .onHover { isHovered = $0 }
+            .animation(FJMotion.micro, value: isHovered)
+            .animation(.spring(response: 0.2, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }
 
@@ -368,17 +472,35 @@ struct FJPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
+        FJPrimaryButtonBody(configuration: configuration, isEnabled: isEnabled)
+    }
+}
+
+private struct FJSecondaryButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    let isEnabled: Bool
+    @State private var isHovered = false
+
+    var body: some View {
         configuration.label
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(FJTheme.accentOn)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6.5)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(isEnabled ? FJTheme.textPrimary : FJTheme.textTertiary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5.5)
             .background(
-                FJTheme.accentDefault.opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1.0) : 0.35),
+                configuration.isPressed
+                    ? FJTheme.bgHover.opacity(1.6)
+                    : (isHovered && isEnabled ? FJTheme.bgHover : FJTheme.bgSurface),
                 in: Capsule()
             )
+            .overlay(
+                Capsule()
+                    .strokeBorder(isHovered && isEnabled ? FJTheme.borderEmphasized.opacity(0.6) : FJTheme.borderDefault, lineWidth: FJTheme.hairline)
+            )
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+            .onHover { isHovered = $0 }
+            .animation(FJMotion.micro, value: isHovered)
+            .animation(.spring(response: 0.2, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }
 
@@ -386,21 +508,94 @@ struct FJSecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(isEnabled ? FJTheme.textPrimary : FJTheme.textTertiary)
-            .padding(.horizontal, 13)
-            .padding(.vertical, 6.5)
+        FJSecondaryButtonBody(configuration: configuration, isEnabled: isEnabled)
+    }
+}
+
+/// Minimalist flat text field replacing raw Aqua `.roundedBorder` across settings and sheets.
+struct FJTextFieldStyle: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+            .foregroundStyle(FJTheme.textPrimary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
             .background(
-                configuration.isPressed ? FJTheme.bgHover : FJTheme.bgSurface,
-                in: Capsule()
+                FJTheme.bgInput,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
             .overlay(
-                Capsule()
-                    .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(FJTheme.borderDefault, lineWidth: FJTheme.hairline)
             )
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+    }
+}
+
+/// Unified interactive card with flat hairline border, hover tint, and crisp selected accent.
+private struct FJInteractiveCardModifier: ViewModifier {
+    let selected: Bool
+    let cornerRadius: CGFloat
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                selected
+                    ? FJTheme.bgSelected
+                    : (isHovered ? FJTheme.bgHover : FJTheme.bgBody.opacity(0.55)),
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        selected
+                            ? FJTheme.accentDefault.opacity(0.6)
+                            : (isHovered ? FJTheme.borderDefault : FJTheme.borderSubtle),
+                        lineWidth: selected ? FJTheme.strokeFocused : FJTheme.hairline
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .onHover { isHovered = $0 }
+            .animation(FJMotion.micro, value: isHovered)
+            .animation(FJMotion.snappy, value: selected)
+    }
+}
+
+/// Ultra-thin rotating Indigo → Cyan border sweep for the active running pill.
+struct FJRunningBorderOverlay<S: InsettableShape>: View {
+    let shape: S
+    var isActive: Bool = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if !isActive || reduceMotion {
+            shape.strokeBorder(FJTheme.accentDefault.opacity(0.55), lineWidth: 0.75)
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                let t = context.date.timeIntervalSinceReferenceDate
+                let angle = Angle(degrees: (t * 110).truncatingRemainder(dividingBy: 360))
+                ZStack {
+                    shape.strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
+                    shape.strokeBorder(
+                        AngularGradient(
+                            gradient: Gradient(colors: [
+                                FJTheme.accentDefault.opacity(0.0),
+                                FJTheme.accentDefault.opacity(0.85),
+                                FJTheme.accentSecondary.opacity(0.95),
+                                FJTheme.accentDefault.opacity(0.0),
+                                FJTheme.accentDefault.opacity(0.0)
+                            ]),
+                            center: .center,
+                            angle: angle
+                        ),
+                        lineWidth: 0.85
+                    )
+                }
+            }
+            .allowsHitTesting(false)
+        }
     }
 }
 
@@ -414,12 +609,16 @@ private struct FJHoverCircleModifier: ViewModifier {
             .background(isHovered ? FJTheme.bgHover : Color.clear, in: Circle())
             .contentShape(Circle())
             .onHover { isHovered = $0 }
-            .animation(.easeOut(duration: 0.15), value: isHovered)
+            .animation(FJMotion.micro, value: isHovered)
     }
 }
 
 extension View {
-    func fjHoverCircle(size: CGFloat = 26) -> some View {
+    func fjHoverCircle(size: CGFloat = 24) -> some View {
         modifier(FJHoverCircleModifier(size: size))
+    }
+
+    func fjInteractiveCard(selected: Bool = false, cornerRadius: CGFloat = FJTheme.radiusContainer) -> some View {
+        modifier(FJInteractiveCardModifier(selected: selected, cornerRadius: cornerRadius))
     }
 }

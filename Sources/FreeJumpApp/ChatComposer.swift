@@ -9,8 +9,8 @@ import FreeJumpCore
 struct ChatComposer: NSViewRepresentable {
     @Binding var draft: String
     var compactSingleLine: Bool = false
-    var minHeight: CGFloat = 30
-    var maxHeight: CGFloat = 140
+    var minHeight: CGFloat = 22
+    var maxHeight: CGFloat = 128
     var onHeightChange: ((CGFloat) -> Void)? = nil
     let onSend: () -> Void
 
@@ -18,7 +18,7 @@ struct ChatComposer: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
-        scroll.hasVerticalScroller = !compactSingleLine
+        scroll.hasVerticalScroller = false
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
@@ -35,10 +35,10 @@ struct ChatComposer: NSViewRepresentable {
             height: .greatestFiniteMagnitude
         )
         view.textContainer?.lineBreakMode = .byWordWrapping
-        view.textContainerInset = compactSingleLine ? NSSize(width: 6, height: 6) : NSSize(width: 14, height: 11)
-        view.font = compactSingleLine ? .systemFont(ofSize: 13) : .preferredFont(forTextStyle: .body)
+        view.textContainerInset = compactSingleLine ? NSSize(width: 4, height: 3) : NSSize(width: 10, height: 5)
+        view.font = compactSingleLine ? .systemFont(ofSize: 13) : .systemFont(ofSize: 13.5)
         view.textColor = .labelColor
-        view.insertionPointColor = .labelColor
+        view.insertionPointColor = NSColor(FJTheme.accentDefault)
         view.drawsBackground = false
         view.setAccessibilityLabel(Localizer.string("accessibility.composer"))
         view.delegate = context.coordinator
@@ -60,14 +60,24 @@ struct ChatComposer: NSViewRepresentable {
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let view = nsView.documentView as? Editor else { return }
+        let metricsChanged = view.compactPillMode != compactSingleLine
+            || abs(view.minMeasuredHeight - minHeight) >= 0.5
+            || abs(view.maxMeasuredHeight - maxHeight) >= 0.5
         view.compactPillMode = compactSingleLine
         view.minMeasuredHeight = minHeight
         view.maxMeasuredHeight = maxHeight
+        view.textContainerInset = compactSingleLine ? NSSize(width: 4, height: 3) : NSSize(width: 10, height: 5)
+        view.font = compactSingleLine ? .systemFont(ofSize: 13) : .systemFont(ofSize: 13.5)
+        view.insertionPointColor = NSColor(FJTheme.accentDefault)
         view.onHeightChange = { [weak owner = context.coordinator] height in
             owner?.parent.onHeightChange?(height)
         }
         if view.string != draft, !view.hasMarkedText() {
             view.string = draft
+            DispatchQueue.main.async { [weak view] in
+                view?.recalculateHeight()
+            }
+        } else if metricsChanged {
             DispatchQueue.main.async { [weak view] in
                 view?.recalculateHeight()
             }
@@ -91,8 +101,8 @@ struct ChatComposer: NSViewRepresentable {
         var onSend: (() -> Void)?
         var onHeightChange: ((CGFloat) -> Void)?
         var compactPillMode: Bool = false
-        var minMeasuredHeight: CGFloat = 30
-        var maxMeasuredHeight: CGFloat = 140
+        var minMeasuredHeight: CGFloat = 22
+        var maxMeasuredHeight: CGFloat = 128
         private var lastReportedHeight: CGFloat = 0
         private var suppressSubmit = false
         private var newlineModifiers: NSEvent.ModifierFlags = []
@@ -123,8 +133,7 @@ struct ChatComposer: NSViewRepresentable {
         }
 
         func recalculateHeight() {
-            guard compactPillMode,
-                  let textContainer,
+            guard let textContainer,
                   let layoutManager,
                   onHeightChange != nil else { return }
             layoutManager.ensureLayout(for: textContainer)

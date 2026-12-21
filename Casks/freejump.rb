@@ -1,5 +1,5 @@
 cask "freejump" do
-  version "0.7.11"
+  version "0.7.12"
 
   on_arm do
     sha256 "9ab53fa4053fb4919f3d2bd89e415f4638817caab0c34af3b618ff0c92edaf16"

@@ -149,10 +149,10 @@ struct DoctorView: View {
                             }
                         }
                         .padding(10)
-                        .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+                        .background(FJTheme.bgBody.opacity(0.55), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                                .strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
                         )
                     }
 
@@ -173,10 +173,10 @@ struct DoctorView: View {
                                     .foregroundStyle(FJTheme.textSecondary)
                             }
                             .padding(10)
-                            .background(FJTheme.bgSurface, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+                            .background(FJTheme.bgBody.opacity(0.55), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                                    .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+                                    .strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
                             )
                         }
 

@@ -124,7 +124,7 @@ final class PermissionSetupWindowController: ObservableObject {
             )
             panel.isOpaque = false
             panel.backgroundColor = .clear
-            panel.hasShadow = true
+            panel.hasShadow = false
             panel.level = .floating
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.hidesOnDeactivate = false
@@ -310,18 +310,18 @@ final class FloatingComposerController: ObservableObject {
             let host = NSHostingController(rootView: root)
 
             let win = FloatingComposerPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 368, height: 46),
+                contentRect: NSRect(x: 0, y: 0, width: 368, height: 36),
                 styleMask: [.borderless, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
-            win.minSize = NSSize(width: 368, height: 44)
+            win.minSize = NSSize(width: 368, height: 34)
             win.maxSize = NSSize(width: 440, height: 540)
             win.contentViewController = host
-            win.setContentSize(NSSize(width: 368, height: 46))
+            win.setContentSize(NSSize(width: 368, height: 36))
             win.isOpaque = false
             win.backgroundColor = .clear
-            win.hasShadow = true
+            win.hasShadow = false
             win.level = .floating
             win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             win.isMovableByWindowBackground = true
@@ -358,7 +358,7 @@ final class FloatingComposerController: ObservableObject {
     func updateSize(width: CGFloat, height: CGFloat) {
         guard let panel, width.isFinite, height.isFinite, width > 0, height > 0 else { return }
         let targetW = max(368, min(ceil(width), 440))
-        let targetH = max(44, min(ceil(height), 540))
+        let targetH = max(34, min(ceil(height), 540))
         let currentFrame = panel.frame
         if abs(currentFrame.width - targetW) < 1 && abs(currentFrame.height - targetH) < 2 {
             return
@@ -421,7 +421,7 @@ final class FloatingComposerController: ObservableObject {
             if let screen = NSScreen.screens.first(where: { $0.visibleFrame.insetBy(dx: -40, dy: -40).contains(anchor) }) {
                 let sf = screen.visibleFrame
                 let w = panel.frame.width > 0 ? panel.frame.width : 368
-                let h = panel.frame.height > 0 ? panel.frame.height : 46
+                let h = panel.frame.height > 0 ? panel.frame.height : 36
                 let x = round(max(sf.minX + 12, min(savedMidX - w / 2, sf.maxX - w - 12)))
                 let y = round(max(sf.minY + 12, min(savedTopY - h, sf.maxY - h - 6)))
                 isProgrammaticMove = true
@@ -437,7 +437,7 @@ final class FloatingComposerController: ObservableObject {
         let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let width: CGFloat = panel.frame.width > 0 ? panel.frame.width : 368
-        let height: CGFloat = panel.frame.height > 0 ? panel.frame.height : 46
+        let height: CGFloat = panel.frame.height > 0 ? panel.frame.height : 36
         let x = round(screenFrame.midX - width / 2)
         let y = round(screenFrame.maxY - height - 14)
         isProgrammaticMove = true

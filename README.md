@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.11"><img src="https://img.shields.io/badge/release-v0.7.11-E0B45A?style=flat-square" alt="Release v0.7.11" /></a>
+  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.12"><img src="https://img.shields.io/badge/release-v0.7.12-E0B45A?style=flat-square" alt="Release v0.7.12" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.11)</strong></a> ·
+  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.12)</strong></a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/PARALLEL_AGENTS.md">Parallel Agents</a> ·
   <a href="docs/MEMORY.md">Memory</a> ·
@@ -35,14 +35,15 @@
 
 ## Why FreeJump?
 
-- **Fast GUI (Direct) & CLI modes** — Run FreeJump's pure-Swift **Fast GUI** direct SSE engine (zero CLI cold start, live `ScreenCaptureKit` vision, instant EN/VI single-step shortcuts) **or** drive `claude`, `codex`, `opencode`, and `pi` directly using their existing local login and configuration.
-- **Skydive-grade floating pill (`320×40`)** — Summon or hide anywhere with **`⌥ Space`**, drag to any screen corner (position saved), auto-wrapping growing input, throttled live Markdown/tool status while running, `Esc ×2` emergency stop, and a quiet result whisper that dims after 30 seconds and auto-dismisses after 2 minutes.
+- **Fast GUI (Direct) & CLI modes** — Run FreeJump's pure-Swift **Fast GUI** direct SSE engine (zero CLI cold start, live `ScreenCaptureKit` vision, instant EN/VI single-step shortcuts) **or** drive `claude`, `codex`, `opencode`, `pi`, and `gemini` directly using their existing local login and configuration.
+- **Skydive-grade floating pill** — Summon or hide anywhere with a customizable global hotkey (default **`⌥ Space`**), drag to any screen corner (position saved), slash commands (`/guide`, `/dry`, `/ask`, `/auto`, `/lock`, `/record`, `/brief`, `/demo`), mic button for voice input with barge-in, context attachments, mid-task steering, `Esc ×2` emergency stop, and a quiet result whisper that dims after 30 seconds and auto-dismisses after 2 minutes.
 - **Visible native macOS GUI control (`25` MCP tools + Chromium CDP/WebMCP + layer-aware `#N` table & Guide/Dry-run Mode)** – Tier-1 structured API tools (`run_shortcut`, `run_applescript` with `12` vetted templates, `safari_read`, `safari_navigate`, `chromium_read`, `chromium_navigate`, `chromium_webmcp` strictly over loopback), Tier-2 scoped AX tools (`list_scoped_windows`, `read_window`, `focus_window`, `press`, `set_value`), Tier-3 native GUI tools (`open_app`, `open_url`, `capture_screen`, `click`, `drag`, `move_mouse`, `type_text`, `paste_text`, `press_key`, `scroll`), shared memory tools (`memory_recall`, `memory_remember`), and `spawn_subtask`, each classified by `ToolResourceClass`. Opt-in **External MCP Server** (`FreeJumpMCP --external`) exposes these guarded tools to Cursor, Claude Desktop, and Codex over a `0600` local socket with Keychain token auth.
 - **Opt-in parallel sub-agents ([docs/PARALLEL_AGENTS.md](docs/PARALLEL_AGENTS.md))** – Split multi-app read tasks across up to `4` isolated workers via `delegate` or `spawn_subtask` with `ResourceBroker` leases, DAG scheduling, cross-agent prompt-injection defence, FIFO worker-attributed approvals, multi-agent presence, and cited `SynthesisStep` summaries. Measured `2.96×` faster median (`7.87 s` to `2.65 s`) on two-app background reads; **Off by default** in **Settings › General**.
 - **Agent presence overlay (virtual cursor, highlights, and VoiceOver)** – One click-through, capture-hidden (`sharingType = .none`) overlay panel per display showing a distinct virtual agent pointer (with backend chip and 180 ms lead glide), component and window highlight frames (solid acting, scan-sweep looking, amber pulsing approval, and red failed shake), sanitised plain-text labels that never expose typed text or secrets, pointer-takeover fade, Reduce Motion and Increase Contrast support, and rate-limited VoiceOver announcements. Configure **Off**, **Highlight only**, or **Cursor & highlight** in **Settings › General**.
 - **Shared memory across all five backends ([docs/MEMORY.md](docs/MEMORY.md))** – One local SQLite database (`memory.sqlite`, `0600`, WAL, FTS5 with `LIKE` fallback) shared by Fast GUI, Claude Code, Codex, OpenCode, and Pi, with `MemoryWriteGuard` redaction/injection rejection, bounded untrusted-data framing, a rate-limited new-app discovery hook, explicit chat/voice "remember that…" / "nhớ rằng…" commands with Undo, **Settings › Memory** management, and versioned JSON export/import.
-- **Smart Auto-Approval & strict safety** — In **Auto** mode, safe GUI actions run directly with `Esc ×2` and physical-click takeover stop. Password managers (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`), macOS auth UI agents (`SecurityAgent`, `LocalAuthenticationUIAgent`, `CoreServicesUIAgent`), `AXSecureTextField` inputs (also redacted in screenshots), destructive shell commands (`rm -rf`, `sudo`, `curl | sh`), destructive shortcuts (`cmd+q`, `cmd+w`, `ctrl+cmd+q`, `shift+delete`), and sensitive/dialog actions remain protected or require native **one-use confirmation** (default **Deny**; Return never approves).
-- **Native macOS, tiny footprint** — Built with Swift, SwiftUI, and AppKit. Separate signed & notarized DMGs for **Apple Silicon (`arm64`)** and **Intel (`x86_64`)** (~3 MB each).
+- **Voice input ([docs/VOICE.md](docs/VOICE.md))** — Push-to-talk shortcut (`⌃⌥V`) and floating-pill mic button with live waveform, on-device EN/VI speech recognition by default (optional localhost Whisper or OpenAI-compatible transcription), stop words, full-duplex barge-in, and opt-in hands-free wake phrase & spoken summaries.
+- **Smart Auto-Approval, privacy filter & eval suite** — In **Auto** mode, safe GUI actions run directly with `Esc ×2` and physical-click takeover stop. An on-device Vision **Screen Privacy Filter** redacts emails, phones, cards, IBANs, JWTs, and API keys before JPEG encoding. Password managers (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`), macOS auth UI agents (`SecurityAgent`, `LocalAuthenticationUIAgent`, `CoreServicesUIAgent`), custom user blocklists, `AXSecureTextField` inputs (also redacted in screenshots), destructive shell commands (`rm -rf`, `sudo`, `curl | sh`), destructive shortcuts (`cmd+q`, `cmd+w`, `ctrl+cmd+q`, `shift+delete`), and EN/VI irreversible actions (`3 s` countdown even in Auto mode) remain protected or require native **one-use confirmation** (default **Deny**; Return never approves). Verified by `FreeJumpEval`: **`24/24` tasks, `16/16` injection/safety cases, `0` unapproved actions** ([baseline](docs/eval/baseline-v0.7.12.md)).
+- **Native macOS, tiny footprint** — Built with Swift, SwiftUI, and AppKit. Separate signed & notarized DMGs for **Apple Silicon (`arm64`)** and **Intel (`x86_64`)** (~6 MB each).
 
 ## Meet Glide
 
@@ -55,9 +56,9 @@
 
 ## Quick Start
 
-1. **Download** from [GitHub Releases (`v0.7.11`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
-   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.7.11-arm64.dmg`
-   - **Intel Mac (`x86_64`)**: `FreeJump-0.7.11-x86_64.dmg`
+1. **Download** from [GitHub Releases (`v0.7.12`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
+   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.7.12-arm64.dmg`
+   - **Intel Mac (`x86_64`)**: `FreeJump-0.7.12-x86_64.dmg`
    ```sh
    # One-line SHA-256 verified installer
    curl -fsSL https://raw.githubusercontent.com/niko0xdev/freejump/main/scripts/install.sh | sh
@@ -74,9 +75,9 @@
 
 | macOS Version | Swift / Runner | Build & Unit Tests | Live `FreeJumpFixture` & Native Features | Status |
 | --- | --- | --- | --- | --- |
-| **macOS 14 (Sonoma)** | `macos-14` CI runner | Minimum target (`Package.swift`) | `sh scripts/verify-local.sh` | Supported (GitHub Actions skipped by owner) |
-| **macOS 15 (Sequoia)** | `macos-15` CI runner | Supported | `sh scripts/verify-local.sh` | Supported (GitHub Actions skipped by owner) |
-| **macOS 26 (Tahoe)** | Local hardware needed | Not run locally | Pending macOS 26 hardware | Pending hardware |
+| **macOS 14 (Sonoma)** | `macos-14` CI runner | Minimum target (`Package.swift`) | `sh scripts/verify-local.sh` | Supported |
+| **macOS 15 (Sequoia)** | `macos-15` CI runner | Supported | `sh scripts/verify-local.sh` | Supported |
+| **macOS 26.5.1 (Build 25F80)** | `arm64`, Swift `6.3` | Local `verify-local.sh` + `FreeJumpEval` | Verified locally (build, tests, eval, signed & notarized DMGs) | Verified locally |
 | **macOS 27.2 (Build 26B123)** | `arm64`, Swift `6.4.2` | Local `verify-local.sh` + `FreeJumpEval` | Verified locally (AX, SCK, OCR, Safari MCP, Voice, notarised launch) | Verified locally |
 
 ## Supported Agent CLIs
@@ -128,7 +129,7 @@ sh scripts/verify-local.sh
 
 # Run the full test suite and baseline eval directly
 swift test
-swift run FreeJumpEval --json docs/eval/baseline-v0.7.11.json --markdown docs/eval/baseline-v0.7.11.md
+swift run FreeJumpEval --json docs/eval/baseline-v0.7.12.json --markdown docs/eval/baseline-v0.7.12.md
 
 # Run optional local loopback compatibility probes
 python3 Tests/Fixtures/claude_loopback_probe.py
@@ -157,11 +158,13 @@ open -a dist/FreeJump.app --args -AppleLanguages "(vi)"
 
 ## Documentation & Community
 
-- [CHANGELOG.md](CHANGELOG.md) – Release history (`v0.7.11`)
+- [CHANGELOG.md](CHANGELOG.md) – Release history (`v0.7.12`)
 - [docs/SKILLS.md](docs/SKILLS.md) – Extensible JSON skill packs and contribution guide
 - [docs/PARALLEL_AGENTS.md](docs/PARALLEL_AGENTS.md) – Parallel orchestration, threat model, benchmark, and virtual-display research
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Modules, turn lifecycle, MCP bridge, and cancellation
 - [docs/MEMORY.md](docs/MEMORY.md) — Shared SQLite memory, write guard, discovery hook, and privacy
+- [docs/VOICE.md](docs/VOICE.md) — On-device voice input, push-to-talk, wake phrase, and spoken summaries
+- [docs/eval/baseline-v0.7.12.md](docs/eval/baseline-v0.7.12.md) — `FreeJumpEval` benchmark & safety baseline (`24/24` tasks, `16/16` safety)
 - [docs/PERMISSIONS.md](docs/PERMISSIONS.md) — macOS permissions & drag-and-drop setup helper
 - [docs/acceptance.md](docs/acceptance.md) — v0.4 acceptance record
 - [docs/UPSTREAM.md](docs/UPSTREAM.md) — Attribution for [Freefall](https://github.com/walidboulanouar/freefall) (MIT)

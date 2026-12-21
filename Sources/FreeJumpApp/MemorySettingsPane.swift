@@ -410,11 +410,15 @@ struct MemorySettingsPane: View {
                 }
             }
             .padding(12)
-            .background(FJTheme.bgBody.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+            .background(FJTheme.bgBody.opacity(0.55), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
+                    .strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
+            )
 
             HStack(spacing: 8) {
                 TextField(Localizer.string("memory.search_placeholder"), text: $vm.searchQuery)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(FJTextFieldStyle())
                     .accessibilityLabel(Localizer.string("memory.search_placeholder"))
                     .onChange(of: vm.searchQuery) { _, _ in
                         Task { await vm.refresh() }
@@ -449,8 +453,14 @@ struct MemorySettingsPane: View {
                 }
                 TextEditor(text: $vm.globalCustomInstruction)
                     .font(.system(size: 12))
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
                     .frame(height: 68)
-                    .overlay(RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous).strokeBorder(FJTheme.borderDefault, lineWidth: 1))
+                    .background(FJTheme.bgInput, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(FJTheme.borderDefault, lineWidth: FJTheme.hairline)
+                    )
                 HStack {
                     Button(Localizer.string("memory.custom_save_global")) {
                         vm.saveGlobalCustomInstruction()
@@ -460,10 +470,10 @@ struct MemorySettingsPane: View {
                 }
                 HStack(spacing: 6) {
                     TextField(Localizer.string("memory.custom_app_placeholder"), text: $vm.customAppName)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(FJTextFieldStyle())
                         .frame(width: 120)
                     TextField(Localizer.string("memory.custom_rule_placeholder"), text: $vm.customAppInstruction)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(FJTextFieldStyle())
                     Button(Localizer.string("action.add")) {
                         vm.saveAppCustomInstruction()
                     }
@@ -655,7 +665,7 @@ struct MemorySettingsPane: View {
                 Text(Localizer.string("memory.edit_title"))
                     .font(.system(size: 15, weight: .semibold))
                 TextField(Localizer.string("memory.edit_placeholder"), text: $editDraft)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(FJTextFieldStyle())
                 if let editError {
                     Text(editError)
                         .font(.system(size: 11.5))
@@ -746,7 +756,7 @@ struct MemorySettingsPane: View {
             .accessibilityLabel(Localizer.string("memory.delete_a11y"))
         }
         .padding(10)
-        .background(FJTheme.bgBody.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+        .fjInteractiveCard(selected: false, cornerRadius: FJTheme.radiusElement)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(entry.source.rawValue) \(entry.kind.rawValue): \(entry.text)")
     }

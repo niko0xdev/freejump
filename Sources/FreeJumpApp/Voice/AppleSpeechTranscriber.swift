@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import FreeJumpCore
-import Speech
+@preconcurrency import Speech
 
 /// Apple's speech recognition, on this Mac only. On macOS 26 and later it
 /// uses SpeechAnalyzer's DictationTranscriber; earlier, or when that has no
@@ -61,18 +61,33 @@ struct AppleSpeechTranscriber: SpeechTranscribing {
         final class Once: @unchecked Sendable {
             private let lock = NSLock()
             private var done = false
+            private var task: SFSpeechRecognitionTask?
             func claim() -> Bool {
                 lock.lock(); defer { lock.unlock() }
                 if done { return false }
                 done = true
                 return true
             }
+            func setTask(_ newTask: SFSpeechRecognitionTask?) {
+                lock.lock(); defer { lock.unlock() }
+                if done {
+                    newTask?.cancel()
+                } else {
+                    task = newTask
+                }
+            }
+            func cancelTask() {
+                lock.lock()
+                let current = task
+                task = nil
+                lock.unlock()
+                current?.cancel()
+            }
         }
         let once = Once()
-        var task: SFSpeechRecognitionTask?
         let text: String = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                task = recognizer.recognitionTask(with: request) { result, error in
+                once.setTask(recognizer.recognitionTask(with: request) { result, error in
                     if let result, result.isFinal {
                         if once.claim() { continuation.resume(returning: result.bestTranscription.formattedString) }
                     } else if let error {
@@ -86,16 +101,16 @@ struct AppleSpeechTranscriber: SpeechTranscribing {
                             }
                         }
                     }
-                }
+                })
                 DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
                     if once.claim() {
-                        task?.cancel()
+                        once.cancelTask()
                         continuation.resume(throwing: SpeechToTextError.timedOut)
                     }
                 }
             }
         } onCancel: {
-            task?.cancel()
+            once.cancelTask()
         }
         return text
     }

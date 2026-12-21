@@ -76,11 +76,11 @@ struct SubtaskPlanCard: View {
                 .buttonStyle(FJPrimaryButtonStyle())
             }
         }
-        .padding(14)
-        .background(FJTheme.bgBody, in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+        .padding(12)
+        .background(FJTheme.bgBody.opacity(0.65), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous)
-                .strokeBorder(FJTheme.borderEmphasized, lineWidth: 1)
+                .strokeBorder(FJTheme.accentDefault.opacity(0.45), lineWidth: 0.75)
         )
     }
 }
@@ -91,13 +91,6 @@ struct WorkerListView: View {
     let onCancelWorker: (String) -> Void
     @State private var expandedIDs: Set<String> = []
 
-    private static let palette: [Color] = [
-        Color(red: 0.878, green: 0.706, blue: 0.353),
-        Color(red: 0.22, green: 0.74, blue: 0.97),
-        Color(red: 0.34, green: 0.80, blue: 0.56),
-        Color(red: 0.78, green: 0.52, blue: 0.96),
-    ]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(Localizer.format("parallel.workers.heading", workers.count))
@@ -105,7 +98,7 @@ struct WorkerListView: View {
                 .foregroundStyle(FJTheme.textSecondary)
 
             ForEach(workers) { worker in
-                let tint = Self.palette[abs(worker.colorIndex) % Self.palette.count]
+                let tint = FJTheme.workerPalette[abs(worker.colorIndex) % FJTheme.workerPalette.count]
                 let elapsed = max(0, (worker.endedAt ?? Date()).timeIntervalSince(worker.startedAt))
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
@@ -169,7 +162,7 @@ struct WorkerListView: View {
                 .background(FJTheme.bgBody.opacity(0.65), in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous)
-                        .strokeBorder(tint.opacity(0.35), lineWidth: 1)
+                        .strokeBorder(tint.opacity(0.35), lineWidth: FJTheme.hairline)
                 )
             }
         }

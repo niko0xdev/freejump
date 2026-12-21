@@ -575,7 +575,7 @@ struct FastGUITests {
         let store = InMemoryCredentialStore()
 
         try CustomFastGUIConfigStore.save(
-            config: CustomFastGUIConfig(baseURLString: "https://api.zrouter.space/v1", model: "claude-coding[1m]"),
+            config: CustomFastGUIConfig(baseURLString: "https://api.example.com/v1", model: "claude-sonnet-4-5"),
             apiKey: "sk_test_custom_key",
             defaults: defaults,
             credentials: store
@@ -587,7 +587,7 @@ struct FastGUITests {
             credentials: store
         ))
         #expect(loaded.sourceLabel == "Custom Keychain")
-        #expect(loaded.redactedLabel == "api.zrouter.space · claude-coding[1m]")
+        #expect(loaded.redactedLabel == "api.example.com · claude-sonnet-4-5")
         #expect(!loaded.description.contains("sk_test_custom_key"))
 
         CustomFastGUIConfigStore.clear(defaults: defaults, credentials: store)

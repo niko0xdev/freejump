@@ -8,10 +8,10 @@ labels: type:bug
 A clear, concise description of the bug.
 
 ## Environment
-- FreeJump version or commit SHA (e.g. `v0.4.0`):
+- FreeJump version or commit SHA (e.g. `v0.7.12`):
 - macOS version & chip (e.g. macOS 15, arm64):
-- Agent CLI & version (`claude` / `codex` / `opencode` / `pi`):
-- Permissions granted (Accessibility / Screen Recording):
+- Agent engine / CLI & version (`Fast GUI` / `claude` / `codex` / `opencode` / `pi` / `gemini`):
+- Permissions granted (Accessibility / Screen Recording / Speech Recognition):
 
 ## Steps to Reproduce
 (Use synthetic data only — never include real tokens, prompts, or private documents.)
