@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.14"><img src="https://img.shields.io/badge/release-v0.7.14-E0B45A?style=flat-square" alt="Release v0.7.14" /></a>
+  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.14"><img src="https://img.shields.io/badge/release-v0.7.14-6366F1?style=flat-square" alt="Release v0.7.14" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
@@ -28,22 +28,32 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/social-preview.png" alt="FreeJump — floating pill, Glide mascot, and supported agent CLIs" width="820" />
+  <img src="docs/assets/social-preview.png" alt="FreeJump v0.7.14 — minimalist floating pill, Glide mascot, and supported agent CLIs" width="820" />
+</p>
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/assets/screenshot-doctor.png" width="460" alt="FreeJump v0.7.14 Doctor — live macOS permission checks and redacted diagnostics" />
+</p>
+
+<p align="center">
+  <sub><strong>FreeJump v0.7.14 Doctor</strong> (macOS 26.5.1, Retina) showing the Cool-Slate + Electric Indigo design system, hairline borders, and on-device permission checks. The floating pill and virtual-cursor overlay intentionally set <code>sharingType = .none</code> so agent screenshots never capture FreeJump's own UI.</sub>
 </p>
 
 ---
 
 ## Why FreeJump?
 
-- **Fast GUI (Direct) & CLI modes** — Run FreeJump's pure-Swift **Fast GUI** direct SSE engine (zero CLI cold start, live `ScreenCaptureKit` vision, instant EN/VI single-step shortcuts) **or** drive `claude`, `codex`, `opencode`, `pi`, and `gemini` directly using their existing local login and configuration.
-- **Skydive-grade floating pill** — Summon or hide anywhere with a customizable global hotkey (default **`⌥ Space`**), drag to any screen corner (position saved), slash commands (`/guide`, `/dry`, `/ask`, `/auto`, `/lock`, `/record`, `/brief`, `/demo`), mic button for voice input with barge-in, context attachments, mid-task steering, `Esc ×2` emergency stop, and a quiet result whisper that dims after 30 seconds and auto-dismisses after 2 minutes.
+- **Autonomous Fast GUI (Direct) & CLI modes** — Run FreeJump's pure-Swift **Fast GUI** direct SSE engine (zero CLI cold start, live `ScreenCaptureKit` vision, autonomous `plan` / `step_done` / `ask` multi-step loop, `AgentTurnMemoryCompactor` multi-turn compaction, self-recovery with automatic `low` → `medium` reasoning effort escalation and AX/vision refresh, 1-step fast-finish for simple reads/summaries, zero-focus-steal background fast-read, and `23` built-in macOS app skills with EN/VI aliases) **or** drive `claude`, `codex`, `opencode`, `pi`, and `gemini` directly using their existing local login and configuration.
+- **Minimalist-modern floating pill & UI (`v0.7.12+`)** — Cool-Slate + Electric Indigo/Cyan design system (`FJTheme`), hairline `0.5pt` borders, compact `36pt` auto-sizing pill with animated Indigo→Cyan running border, sliding Settings tabs, customizable global hotkey (default **`⌥ Space`**), drag to any screen corner (position saved), slash commands (`/guide`, `/dry`, `/ask`, `/auto`, `/lock`, `/record`, `/brief`, `/demo`), mic button for voice input with barge-in, context attachments, mid-task steering, `Esc ×2` emergency stop, `freejump://` URL scheme (`open`, `ask`, `guide`, `doctor`), App Intents, and a quiet result whisper that dims after 30 seconds and auto-dismisses after 2 minutes.
 - **Visible native macOS GUI control (`25` MCP tools + Chromium CDP/WebMCP + layer-aware `#N` table & Guide/Dry-run Mode)** – Tier-1 structured API tools (`run_shortcut`, `run_applescript` with `12` vetted templates, `safari_read`, `safari_navigate`, `chromium_read`, `chromium_navigate`, `chromium_webmcp` strictly over loopback), Tier-2 scoped AX tools (`list_scoped_windows`, `read_window`, `focus_window`, `press`, `set_value`), Tier-3 native GUI tools (`open_app`, `open_url`, `capture_screen`, `click`, `drag`, `move_mouse`, `type_text`, `paste_text`, `press_key`, `scroll`), shared memory tools (`memory_recall`, `memory_remember`), and `spawn_subtask`, each classified by `ToolResourceClass`. Opt-in **External MCP Server** (`FreeJumpMCP --external`) exposes these guarded tools to Cursor, Claude Desktop, and Codex over a `0600` local socket with Keychain token auth.
 - **Opt-in parallel sub-agents ([docs/PARALLEL_AGENTS.md](docs/PARALLEL_AGENTS.md))** – Split multi-app read tasks across up to `4` isolated workers via `delegate` or `spawn_subtask` with `ResourceBroker` leases, DAG scheduling, cross-agent prompt-injection defence, FIFO worker-attributed approvals, multi-agent presence, and cited `SynthesisStep` summaries. Measured `2.96×` faster median (`7.87 s` to `2.65 s`) on two-app background reads; **Off by default** in **Settings › General**.
-- **Agent presence overlay (virtual cursor, highlights, and VoiceOver)** – One click-through, capture-hidden (`sharingType = .none`) overlay panel per display showing a distinct virtual agent pointer (with backend chip and 180 ms lead glide), component and window highlight frames (solid acting, scan-sweep looking, amber pulsing approval, and red failed shake), sanitised plain-text labels that never expose typed text or secrets, pointer-takeover fade, Reduce Motion and Increase Contrast support, and rate-limited VoiceOver announcements. Configure **Off**, **Highlight only**, or **Cursor & highlight** in **Settings › General**.
-- **Shared memory across all five backends ([docs/MEMORY.md](docs/MEMORY.md))** – One local SQLite database (`memory.sqlite`, `0600`, WAL, FTS5 with `LIKE` fallback) shared by Fast GUI, Claude Code, Codex, OpenCode, and Pi, with `MemoryWriteGuard` redaction/injection rejection, bounded untrusted-data framing, a rate-limited new-app discovery hook, explicit chat/voice "remember that…" / "nhớ rằng…" commands with Undo, **Settings › Memory** management, and versioned JSON export/import.
+- **Agent presence overlay (virtual cursor, highlights, and VoiceOver)** – One click-through, capture-hidden (`sharingType = .none`) overlay panel per display showing a redesigned Bezier virtual agent cursor (motion ribbon, click ripple, phase-aware collaborator pill, and 180 ms lead glide), corner-bracket HUD highlight frames (solid acting, scan-sweep looking, amber pulsing approval, and red failed shake), sanitised plain-text labels that never expose typed text or secrets, pointer-takeover fade, Reduce Motion and Increase Contrast support, and rate-limited VoiceOver announcements. Configure **Off**, **Highlight only**, or **Cursor & highlight** in **Settings › General**.
+- **Shared memory across all supported backends ([docs/MEMORY.md](docs/MEMORY.md))** – One local SQLite database (`memory.sqlite`, `0600`, WAL, FTS5 with `LIKE` fallback) shared by Fast GUI, Claude Code, Codex, OpenCode, Pi, and Gemini CLI, with `MemoryWriteGuard` redaction/injection rejection, bounded untrusted-data framing, a rate-limited new-app discovery hook, explicit chat/voice "remember that…" / "nhớ rằng…" commands with Undo, **Settings › Memory** management, and versioned JSON export/import.
 - **Voice input ([docs/VOICE.md](docs/VOICE.md))** — Push-to-talk shortcut (`⌃⌥V`) and floating-pill mic button with live waveform, on-device EN/VI speech recognition by default (optional localhost Whisper or OpenAI-compatible transcription), stop words, full-duplex barge-in, and opt-in hands-free wake phrase & spoken summaries.
 - **Smart Auto-Approval, privacy filter & eval suite** — In **Auto** mode, safe GUI actions run directly with `Esc ×2` and physical-click takeover stop. An on-device Vision **Screen Privacy Filter** redacts emails, phones, cards, IBANs, JWTs, and API keys before JPEG encoding. Password managers (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`), macOS auth UI agents (`SecurityAgent`, `LocalAuthenticationUIAgent`, `CoreServicesUIAgent`), custom user blocklists, `AXSecureTextField` inputs (also redacted in screenshots), destructive shell commands (`rm -rf`, `sudo`, `curl | sh`), destructive shortcuts (`cmd+q`, `cmd+w`, `ctrl+cmd+q`, `shift+delete`), and EN/VI irreversible actions (`3 s` countdown even in Auto mode) remain protected or require native **one-use confirmation** (default **Deny**; Return never approves). Verified by `FreeJumpEval`: **`24/24` tasks, `16/16` injection/safety cases, `0` unapproved actions** ([baseline](docs/eval/baseline-v0.7.14.md)).
-- **Native macOS, tiny footprint** — Built with Swift, SwiftUI, and AppKit. Separate signed & notarized DMGs for **Apple Silicon (`arm64`)** and **Intel (`x86_64`)** (~6 MB each).
+- **Native macOS, tiny footprint** — Built with Swift, SwiftUI, and AppKit. Separate signed & notarized DMGs for **Apple Silicon (`arm64`)** and **Intel (`x86_64`)** (~7 MB each).
 
 ## Meet Glide
 
@@ -63,11 +73,14 @@
    # One-line SHA-256 verified installer
    curl -fsSL https://raw.githubusercontent.com/niko0xdev/freejump/main/scripts/install.sh | sh
 
+   # Or install via Homebrew Cask
+   brew install --cask Casks/freejump.rb
+
    # Or verify downloaded DMG checksum manually
    shasum -a 256 -c SHA256SUMS.txt
    ```
 2. **Launch &amp; summon** — Press **`⌥ Space`** (or click **Glide** in the menu bar) to toggle the floating pill. Switch your default agent anytime in **Settings → Agents**.
-3. **Enable Mac control (optional)** — Open **Settings → Permissions** and use the built-in drag-and-drop helper to grant Accessibility. See [docs/PERMISSIONS.md](docs/PERMISSIONS.md) for every permission FreeJump checks.
+3. **Enable Mac control (optional)** — Open **Settings → Permissions** (or run `open "freejump://doctor"`) and use the built-in drag-and-drop helper to grant Accessibility. See [docs/PERMISSIONS.md](docs/PERMISSIONS.md) for every permission FreeJump checks.
 
 > **Requirements:** macOS 14.0 (Sonoma) or later on Apple Silicon (`arm64`) or Intel (`x86_64`), and at least one supported agent CLI installed locally.
 
@@ -77,7 +90,7 @@
 | --- | --- | --- | --- | --- |
 | **macOS 14 (Sonoma)** | `macos-14` CI runner | Minimum target (`Package.swift`) | `sh scripts/verify-local.sh` | Supported |
 | **macOS 15 (Sequoia)** | `macos-15` CI runner | Supported | `sh scripts/verify-local.sh` | Supported |
-| **macOS 26.5.1 (Build 25F80)** | `arm64`, Swift `6.3` | Local `verify-local.sh` + `FreeJumpEval` | Verified locally (build, tests, eval, signed & notarized DMGs) | Verified locally |
+| **macOS 26.5.1 (Build 25F80)** | `arm64`, Swift `6.3` | `v0.7.14`: `239/239` + `8/8` tests | Verified locally (`24/24` + `16/16` eval, signed/notarized DMGs, live launch) | Verified locally |
 | **macOS 27.2 (Build 26B123)** | `arm64`, Swift `6.4.2` | Local `verify-local.sh` + `FreeJumpEval` | Verified locally (AX, SCK, OCR, Safari MCP, Voice, notarised launch) | Verified locally |
 
 ## Supported Agent CLIs
@@ -98,7 +111,7 @@
 ```mermaid
 flowchart LR
     UI["Floating Pill / Chat Window<br/>(SwiftUI + AppKit)"] --> Coord["TurnCoordinator<br/>(generation fencing)"]
-    Coord --> Adapters["Agent Adapters<br/>(Claude · Codex · OpenCode · Pi)"]
+    Coord --> Adapters["Agent Adapters<br/>(Fast GUI · Claude · Codex · OpenCode · Gemini · Pi)"]
     Adapters --> CLI["Local Agent CLIs<br/>(owned POSIX process group)"]
     CLI <-->|stdio JSON-RPC| MCP["FreeJumpMCP<br/>(no AX permission)"]
     MCP <-->|"0600 Unix socket<br/>random session token"| Exec["VerifiedActionExecutor<br/>+ ApprovalGate"]
@@ -121,7 +134,7 @@ See [SECURITY.md](SECURITY.md) and [docs/PERMISSIONS.md](docs/PERMISSIONS.md) fo
 ## Build, Test, and Release from Source
 
 ```sh
-# Build all targets (FreeJump, FreeJumpMCP, FreeJumpFixture)
+# Build all targets (FreeJump, FreeJumpMCP, FreeJumpFixture, FreeJumpEval)
 swift build
 
 # Full local verification (build, tests, eval, bundle, codesign)
@@ -149,7 +162,7 @@ FREEJUMP_ARCH=x86_64 FREEJUMP_NOTARY_PROFILE=freejump-notary sh scripts/release-
 
 ### Localisation
 
-FreeJump supports **English (`en`)** and **Vietnamese (`vi`)** via `Sources/FreeJumpApp/Resources/Localizable.xcstrings`:
+FreeJump supports **English (`en`)** and **Vietnamese (`vi`)** via `Sources/FreeJumpApp/Resources/Localizable.xcstrings` (including runtime catalog fallback for CLI-built `.app` bundles since `v0.7.13`):
 
 ```sh
 open -a dist/FreeJump.app --args -AppleLanguages "(en)"

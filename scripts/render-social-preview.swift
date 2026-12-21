@@ -90,8 +90,8 @@ let html = """
     height: 640px;
     overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", sans-serif;
-    background: linear-gradient(135deg, #121218 0%, #1B1B24 55%, #14141B 100%);
-    color: #F2F2F7;
+    background: linear-gradient(135deg, #0B1120 0%, #0F172A 55%, #0D1424 100%);
+    color: #F1F5F9;
   }
   .canvas {
     position: relative;
@@ -105,11 +105,11 @@ let html = """
   }
   .glow-amber {
     position: absolute;
-    width: 520px;
-    height: 520px;
-    right: 60px;
-    top: -60px;
-    background: radial-gradient(circle, rgba(224, 180, 90, 0.16) 0%, rgba(224, 180, 90, 0) 68%);
+    width: 560px;
+    height: 560px;
+    right: 40px;
+    top: -80px;
+    background: radial-gradient(circle, rgba(99, 102, 241, 0.22) 0%, rgba(99, 102, 241, 0) 68%);
     pointer-events: none;
   }
   .glow-cool {
@@ -118,7 +118,7 @@ let html = """
     height: 560px;
     left: -120px;
     bottom: -140px;
-    background: radial-gradient(circle, rgba(142, 164, 192, 0.14) 0%, rgba(142, 164, 192, 0) 68%);
+    background: radial-gradient(circle, rgba(6, 182, 212, 0.16) 0%, rgba(6, 182, 212, 0) 68%);
     pointer-events: none;
   }
   .grid {
@@ -164,7 +164,7 @@ let html = """
     gap: 6px;
     font-size: 13px;
     font-weight: 600;
-    color: #E0B45A;
+    color: #818CF8;
     letter-spacing: 0.02em;
   }
   .tagline {
@@ -197,9 +197,9 @@ let html = """
     white-space: nowrap;
   }
   .chip.accent {
-    color: #E0B45A;
-    border-color: rgba(224, 180, 90, 0.35);
-    background: rgba(224, 180, 90, 0.10);
+    color: #22D3EE;
+    border-color: rgba(6, 182, 212, 0.38);
+    background: rgba(6, 182, 212, 0.11);
   }
   .right {
     position: relative;
@@ -212,82 +212,98 @@ let html = """
   }
   .pill {
     width: 430px;
-    height: 58px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.96);
-    border: 1px solid rgba(226, 226, 232, 0.95);
-    box-shadow: 0 22px 50px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.22);
+    height: 48px;
+    border-radius: 18px;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(148, 163, 184, 0.24);
     display: flex;
     align-items: center;
-    padding: 0 11px 0 14px;
+    padding: 0 10px 0 12px;
     gap: 10px;
-    color: #25252A;
+    color: #F1F5F9;
   }
   .pill.idle {
     transform: translateX(-16px);
   }
   .pill.running {
     transform: translateX(16px);
+    border-color: transparent;
+    background:
+      linear-gradient(rgba(15, 23, 42, 0.94), rgba(15, 23, 42, 0.94)) padding-box,
+      linear-gradient(110deg, rgba(99, 102, 241, 0.95), rgba(6, 182, 212, 0.95), rgba(99, 102, 241, 0.25)) border-box;
+    border-width: 1.5px;
   }
   .pill-x {
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #5F5F64;
-    font-size: 16px;
+    color: #94A3B8;
+    font-size: 13px;
     font-weight: 600;
   }
   .pill-placeholder {
     flex: 1;
-    font-size: 18px;
-    color: #5F5F64;
+    font-size: 15.5px;
+    color: #94A3B8;
   }
-  .pill-chevron {
-    width: 32px;
-    height: 32px;
+  .pill-mic {
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    background: rgba(99, 102, 241, 0.16);
+    border: 0.75px solid rgba(99, 102, 241, 0.35);
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #5F5F64;
-    font-size: 16px;
+    color: #818CF8;
+    font-size: 12px;
+  }
+  .pill-chevron {
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #94A3B8;
+    font-size: 14px;
   }
   .pill-mascot {
-    width: 38px;
-    height: 38px;
+    width: 30px;
+    height: 30px;
     object-fit: contain;
   }
   .pill-mono {
     flex: 1;
     font-family: "SF Mono", "Geist Mono", Menlo, monospace;
-    font-size: 15px;
-    color: #25252A;
+    font-size: 13.5px;
+    color: #E2E8F0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .stop-ring {
-    width: 40px;
-    height: 40px;
+    width: 30px;
+    height: 30px;
     border-radius: 999px;
-    border: 1.5px solid rgba(96, 60, 55, 0.72);
+    border: 1px solid rgba(99, 102, 241, 0.55);
     display: flex;
     align-items: center;
     justify-content: center;
   }
   .stop-core {
-    width: 32px;
-    height: 32px;
+    width: 22px;
+    height: 22px;
     border-radius: 999px;
-    background: #603C37;
+    background: #6366F1;
     display: flex;
     align-items: center;
     justify-content: center;
   }
   .stop-sq {
-    width: 11px;
-    height: 11px;
+    width: 8px;
+    height: 8px;
     border-radius: 2px;
     background: #FFFFFF;
   }
@@ -342,12 +358,12 @@ let html = """
         <img class="app-icon" src="\(iconURI)" alt="FreeJump" />
         <div>
           <div class="wordmark">FreeJump</div>
-          <div class="version-pill">v0.7.12 · macOS 14+ · Apple Silicon &amp; Intel</div>
+          <div class="version-pill">v0.7.14 · macOS 14+ · Apple Silicon &amp; Intel</div>
         </div>
       </div>
 
       <div class="tagline">Open-source Skydive alternative<br/>for the AI agents already on your Mac.</div>
-      <div class="subline">A minimal floating pill with Fast GUI, voice input, 25 safe MCP Mac-control tools, and <strong>Glide</strong> the flying squirrel.</div>
+      <div class="subline">Autonomous Fast GUI, voice input, 25 safe MCP tools, and <strong>Glide</strong> the flying squirrel.</div>
 
       <div class="chips">
         <span class="chip">Fast GUI</span>
@@ -365,6 +381,7 @@ let html = """
       <div class="pill idle">
         <div class="pill-x">✕</div>
         <div class="pill-placeholder">Control computer</div>
+        <div class="pill-mic">●</div>
         <div class="pill-chevron">⌄</div>
       </div>
 
