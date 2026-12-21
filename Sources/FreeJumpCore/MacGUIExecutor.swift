@@ -281,35 +281,166 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return .refused(reason: "Refused to open blocked password manager app: \(resolvedName).")
         }
 
-        // If already running, activate it immediately.
-        if let bundleID,
-           let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first(where: { !$0.isTerminated }) {
-            let activated = running.activate(options: [.activateAllWindows])
-            if activated {
-                return .verified(detail: "Activated \(resolvedName) visibly on screen.")
-            }
+        // Never short-circuit on NSRunningApplication.activate alone: on macOS 14–27
+        // cooperative activation from an LSUIElement/nonactivating panel may return true
+        // while leaving background apps (like Electron/Slack) behind or minimized.
+        let existingApp: NSRunningApplication? = bundleID.flatMap { bid in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bid).first(where: { !$0.isTerminated })
+        }
+        if let existingApp, existingApp.isHidden {
+            existingApp.unhide()
         }
 
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
+        config.hidesOthers = false
         let sem = DispatchSemaphore(value: 0)
         var launchError: Error?
+        var launchedApp: NSRunningApplication? = existingApp
         var launchedName = resolvedName
         NSWorkspace.shared.openApplication(at: appURL, configuration: config) { app, error in
             launchError = error
-            if let name = app?.localizedName, !name.isEmpty {
-                launchedName = name
+            if let app {
+                launchedApp = app
+                if let name = app.localizedName, !name.isEmpty {
+                    launchedName = name
+                }
             }
             sem.signal()
         }
-        let waited = sem.wait(timeout: .now() + 5.0)
-        if waited == .timedOut {
+        let waited = waitForSemaphore(sem, timeoutSeconds: 5.0)
+        if !waited {
             return .uncertain(reason: "Timed out waiting for \(resolvedName) to launch.")
         }
         if let launchError {
             return .refused(reason: "Failed to open \(resolvedName): \(launchError.localizedDescription)")
         }
+
+        let targetPID = launchedApp?.processIdentifier ?? existingApp?.processIdentifier
+        if let targetPID {
+            raiseAndUnminimizeWindows(pid: targetPID)
+        }
+        launchedApp?.activate(options: [.activateAllWindows])
+
+        if let bundleID {
+            if waitForFrontmost(bundleID: bundleID, timeoutMs: 600) {
+                return .verified(detail: "Opened \(launchedName) visibly on screen.")
+            }
+            // Fallback via LaunchServices CLI `/usr/bin/open -a` when cooperative activation
+            // refuses to promote an app from an LSUIElement helper.
+            runOpenCLI(arguments: ["-a", appURL.path], timeoutSeconds: 4.0)
+            if let targetPID {
+                raiseAndUnminimizeWindows(pid: targetPID)
+            }
+            if waitForFrontmost(bundleID: bundleID, timeoutMs: 500) {
+                return .verified(detail: "Opened \(launchedName) visibly on screen.")
+            }
+            return .uncertain(reason: "Launched \(launchedName), but macOS kept another app in front.")
+        }
         return .verified(detail: "Opened \(launchedName) visibly on screen.")
+    }
+
+    private func waitForSemaphore(_ sem: DispatchSemaphore, timeoutSeconds: TimeInterval) -> Bool {
+        if !Thread.isMainThread {
+            return sem.wait(timeout: .now() + timeoutSeconds) == .success
+        }
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if sem.wait(timeout: .now()) == .success {
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        return sem.wait(timeout: .now()) == .success
+    }
+
+    private func waitForFrontmost(bundleID: String, timeoutMs: Int) -> Bool {
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
+        while true {
+            if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID {
+                return true
+            }
+            if Date() >= deadline {
+                return false
+            }
+            if Thread.isMainThread {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            } else {
+                usleep(50_000)
+            }
+        }
+    }
+
+    private func primaryWindow(for root: AXUIElement) -> AXUIElement? {
+        for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            var ref: CFTypeRef?
+            if AXUIElementCopyAttributeValue(root, attr as CFString, &ref) == .success,
+               let el = ref,
+               CFGetTypeID(el) == AXUIElementGetTypeID() {
+                return (el as! AXUIElement)
+            }
+        }
+        var winsRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &winsRef) == .success,
+           let wins = winsRef as? [AXUIElement],
+           let first = wins.first {
+            return first
+        }
+        return nil
+    }
+
+    private func raiseAndUnminimizeWindows(pid: pid_t) {
+        guard isAccessibilityTrusted else { return }
+        let appEl = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(appEl, 0.2)
+        var windows: [AXUIElement] = []
+        var seenHashes = Set<UInt>()
+        if let listed = Self.copyArrayAttribute(appEl, attribute: kAXWindowsAttribute as CFString) {
+            for win in listed where seenHashes.insert(CFHash(win)).inserted {
+                windows.append(win)
+            }
+        }
+        for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            var ref: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appEl, attr as CFString, &ref) == .success,
+               let win = ref,
+               CFGetTypeID(win) == AXUIElementGetTypeID() {
+                let axWin = win as! AXUIElement
+                if seenHashes.insert(CFHash(axWin)).inserted {
+                    windows.append(axWin)
+                }
+            }
+        }
+        guard !windows.isEmpty else { return }
+        for win in windows {
+            var minRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute as CFString, &minRef) == .success,
+               (minRef as? Bool) == true {
+                _ = AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            }
+        }
+        if let first = windows.first {
+            _ = AXUIElementSetAttributeValue(first, kAXMainAttribute as CFString, kCFBooleanTrue)
+            _ = AXUIElementPerformAction(first, kAXRaiseAction as CFString)
+        }
+    }
+
+    private func runOpenCLI(arguments: [String], timeoutSeconds: TimeInterval) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        proc.arguments = arguments
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        let done = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in done.signal() }
+        do {
+            try proc.run()
+        } catch {
+            return
+        }
+        if done.wait(timeout: .now() + timeoutSeconds) == .timedOut {
+            proc.terminate()
+        }
     }
 
     public func openURL(_ url: URL, appName: String?) -> VerifiedActionOutcome {
@@ -333,18 +464,23 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
 
             let config = NSWorkspace.OpenConfiguration()
             config.activates = true
+            config.hidesOthers = false
             let sem = DispatchSemaphore(value: 0)
             var openError: Error?
             NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: config) { _, error in
                 openError = error
                 sem.signal()
             }
-            let waited = sem.wait(timeout: .now() + 5.0)
-            if waited == .timedOut {
+            let waited = waitForSemaphore(sem, timeoutSeconds: 5.0)
+            if !waited {
                 return .uncertain(reason: "Timed out opening URL in \(resolvedName).")
             }
             if let openError {
                 return .refused(reason: "Failed to open URL in \(resolvedName): \(openError.localizedDescription)")
+            }
+            if let bundleID, !waitForFrontmost(bundleID: bundleID, timeoutMs: 500) {
+                runOpenCLI(arguments: ["-a", appURL.path], timeoutSeconds: 4.0)
+                _ = waitForFrontmost(bundleID: bundleID, timeoutMs: 400)
             }
             return .verified(detail: "Opened \(url.absoluteString) in \(resolvedName).")
         }
@@ -639,21 +775,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         _ = AXUIElementSetMessagingTimeout(root, 0.2)
         enableWebAccessibility(for: root)
 
-        var targetWindow: AXUIElement?
-        var focusedRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
-           let focused = focusedRef,
-           CFGetTypeID(focused) == AXUIElementGetTypeID() {
-            targetWindow = (focused as! AXUIElement)
-        } else {
-            var winsRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &winsRef) == .success,
-               let wins = winsRef as? [AXUIElement],
-               let first = wins.first {
-                targetWindow = first
-            }
-        }
-        guard let window = targetWindow else { return "" }
+        guard let window = primaryWindow(for: root) else { return "" }
 
         // BFS up to 200 nodes to locate AXWebArea in browsers.
         var bfsQueue: [AXUIElement] = [window]
@@ -1085,19 +1207,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         _ = AXUIElementSetMessagingTimeout(root, 0.25)
         enableWebAccessibility(for: root)
 
-        var targetWindow: AXUIElement?
-        var focusedRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
-           let focused = focusedRef, CFGetTypeID(focused) == AXUIElementGetTypeID() {
-            targetWindow = (focused as! AXUIElement)
-        } else {
-            var winsRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &winsRef) == .success,
-               let wins = winsRef as? [AXUIElement], let first = wins.first {
-                targetWindow = first
-            }
-        }
-        guard let window = targetWindow else {
+        guard let window = primaryWindow(for: root) else {
             clearElementCache()
             return ActionableElementSnapshot(appName: appName, windowTitle: "", elements: [], truncated: false)
         }
@@ -1491,9 +1601,11 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         _ = AXUIElementSetMessagingTimeout(root, 0.12)
-        var focusedRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
-              let focused = focusedRef,
+        var targetRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &targetRef) != .success || targetRef == nil {
+            _ = AXUIElementCopyAttributeValue(root, kAXMainWindowAttribute as CFString, &targetRef)
+        }
+        guard let focused = targetRef,
               CFGetTypeID(focused) == AXUIElementGetTypeID() else {
             return []
         }

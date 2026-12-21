@@ -563,4 +563,123 @@ struct GUIAgentV07Tests {
         #expect(attempts.value == 2)
         #expect(terminal?.outcome == .success(finalText: "Retry succeeded"))
     }
+
+    @Test("LocalInstantCommandRouter handles EN/VI open/switch phrases with polite particles while keeping multi-step prompts on AI")
+    func instantRouterVietnameseParticles() {
+        let singleCases = [
+            "mở slack",
+            "mở slack lên",
+            "mở slack đi",
+            "mở slack giúp tôi",
+            "mở slack cho tôi",
+            "bật slack",
+            "chuyển sang slack",
+            "chuyển qua Slack",
+            "open slack please",
+            "switch to slack",
+            "tôi muốn mở slack",
+            "mình muốn mở Slack",
+            "vào slack"
+        ]
+        for phrase in singleCases {
+            let match = LocalInstantCommandRouter.match(phrase)
+            #expect(match?.toolName == "open_app", "Expected open_app for '\(phrase)'")
+            #expect(match?.arguments["app_name"]?.lowercased() == "slack", "Expected slack for '\(phrase)'")
+        }
+        #expect(LocalInstantCommandRouter.match("mở slack và xem tin nhắn") == nil)
+        #expect(LocalInstantCommandRouter.match("mở chrome kiểm tra giá BTC") == nil)
+        #expect(LocalInstantCommandRouter.match("open slack and check messages") == nil)
+    }
+
+    @Test("FastGUIBackend reports observed actions or last say instead of opaque empty-summary fallback")
+    func emptyStep2ReportsActualObservations() async throws {
+        let driver = V07FakeGUIDriver()
+        let executor = makeExecutor(driver: driver, auto: true)
+        let stepNum = LockedBox(0)
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: driver,
+            provider: dummyProvider,
+            maxSteps: 3,
+            actionSettleOverride: { _ in 0 },
+            streamTransport: { _, onDelta in
+                stepNum.value += 1
+                if stepNum.value == 1 {
+                    await onDelta("open \"Slack\"\n")
+                } else {
+                    await onDelta("")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "open slack"))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        if case .success(let final) = terminal?.outcome {
+            #expect(final?.contains("Opened Slack") == true)
+            #expect(final?.contains("không trả nội dung tóm tắt") == false)
+        } else {
+            Issue.record("Expected observation-based summary")
+        }
+    }
+
+    @Test("FastGUIBackend suppresses premature done after a failed mutating command in the same turn")
+    func suppressesPrematureDoneAfterFailure() async throws {
+        let driver = V07FakeGUIDriver()
+        driver.refuseElementID = 1
+        driver.table = ActionableElementSnapshot(appName: "Slack", windowTitle: "Main", elements: [
+            ActionableElement(id: 1, role: "AXButton", label: "Send", centerX: 100, centerY: 100, width: 80, height: 30)
+        ])
+        let executor = makeExecutor(driver: driver, auto: true)
+        let stepNum = LockedBox(0)
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: driver,
+            provider: dummyProvider,
+            maxSteps: 3,
+            actionSettleOverride: { _ in 0 },
+            streamTransport: { _, onDelta in
+                stepNum.value += 1
+                if stepNum.value == 1 {
+                    await onDelta("click #1\ndone \"Fake success\"\n")
+                } else {
+                    await onDelta("done \"Recovered after refusal\"\n")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "click"))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        #expect(stepNum.value == 2)
+        #expect(terminal?.outcome == .success(finalText: "Recovered after refusal"))
+    }
+
+    @Test("FastGUICommandParser preserves inner curly quotes inside multiline done replies")
+    func preservesCurlyQuotesInDone() {
+        var parser = FastGUICommandParser()
+        let raw = "done \"Có 1 tin nhắn mới:\n\n- **JC**: “Nice work @Niko! Can you redirect deck?”\n\nBạn muốn trả lời không?\"\n"
+        let cmds = parser.consume(raw) + parser.flush().commands
+        #expect(cmds.count == 1)
+        if case .done(let text) = cmds.first {
+            #expect(text.contains("“Nice work @Niko! Can you redirect deck?”"))
+            #expect(text.contains("Bạn muốn trả lời không?"))
+        } else {
+            Issue.record("Expected single .done command with full text")
+        }
+    }
 }

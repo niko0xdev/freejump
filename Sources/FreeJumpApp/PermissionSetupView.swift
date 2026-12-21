@@ -23,6 +23,16 @@ struct PermissionSetupView: View {
         Localizer.string("mac_perm.\(kind.rawValue).title")
     }
 
+    private var targetName: String {
+        if kind == .accessibility {
+            let paneName = MacPermissionService.accessibilityPaneDisplayName()
+            if paneName != "Accessibility" {
+                return "\(permissionTitle) / \(paneName)"
+            }
+        }
+        return permissionTitle
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             if status.isGranted {
@@ -37,9 +47,9 @@ struct PermissionSetupView: View {
                      : Localizer.string("perm_drag.drag_hint"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(FJTheme.textPrimary)
-                Text(status.isGranted && kind.requiresRelaunchAfterGrant
+                Text(kind.requiresRelaunchAfterGrant
                      ? Localizer.string("settings.mac.relaunch_note")
-                     : Localizer.format("perm_drag.target", permissionTitle))
+                     : Localizer.format("perm_drag.target", targetName))
                     .font(.system(size: 11.5))
                     .foregroundStyle(FJTheme.textSecondary)
                     .lineLimit(2)
@@ -48,11 +58,18 @@ struct PermissionSetupView: View {
 
             Spacer(minLength: 4)
 
-            if status.isGranted && kind.requiresRelaunchAfterGrant {
-                Button(Localizer.string("perm_drag.relaunch")) {
-                    FreeJumpBundleLocator.relaunch()
+            if kind.requiresRelaunchAfterGrant {
+                if model.requestedPermissions.contains(kind) || status.isGranted {
+                    Button(Localizer.string("perm_drag.relaunch")) {
+                        FreeJumpBundleLocator.relaunch()
+                    }
+                    .buttonStyle(FJPrimaryButtonStyle())
+                } else {
+                    Button(Localizer.string("perm_drag.relaunch")) {
+                        FreeJumpBundleLocator.relaunch()
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
                 }
-                .buttonStyle(FJSecondaryButtonStyle())
             }
 
             Button(action: onClose) {
@@ -69,7 +86,7 @@ struct PermissionSetupView: View {
         .padding(.vertical, 12)
         .padding(.leading, 12)
         .padding(.trailing, 10)
-        .frame(width: 360)
+        .frame(width: 390)
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.regularMaterial)

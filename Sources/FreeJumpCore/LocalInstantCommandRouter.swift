@@ -105,25 +105,48 @@ public enum LocalInstantCommandRouter {
             break
         }
 
-        // Reject any phrase containing multi-step connectors or task verbs.
-        for pattern in taskyPatterns {
-            if cleaned.range(of: pattern, options: .regularExpression) != nil {
-                return nil
-            }
-        }
-
-        // Match: (please|hãy|giúp tôi) (open|mở) <target>
-        let openPattern = #"^(?:please\s+|hãy\s+|giúp\s+tôi\s+|can\s+you\s+|could\s+you\s+)?(?:open|mở)\s+(.+)$"#
+        // Match: (please|hãy|giúp tôi|...) (open|launch|switch to|mở|bật|chuyển sang|chuyển qua) <target> [particles]
+        // Strip trailing polite/directional particles BEFORE checking taskyPatterns so
+        // "mở slack cho tôi", "mở slack lên", "open slack please" still take the 0ms path.
+        let targetSource = trimmed.replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)
+        let openPattern = #"^(?:please\s+|hãy\s+|tôi\s+muốn\s+|mình\s+muốn\s+|giúp\s+tôi\s+|giúp\s+mình\s+|giùm\s+tôi\s+|giùm\s+mình\s+|cho\s+tôi\s+|can\s+you\s+|could\s+you\s+)?(?:open|launch|switch\s+to|mở|bật|vào|chuyển\s+sang|chuyển\s+qua)\s+(.+)$"#
         guard let regex = try? NSRegularExpression(pattern: openPattern, options: [.caseInsensitive]),
-              let match = regex.firstMatch(in: trimmed.replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression),
-                                           range: NSRange(trimmed.replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression).startIndex..., in: trimmed.replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)))
+              let match = regex.firstMatch(in: targetSource, range: NSRange(targetSource.startIndex..., in: targetSource)),
+              let targetRange = Range(match.range(at: 1), in: targetSource)
         else {
             return nil
         }
 
-        let targetSource = trimmed.replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)
-        guard let targetRange = Range(match.range(at: 1), in: targetSource) else { return nil }
-        var target = String(targetSource[targetRange]).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
+        var target = String(targetSource[targetRange])
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
+
+        // Iteratively strip trailing Vietnamese/English polite or directional particles.
+        let trailingParticles = [
+            "giúp tôi", "giúp mình", "giùm tôi", "giùm mình", "cho tôi", "cho mình",
+            "for me", "please", "now", "lên", "ra", "đi", "nhé", "nha", "với"
+        ]
+        var strippedAny = true
+        while strippedAny {
+            strippedAny = false
+            let lowerTarget = target.lowercased()
+            for particle in trailingParticles {
+                if lowerTarget.hasSuffix(" " + particle) {
+                    target = String(target.dropLast(particle.count + 1))
+                        .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
+                    strippedAny = true
+                    break
+                }
+            }
+        }
+
+        // Now reject any remaining phrase containing multi-step connectors or task verbs.
+        let targetLower = target.lowercased()
+        for pattern in taskyPatterns {
+            if targetLower.range(of: pattern, options: .regularExpression) != nil {
+                return nil
+            }
+        }
+
         // Strip leading "app " / "ứng dụng " if present.
         for prefix in ["the app ", "app ", "ứng dụng "] {
             if target.lowercased().hasPrefix(prefix) {

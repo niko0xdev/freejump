@@ -3,6 +3,16 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-21
+
+Patch release fixing app activation for running apps like Slack, Electron AX window reading, Vietnamese instant routing, Fast GUI streaming/parsing with adaptive-thinking models, and macOS permission status & relaunch UX.
+
+### Fixed
+- **App Activation & Electron Window Reading (`LiveMacGUIDriver`)**: Reworked `openApp` and `openURL` to reliably raise/unminimize already-running apps (such as Slack) from an `LSUIElement` process using `NSWorkspace.openApplication`, AX unminimize/raise, RunLoop-safe frontmost polling, and `/usr/bin/open -a` fallback; added `primaryWindow(for:)` (`kAXFocusedWindowAttribute` → `kAXMainWindowAttribute` → `kAXWindowsAttribute`) so Electron apps with empty `AXWindows` still expose readable content.
+- **Vietnamese Instant Routing & Main-Thread Safety (`LocalInstantCommandRouter`, `FreeJumpApp`)**: Strips trailing Vietnamese/English particles (`lên`, `ra`, `đi`, `nhé`, `giúp tôi`, etc.) and supports common phrasing (`mở`, `bật`, `vào`, `chuyển sang`), guarded by `defaultPermissionMode != .readOnly` and executed off `@MainActor`.
+- **Fast GUI Streaming, Curly Quotes & Adaptive-Thinking Models (`FastGUIBackend`, `FastGUICommandParser`)**: Raised `maxTokens` (`4096` / `8192` retry), handled SSE `type: error` frames, replaced opaque empty-summary fallback with actual observations/`lastSayText`, suppressed premature `done` after failed mutating commands (except Guide mode), and fixed curly-quote (`“...”`) truncation inside multiline `done "..."` payloads.
+- **macOS Permission Status & Relaunch Workflow (`MacPermissions`, `PermissionSetupView`, `DoctorView`, `RouterSettings`, `DraggableAppTile`)**: Un-gated the **Relaunch** button in `PermissionSetupView` for macOS relaunch-required permissions (`Screen Recording`, `Input Monitoring`), added `MacPermissionActionState` (`needsRelaunchToApply`), live 1s polling + `com.apple.accessibility.api` distributed notification refresh + **Recheck** & **Relaunch** actions in `DoctorView` and `Settings → Permissions`, stale-TCC troubleshooting guidance, and race-free single-instance relaunch.
+
 ## [0.7.0] - 2026-12-21
 
 Major clean-room GUI agent architecture upgrade synthesizing REA static findings from **Skydive** (`26.1217.1002610`) and **Freefall** (`0.3.0`) — see [`docs/GUI_AGENT_DESIGN.md`](docs/GUI_AGENT_DESIGN.md).

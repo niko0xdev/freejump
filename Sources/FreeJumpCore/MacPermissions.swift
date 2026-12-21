@@ -54,6 +54,12 @@ public enum MacPermissionState: String, Codable, Equatable, Sendable {
     case notDetermined
 }
 
+public enum MacPermissionActionState: Equatable, Sendable {
+    case granted
+    case needsRequest
+    case needsRelaunchToApply
+}
+
 public struct MacPermissionStatus: Identifiable, Equatable, Sendable {
     public var id: MacPermissionKind { kind }
     public let kind: MacPermissionKind
@@ -61,6 +67,12 @@ public struct MacPermissionStatus: Identifiable, Equatable, Sendable {
 
     public var settingsURLString: String { kind.settingsURLString }
     public var isGranted: Bool { state == .granted }
+
+    public func actionState(wasRequestedInSession: Bool) -> MacPermissionActionState {
+        if isGranted { return .granted }
+        if wasRequestedInSession && kind.requiresRelaunchAfterGrant { return .needsRelaunchToApply }
+        return .needsRequest
+    }
 
     public init(kind: MacPermissionKind, state: MacPermissionState) {
         self.kind = kind
@@ -72,6 +84,8 @@ public struct MacPermissionStatus: Identifiable, Equatable, Sendable {
 /// computer-use companions. `status(for:)` and `allStatuses()` never prompt.
 /// `request(_:)` MUST only be called from an explicit user button action.
 public enum MacPermissionService {
+    public static let accessibilityChangedNotificationName = Notification.Name("com.apple.accessibility.api")
+
     public static func allStatuses() -> [MacPermissionStatus] {
         MacPermissionKind.allCases.map { status(for: $0) }
     }

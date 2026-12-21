@@ -2116,6 +2116,38 @@
         }
       }
     },
+    "perm_state.relaunch_required": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relaunch to apply"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cần mở lại app"
+          }
+        }
+      }
+    },
+    "perm_state.stale_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already enabled in System Settings? Click Relaunch — or select FreeJump, click − to remove the old entry, then drag FreeJump.app back in."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã bật trong Cài đặt nhưng chưa nhận? Bấm Mở lại app — hoặc chọn FreeJump, bấm − để xoá mục cũ rồi kéo thả lại FreeJump.app."
+          }
+        }
+      }
+    },
     "perm_tier.optional": {
       "localizations": {
         "en": {

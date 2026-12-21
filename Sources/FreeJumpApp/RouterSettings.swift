@@ -91,7 +91,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.7.0 · Apache-2.0")
+                Text("FreeJump 0.7.1 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -142,6 +142,17 @@ struct SettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshPermissions()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            model.refreshPermissions()
+        }
+        .task(id: tab) {
+            guard tab == .permissions else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { break }
+                model.refreshPermissions()
+            }
         }
         .sheet(isPresented: $showFastGUIKeySheet) {
             FastGUIProviderSheet(model: model) {
@@ -391,12 +402,24 @@ struct SettingsView: View {
                     Label(Localizer.string("action.recheck"), systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(FJSecondaryButtonStyle())
+
+                if model.permissionStatuses.contains(where: { !$0.isGranted && ($0.kind.requiresRelaunchAfterGrant || model.requestedPermissions.contains($0.kind)) }) {
+                    Button {
+                        FreeJumpBundleLocator.relaunch()
+                    } label: {
+                        Label(Localizer.string("perm_drag.relaunch"), systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
             }
 
             if model.permissionStatuses.contains(where: { !$0.isGranted && ($0.kind.isRequiredForCore || $0.kind.isRecommended) }) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(Localizer.string("perm_drag.inline_hint"))
                         .font(.system(size: 12))
+                        .foregroundStyle(FJTheme.textSecondary)
+                    Text(Localizer.string("perm_state.stale_hint"))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(FJTheme.textSecondary)
                     HStack(spacing: 10) {
                         DraggableAppTile(compact: true)
@@ -478,7 +501,10 @@ struct SettingsView: View {
     }
 
     private func macPermissionRow(_ item: MacPermissionStatus) -> some View {
+        let wasRequested = model.requestedPermissions.contains(item.kind)
+        let actionState = item.actionState(wasRequestedInSession: wasRequested)
         let badgeTone: StatusBadgeTone = {
+            if actionState == .needsRelaunchToApply { return .warning }
             switch item.state {
             case .granted: return .success
             case .denied: return .error
@@ -486,6 +512,9 @@ struct SettingsView: View {
             }
         }()
         let badgeText: String = {
+            if actionState == .needsRelaunchToApply {
+                return Localizer.string("perm_state.relaunch_required")
+            }
             switch item.state {
             case .granted: return Localizer.string("perm_state.granted")
             case .denied: return Localizer.string("perm_state.denied")
@@ -520,10 +549,19 @@ struct SettingsView: View {
                     Text(Localizer.string("settings.mac.relaunch_note"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(FJTheme.textTertiary)
+                } else if !item.isGranted && wasRequested {
+                    Text(Localizer.string("perm_state.stale_hint"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(FJTheme.textTertiary)
                 }
             }
             Spacer(minLength: 8)
-            if !item.isGranted {
+            if actionState == .needsRelaunchToApply {
+                Button(Localizer.string("perm_drag.relaunch")) {
+                    FreeJumpBundleLocator.relaunch()
+                }
+                .buttonStyle(FJPrimaryButtonStyle())
+            } else if !item.isGranted {
                 Button(Localizer.string("action.request")) {
                     if item.kind != .microphone {
                         permissionSetup.show(kind: item.kind, model: model)

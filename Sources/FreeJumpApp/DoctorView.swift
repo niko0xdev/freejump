@@ -27,6 +27,21 @@ struct DoctorView: View {
         return names.joined(separator: ", ")
     }
 
+    private var shouldOfferRelaunch: Bool {
+        model.permissionStatuses.contains { !$0.isGranted && ($0.kind.requiresRelaunchAfterGrant || model.requestedPermissions.contains($0.kind)) }
+    }
+
+    private func refreshReportIfNeeded(force: Bool = false) {
+        model.refreshPermissions()
+        let nowTrusted = model.windowScope.isTrusted
+        let expectedAXStatus: DoctorCheckStatus = nowTrusted ? .ok : .warning
+        if force || report?.accessibilityCheck.status != expectedAXStatus {
+            Task {
+                report = await DoctorChecker.inspect(registry: registry, accessibilityTrusted: nowTrusted)
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
@@ -50,25 +65,80 @@ struct DoctorView: View {
                         .foregroundStyle(FJTheme.textSecondary)
                 }
                 Spacer()
+                Button {
+                    refreshReportIfNeeded(force: true)
+                } label: {
+                    Label(Localizer.string("action.recheck"), systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
+
+                if shouldOfferRelaunch {
+                    Button(Localizer.string("perm_drag.relaunch")) {
+                        FreeJumpBundleLocator.relaunch()
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
             }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(model.permissionStatuses) { perm in
+                        let wasRequested = model.requestedPermissions.contains(perm.kind)
+                        let actionState = perm.actionState(wasRequestedInSession: wasRequested)
+                        let badgeTone: StatusBadgeTone = {
+                            if actionState == .needsRelaunchToApply { return .warning }
+                            switch perm.state {
+                            case .granted: return .success
+                            case .denied: return .error
+                            case .notDetermined: return perm.kind.isRequiredForCore ? .warning : .neutral
+                            }
+                        }()
+                        let badgeText: String = {
+                            if actionState == .needsRelaunchToApply {
+                                return Localizer.string("perm_state.relaunch_required")
+                            }
+                            switch perm.state {
+                            case .granted: return Localizer.string("perm_state.granted")
+                            case .denied: return Localizer.string("perm_state.denied")
+                            case .notDetermined: return Localizer.string("perm_state.not_granted")
+                            }
+                        }()
+
                         HStack(alignment: .center, spacing: 10) {
                             Image(systemName: perm.isGranted ? "checkmark.circle.fill" : (perm.kind.isRequiredForCore ? "exclamationmark.triangle.fill" : "circle"))
                                 .font(.system(size: 13))
                                 .foregroundStyle(perm.isGranted ? FJTheme.statusSuccess : (perm.kind.isRequiredForCore ? FJTheme.statusLive : FJTheme.textTertiary))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(Localizer.string("mac_perm.\(perm.kind.rawValue).title"))
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(FJTheme.textPrimary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(Localizer.string("mac_perm.\(perm.kind.rawValue).title"))
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(FJTheme.textPrimary)
+                                    FJStatusBadge(text: badgeText, tone: badgeTone, showDot: true)
+                                }
                                 Text(Localizer.string("mac_perm.\(perm.kind.rawValue).desc"))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(FJTheme.textSecondary)
+                                if !perm.isGranted && perm.kind.requiresRelaunchAfterGrant {
+                                    Text(Localizer.string("settings.mac.relaunch_note"))
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(FJTheme.textTertiary)
+                                } else if !perm.isGranted && wasRequested {
+                                    Text(Localizer.string("perm_state.stale_hint"))
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(FJTheme.textTertiary)
+                                }
                             }
                             Spacer()
-                            if !perm.isGranted {
+                            if actionState == .needsRelaunchToApply {
+                                Button(Localizer.string("perm_drag.relaunch")) {
+                                    FreeJumpBundleLocator.relaunch()
+                                }
+                                .buttonStyle(FJPrimaryButtonStyle())
+                                Button(Localizer.string("action.open_settings")) {
+                                    MacPermissionService.openSystemSettings(for: perm.kind)
+                                }
+                                .buttonStyle(FJSecondaryButtonStyle())
+                            } else if !perm.isGranted {
                                 Button(Localizer.string("action.request")) {
                                     if perm.kind != .microphone {
                                         permissionSetup?.show(kind: perm.kind, model: model)
@@ -160,14 +230,28 @@ struct DoctorView: View {
             }
         }
         .padding(18)
-        .frame(width: 440)
+        .frame(width: 480)
         .background(FJTheme.bgPopover)
         .task {
             model.refreshPermissions()
-            report = await DoctorChecker.inspect(registry: registry, accessibilityTrusted: model.windowScope.isTrusted)
+            var lastTrusted = model.windowScope.isTrusted
+            report = await DoctorChecker.inspect(registry: registry, accessibilityTrusted: lastTrusted)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { break }
+                model.refreshPermissions()
+                let nowTrusted = model.windowScope.isTrusted
+                if nowTrusted != lastTrusted {
+                    lastTrusted = nowTrusted
+                    report = await DoctorChecker.inspect(registry: registry, accessibilityTrusted: nowTrusted)
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.refreshPermissions()
+            refreshReportIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            refreshReportIfNeeded()
         }
     }
 }

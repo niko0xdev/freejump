@@ -179,6 +179,7 @@ final class ChatWindowModel: ObservableObject {
     @Published var recentWorkspaces: [URL] = []
 
     @Published var permissionStatuses: [MacPermissionStatus] = MacPermissionService.allStatuses()
+    @Published var requestedPermissions: Set<MacPermissionKind> = []
     @Published var availableWindows: [ScopedWindowInfo] = []
     @Published var selectedWindowRefs: Set<String> = []
     @Published var pendingApproval: MacApprovalRequest?
@@ -198,6 +199,7 @@ final class ChatWindowModel: ObservableObject {
     private var actionExecutor: VerifiedActionExecutor?
     private var activeBackend: (any AgentBackend)?
     private var fastGUIBackend: FastGUIBackend?
+    nonisolated(unsafe) private var axDistributedObserver: NSObjectProtocol?
 
     init() {
         if let savedAgent = UserDefaults.standard.string(forKey: RouterProfileStore.selectedAgentKey),
@@ -243,10 +245,27 @@ final class ChatWindowModel: ObservableObject {
             }
         )
 
+        axDistributedObserver = DistributedNotificationCenter.default().addObserver(
+            forName: MacPermissionService.accessibilityChangedNotificationName,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(200))
+                self?.refreshPermissions()
+            }
+        }
+
         Task {
             await attachObservers()
             await refreshAgents()
             await prewarmActiveAgentIfNeeded()
+        }
+    }
+
+    deinit {
+        if let axDistributedObserver {
+            DistributedNotificationCenter.default().removeObserver(axDistributedObserver)
         }
     }
 
@@ -398,10 +417,15 @@ final class ChatWindowModel: ObservableObject {
     }
 
     func refreshPermissions() {
-        permissionStatuses = MacPermissionService.allStatuses()
+        let latest = MacPermissionService.allStatuses()
+        permissionStatuses = latest
+        for item in latest where item.isGranted {
+            requestedPermissions.remove(item.kind)
+        }
     }
 
     func requestPermission(_ kind: MacPermissionKind) async {
+        requestedPermissions.insert(kind)
         _ = await MacPermissionService.request(kind)
         refreshPermissions()
     }
@@ -487,6 +511,12 @@ final class ChatWindowModel: ObservableObject {
         return mcpBridge?.mcpServerConfig(executablePath: helperPath)
     }
 
+    private func appendInstantResult(turnID: UUID, prompt: String, text: String, isError: Bool, statusMessage: String) {
+        transcript.append(TranscriptItem(turnID: turnID, kind: .user(prompt)))
+        transcript.append(TranscriptItem(turnID: turnID, kind: .assistant(text: text, thinking: "", isIncomplete: isError, receipt: nil)))
+        status = isError ? statusMessage : Localizer.string("status.completed")
+    }
+
     func submit(from surface: ChatSurface, onMissingAgent: (() -> Void)? = nil) {
         guard canSubmit else { return }
 
@@ -496,18 +526,17 @@ final class ChatWindowModel: ObservableObject {
         dismissedLastResult = false
         let ws = workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser
 
-        // 0ms local fast path for unambiguous single-step EN/VI commands.
-        if let instant = LocalInstantCommandRouter.match(prompt), let executor = actionExecutor {
-            Task {
+        // 0ms local fast path for unambiguous single-step EN/VI commands (disabled in Guide / Read-Only mode).
+        // Execute off @MainActor so NSWorkspace/AX/open never blocks the main RunLoop.
+        if defaultPermissionMode != .readOnly,
+           let instant = LocalInstantCommandRouter.match(prompt),
+           let executor = actionExecutor {
+            Task.detached(priority: .userInitiated) { [weak self] in
                 let turnID = UUID()
                 let result = await executor.executeTool(name: instant.toolName, arguments: instant.toDictionary())
                 let msg = (result.payload["message"] as? String) ?? instant.displaySummary
                 let text = result.isError ? "⚠️ \(msg)" : "✅ \(instant.displaySummary)"
-                await MainActor.run {
-                    self.transcript.append(TranscriptItem(turnID: turnID, kind: .user(prompt)))
-                    self.transcript.append(TranscriptItem(turnID: turnID, kind: .assistant(text: text, thinking: "", isIncomplete: result.isError, receipt: nil)))
-                    self.status = result.isError ? msg : Localizer.string("status.completed")
-                }
+                await self?.appendInstantResult(turnID: turnID, prompt: prompt, text: text, isError: result.isError, statusMessage: msg)
             }
             return
         }

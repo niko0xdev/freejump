@@ -84,7 +84,7 @@ public struct FastGUICommandParser: Sendable {
     /// Finds the next newline that is NOT inside an unclosed quoted string of a `done`/`say`/`answer`/`paste` line,
     /// so multiline Markdown answers and pasted text stay intact instead of truncating at line 1.
     private func findCompleteLineEnd(in text: String) -> String.Index? {
-        var inQuote = false
+        var openQuote: Character? = nil
         var escaped = false
         let trimmedStart = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let allowMultiline = trimmedStart.hasPrefix("done ") || trimmedStart.hasPrefix("done\"")
@@ -99,11 +99,15 @@ public struct FastGUICommandParser: Sendable {
             if allowMultiline {
                 if escaped {
                     escaped = false
-                } else if ch == "\\" && inQuote {
+                } else if ch == "\\" && openQuote != nil {
                     escaped = true
-                } else if ch == "\"" || ch == "\u{201C}" || ch == "\u{201D}" {
-                    inQuote.toggle()
-                } else if ch == "\n" && !inQuote {
+                } else if let opener = openQuote {
+                    if (opener == "\"" && ch == "\"") || (opener == "\u{201C}" && ch == "\u{201D}") {
+                        openQuote = nil
+                    }
+                } else if ch == "\"" || ch == "\u{201C}" {
+                    openQuote = ch
+                } else if ch == "\n" {
                     return i
                 }
             } else if ch == "\n" {
@@ -409,13 +413,13 @@ public struct FastGUICommandParser: Sendable {
             return .wait(milliseconds: max(50, min(10_000, Int(ms.rounded()))))
 
         case "say":
-            if let text = parseQuotedStrings(rest).first {
+            if let text = parseOuterQuotedPayload(rest) {
                 return .say(text)
             }
             return rest.isEmpty ? nil : .say(rest)
 
         case "done", "finish", "answer":
-            if let text = parseQuotedStrings(rest).first {
+            if let text = parseOuterQuotedPayload(rest) {
                 return .done(text)
             }
             return rest.isEmpty ? .done("Done.") : .done(rest)
@@ -476,24 +480,63 @@ public struct FastGUICommandParser: Sendable {
         return out
     }
 
+    /// Extracts the payload of a single-string command (`done`, `say`, `answer`) by matching
+    /// only its outer opening and closing quote, preserving inner curly quotes (`“...”`) and
+    /// nested quotes intact instead of truncating mid-sentence.
+    private func parseOuterQuotedPayload(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first, first == "\"" || first == "\u{201C}" else { return nil }
+        let expectedClose: Character = (first == "\u{201C}") ? "\u{201D}" : "\""
+        let afterOpen = trimmed.dropFirst()
+        let inner: Substring
+        if afterOpen.last == expectedClose, afterOpen.count >= 1 {
+            inner = afterOpen.dropLast()
+        } else {
+            inner = afterOpen
+        }
+        return unescapeQuoted(inner)
+    }
+
+    private func unescapeQuoted(_ raw: Substring) -> String {
+        var current = ""
+        current.reserveCapacity(raw.count)
+        var escaped = false
+        for ch in raw {
+            if escaped {
+                switch ch {
+                case "n": current.append("\n")
+                case "t": current.append("\t")
+                case "r": current.append("\r")
+                case "\"": current.append("\"")
+                case "\\": current.append("\\")
+                default: current.append(ch)
+                }
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else {
+                current.append(ch)
+            }
+        }
+        return current
+    }
+
     private func parseQuotedStrings(_ text: String) -> [String] {
-        // Normalize curly quotes to ASCII quotes.
-        let normalized = text
-            .replacingOccurrences(of: "\u{201C}", with: "\"")
-            .replacingOccurrences(of: "\u{201D}", with: "\"")
         var results: [String] = []
-        var i = normalized.startIndex
-        while i < normalized.endIndex {
-            guard normalized[i] == "\"" else {
-                i = normalized.index(after: i)
+        var i = text.startIndex
+        while i < text.endIndex {
+            let opener = text[i]
+            guard opener == "\"" || opener == "\u{201C}" else {
+                i = text.index(after: i)
                 continue
             }
-            i = normalized.index(after: i)
+            let closer: Character = (opener == "\u{201C}") ? "\u{201D}" : "\""
+            i = text.index(after: i)
             var current = ""
             var escaped = false
-            while i < normalized.endIndex {
-                let ch = normalized[i]
-                i = normalized.index(after: i)
+            while i < text.endIndex {
+                let ch = text[i]
+                i = text.index(after: i)
                 if escaped {
                     switch ch {
                     case "n": current.append("\n")
@@ -506,7 +549,7 @@ public struct FastGUICommandParser: Sendable {
                     escaped = false
                 } else if ch == "\\" {
                     escaped = true
-                } else if ch == "\"" {
+                } else if ch == closer {
                     break
                 } else {
                     current.append(ch)

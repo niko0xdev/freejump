@@ -26,4 +26,36 @@ struct MacPermissionsTests {
         #expect(statuses.count == MacPermissionKind.allCases.count)
         #expect(Set(statuses.map(\.kind)) == Set(MacPermissionKind.allCases))
     }
+
+    @Test("Action state distinguishes granted, request, and relaunch-to-apply")
+    func actionStateTransitions() {
+        #expect(MacPermissionStatus(kind: .screenRecording, state: .granted).actionState(wasRequestedInSession: false) == .granted)
+        #expect(MacPermissionStatus(kind: .screenRecording, state: .granted).actionState(wasRequestedInSession: true) == .granted)
+        #expect(MacPermissionStatus(kind: .screenRecording, state: .notDetermined).actionState(wasRequestedInSession: false) == .needsRequest)
+        #expect(MacPermissionStatus(kind: .screenRecording, state: .notDetermined).actionState(wasRequestedInSession: true) == .needsRelaunchToApply)
+        #expect(MacPermissionStatus(kind: .screenRecording, state: .denied).actionState(wasRequestedInSession: true) == .needsRelaunchToApply)
+
+        #expect(MacPermissionStatus(kind: .inputMonitoring, state: .notDetermined).actionState(wasRequestedInSession: false) == .needsRequest)
+        #expect(MacPermissionStatus(kind: .inputMonitoring, state: .notDetermined).actionState(wasRequestedInSession: true) == .needsRelaunchToApply)
+        #expect(MacPermissionStatus(kind: .inputMonitoring, state: .denied).actionState(wasRequestedInSession: true) == .needsRelaunchToApply)
+
+        #expect(MacPermissionStatus(kind: .accessibility, state: .notDetermined).actionState(wasRequestedInSession: true) == .needsRequest)
+        #expect(MacPermissionStatus(kind: .accessibility, state: .denied).actionState(wasRequestedInSession: true) == .needsRequest)
+        #expect(MacPermissionStatus(kind: .microphone, state: .notDetermined).actionState(wasRequestedInSession: true) == .needsRequest)
+        #expect(MacPermissionStatus(kind: .microphone, state: .denied).actionState(wasRequestedInSession: true) == .needsRequest)
+    }
+
+    @Test("Accessibility pane display name handles macOS 27.2 rename")
+    func accessibilityPaneDisplayName() {
+        #expect(MacPermissionService.accessibilityPaneDisplayName(osVersion: OperatingSystemVersion(majorVersion: 15, minorVersion: 0, patchVersion: 0)) == "Accessibility")
+        #expect(MacPermissionService.accessibilityPaneDisplayName(osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 2, patchVersion: 0)) == "Accessibility")
+        #expect(MacPermissionService.accessibilityPaneDisplayName(osVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 1, patchVersion: 0)) == "Accessibility")
+        #expect(MacPermissionService.accessibilityPaneDisplayName(osVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)) == "Device Control and Data Access")
+        #expect(MacPermissionService.accessibilityPaneDisplayName(osVersion: OperatingSystemVersion(majorVersion: 28, minorVersion: 0, patchVersion: 0)) == "Device Control and Data Access")
+    }
+
+    @Test("Distributed accessibility notification constant matches macOS API")
+    func accessibilityNotificationConstant() {
+        #expect(MacPermissionService.accessibilityChangedNotificationName.rawValue == "com.apple.accessibility.api")
+    }
 }
