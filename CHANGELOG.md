@@ -3,6 +3,24 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.4] - 2026-12-21
+
+Shared SQLite memory across all five agent backends (Fast GUI, Claude Code, Codex, OpenCode, and Pi), write guard with secret redaction and prompt-injection rejection, bounded untrusted-data framing, new-app discovery hook, MCP memory tools (`17` total), explicit chat/voice remember/forget commands, **Settings › Memory** pane, and JSON export/import.
+
+### Added
+- **SQLite `SharedMemoryStore` (`FreeJumpCore/Memory`)**: Replaces `app-memory.json` with `~/Library/Application Support/FreeJump/memory.sqlite` (`0600` on `.sqlite`, `-wal`, `-shm`) using system `libsqlite3` (WAL, FTS5 with `LIKE` fallback, `PRAGMA user_version` migrations, canonical bundle-ID/app-name aliasing, corrupt-DB quarantine, and idempotent v1 JSON import renamed to `app-memory.json.migrated`).
+- **`MemoryWriteGuard`**: Single guarded write entry point enforcing redaction (active secrets, emails, phone numbers, JWTs, URL userinfo/token params, card-like digit runs, long opaque tokens), prompt-injection rejection, role/tool-call rejection, 140-character cap, control/bidi stripping, blocked password-manager and secure-field exclusion, and destructive shortcut blocking.
+- **`MemoryContextBuilder`**: Produces deterministic, UTF-8 byte-bounded (1.5 KB session / 600 B per-step app) memory blocks with fixed untrusted-data framing, merged built-in app skills, and single-transaction `last_used_at` / `use_count` tracking.
+- **Cross-backend memory injection**: Fast GUI (with step-start app attribution and `saved`/`duplicate`/`rejected` observations), Claude Code (`--append-system-prompt`), Codex (TOML-escaped `developer_instructions`), and OpenCode/Pi (verbatim prompt prefix on turn 1 and app-context change).
+- **MCP memory tools (`memory_recall` & `memory_remember`)**: Expands `MacToolName` to `17` strict schema tools with JSON Schemas in `contracts/`, native `ApprovalGate` confirmation for agent-proposed global facts, and generation fencing in `MCPBridgeServer`.
+- **New-app discovery hook (`AppDiscoveryHook`)**: Zero-extra-LLM-call hook with confirmed `DiscoveryPolicy` defaults (`<2` tips, 3 nudges/session, 7-day per-app cooldown, 60 s global cooldown) delivered via Fast GUI step prompt and MCP `memory_hint` tool-result text item.
+- **Explicit EN/VI remember & forget commands**: Zero-LLM `LocalInstantCommandRouter.matchMemoryCommand` handling typed chat and voice requests ("remember that…", "nhớ rằng…", "forget that", "quên cái vừa nhớ") with inline **Undo** confirmation cards.
+- **Settings › Memory pane & JSON export/import (`MemorySettingsPane`, `MemoryExportImport`)**: Master/hook/per-backend switches, one-time first-run notice, FTS5 search, pin/edit/delete/delete-all-for-app, pending global fact approval, per-app nudge suppression, **Forget everything**, and versioned JSON export/import with guard validation and preview.
+
+### Changed
+- Removed legacy `AppMemoryStore` facade in favour of `SharedMemoryStore`, `MemoryWriteGuard`, and `MemoryContextBuilder`.
+- Updated `docs/MEMORY.md`, `docs/PERMISSIONS.md`, `docs/ARCHITECTURE.md`, and `README.md` to accurately document local SQLite memory persistence while keeping chat transcripts strictly in memory.
+
 ## [0.7.3] - 2026-12-21
 
 Pure-AX Fast GUI CUA driver (~3–6s per app with zero screenshots), fast text model routing, coordinate-free scrolling, richer macOS Accessibility extraction, and on-device voice input.

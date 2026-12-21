@@ -195,6 +195,8 @@ final class ChatWindowModel: ObservableObject {
 
     @Published var scopePickerSurface: ChatSurface?
     @Published var dismissedLastResult = false
+    @Published var showMemoryFirstRunNotice = false
+    @Published var lastMemoryConfirmation: (itemID: UUID, entryID: String)? = nil
 
     static let defaultPermissionModeKey = "io.github.niko0xdev.freejump.default-permission-mode"
     static let useFastGUIKey = "io.github.niko0xdev.freejump.use-fast-gui"
@@ -209,6 +211,11 @@ final class ChatWindowModel: ObservableObject {
     let windowScope = WindowScopeManager()
     let approvalGate = ApprovalGate(timeoutSeconds: 30)
     let guiDriver = LiveMacGUIDriver()
+    let memoryStore = SharedMemoryStore.shared
+    let memoryPreferences = UserDefaultsMemoryPreferences.shared
+    let memoryWriteGuard: MemoryWriteGuard
+    let memoryContextBuilder: MemoryContextBuilder
+    let discoveryHook: AppDiscoveryHook
     private var mcpBridge: MCPBridgeServer?
     private var actionExecutor: VerifiedActionExecutor?
     private var activeBackend: (any AgentBackend)?
@@ -216,6 +223,11 @@ final class ChatWindowModel: ObservableObject {
     nonisolated(unsafe) private var axDistributedObserver: NSObjectProtocol?
 
     init() {
+        self.memoryWriteGuard = MemoryWriteGuard(store: memoryStore, preferences: memoryPreferences)
+        self.memoryContextBuilder = MemoryContextBuilder(store: memoryStore, preferences: memoryPreferences)
+        self.discoveryHook = AppDiscoveryHook(store: memoryStore, preferences: memoryPreferences)
+        self.showMemoryFirstRunNotice = !memoryPreferences.hasShownFirstRunNotice
+
         if let savedAgent = UserDefaults.standard.string(forKey: RouterProfileStore.selectedAgentKey),
            let kind = AgentKind(rawValue: savedAgent) {
             selectedAgentKind = kind
@@ -262,7 +274,12 @@ final class ChatWindowModel: ObservableObject {
                 Task { @MainActor in
                     TargetOverlayController.shared.showAction(quartzPoint: point, label: label)
                 }
-            }
+            },
+            memoryStore: memoryStore,
+            memoryGuard: memoryWriteGuard,
+            memoryBuilder: memoryContextBuilder,
+            memoryPreferences: memoryPreferences,
+            discoveryHook: discoveryHook
         )
 
         axDistributedObserver = DistributedNotificationCenter.default().addObserver(
@@ -540,7 +557,12 @@ final class ChatWindowModel: ObservableObject {
             return nil
         }
         if mcpBridge == nil {
-            let bridge = MCPBridgeServer { name, args in
+            let bridge = MCPBridgeServer(
+                currentGenerationProvider: { [weak self] in
+                    guard let self else { return 0 }
+                    return await self.coordinator.generation
+                }
+            ) { name, args in
                 await executor.executeTool(name: name, arguments: args)
             }
             if (try? bridge.start()) != nil {
@@ -548,6 +570,79 @@ final class ChatWindowModel: ObservableObject {
             }
         }
         return mcpBridge?.mcpServerConfig(executablePath: helperPath)
+    }
+
+    func dismissMemoryFirstRunNotice() {
+        memoryPreferences.hasShownFirstRunNotice = true
+        showMemoryFirstRunNotice = false
+    }
+
+    func undoMemoryEntry(itemID: UUID, entryID: String) {
+        Task {
+            try? await memoryStore.softDeleteEntry(id: entryID)
+            if let idx = transcript.firstIndex(where: { $0.id == itemID }),
+               case .memoryConfirmation(_, let msg, let isErr, _) = transcript[idx].kind {
+                transcript[idx].kind = .memoryConfirmation(entryID: entryID, message: msg, isError: isErr, undone: true)
+            }
+            if lastMemoryConfirmation?.itemID == itemID {
+                lastMemoryConfirmation = nil
+            }
+            status = Localizer.string("memory.status.undone")
+        }
+    }
+
+    private func handleExplicitMemoryCommand(_ command: LocalMemoryCommand, prompt: String) {
+        let turnID = UUID()
+        transcript.append(TranscriptItem(turnID: turnID, kind: .user(prompt)))
+        Task {
+            switch command {
+            case .forgetLast:
+                if let last = try? await memoryStore.lastUserSavedEntry() {
+                    try? await memoryStore.softDeleteEntry(id: last.id)
+                    let msg = Localizer.format("memory.status.forgot_entry", last.text)
+                    transcript.append(TranscriptItem(turnID: turnID, kind: .memoryConfirmation(entryID: nil, message: msg, isError: false, undone: false)))
+                    lastMemoryConfirmation = nil
+                    status = Localizer.string("status.completed")
+                } else {
+                    let msg = Localizer.string("memory.status.nothing_to_forget")
+                    transcript.append(TranscriptItem(turnID: turnID, kind: .memoryConfirmation(entryID: nil, message: msg, isError: true, undone: false)))
+                    status = msg
+                }
+
+            case .remember(let scope, let appName, let text):
+                let result = await memoryWriteGuard.write(
+                    scope: scope,
+                    appName: appName,
+                    bundleIdentifier: nil,
+                    kind: scope == .global ? .fact : .tip,
+                    text: text,
+                    sourceBackend: "user",
+                    source: .user,
+                    status: .active
+                )
+                switch result {
+                case .saved(let entry):
+                    let scopeLabel = entry.scope == .global
+                        ? Localizer.string("memory.scope_global")
+                        : (entry.appName ?? entry.scopeKey)
+                    let msg = Localizer.format("memory.status.saved_entry", scopeLabel, entry.text)
+                    let item = TranscriptItem(turnID: turnID, kind: .memoryConfirmation(entryID: entry.id, message: msg, isError: false, undone: false))
+                    transcript.append(item)
+                    lastMemoryConfirmation = (itemID: item.id, entryID: entry.id)
+                    status = Localizer.string("status.completed")
+                case .duplicate(let entry):
+                    let msg = Localizer.format("memory.status.duplicate_entry", entry.text)
+                    transcript.append(TranscriptItem(turnID: turnID, kind: .memoryConfirmation(entryID: nil, message: msg, isError: false, undone: false)))
+                    lastMemoryConfirmation = nil
+                    status = Localizer.string("status.completed")
+                case .rejected(let reason):
+                    let msg = Localizer.format("memory.reject_reason", reason.rawValue)
+                    transcript.append(TranscriptItem(turnID: turnID, kind: .memoryConfirmation(entryID: nil, message: msg, isError: true, undone: false)))
+                    lastMemoryConfirmation = nil
+                    status = msg
+                }
+            }
+        }
     }
 
     private func appendInstantResult(turnID: UUID, prompt: String, text: String, isError: Bool, statusMessage: String) {
@@ -564,6 +659,12 @@ final class ChatWindowModel: ObservableObject {
         draft = ""
         dismissedLastResult = false
         let ws = workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser
+
+        // 0ms explicit memory command ("remember that ..." / "nhớ rằng ..." / "forget that").
+        if let memoryCmd = LocalInstantCommandRouter.matchMemoryCommand(prompt) {
+            handleExplicitMemoryCommand(memoryCmd, prompt: prompt)
+            return
+        }
 
         // 0ms local fast path for unambiguous single-step EN/VI commands (disabled in Guide / Read-Only mode).
         // Execute off @MainActor so NSWorkspace/AX/open never blocks the main RunLoop.
@@ -608,6 +709,11 @@ final class ChatWindowModel: ObservableObject {
                                 TargetOverlayController.shared.apply(cmd)
                             }
                         },
+                        memoryStore: memoryStore,
+                        memoryGuard: memoryWriteGuard,
+                        memoryBuilder: memoryContextBuilder,
+                        discoveryHook: discoveryHook,
+                        memoryPreferences: memoryPreferences,
                         perceptionMode: fastGUIPerceptionMode
                     )
                     fastGUIBackend = created
@@ -686,6 +792,10 @@ final class ChatWindowModel: ObservableObject {
     func stop(clear: Bool = false) {
         guiDriver.releaseAllHeldInput()
         TargetOverlayController.shared.apply(.clear)
+        if clear {
+            lastMemoryConfirmation = nil
+            Task { await discoveryHook.resetSession() }
+        }
         Task {
             await coordinator.stop(clearTranscript: clear)
         }
@@ -710,10 +820,28 @@ final class ChatWindowModel: ObservableObject {
         }
         let backend: any AgentBackend
         switch kind {
-        case .claudeCode: backend = ClaudeCodeAdapter()
-        case .codex: backend = CodexAdapter()
-        case .openCode: backend = OpenCodeAdapter()
-        case .pi: backend = PiAdapter()
+        case .claudeCode:
+            backend = ClaudeCodeAdapter(memoryBuilder: memoryContextBuilder)
+        case .codex:
+            backend = CodexAdapter(memoryBuilder: memoryContextBuilder)
+        case .openCode:
+            let drv = guiDriver
+            backend = OpenCodeAdapter(
+                memoryBuilder: memoryContextBuilder,
+                frontmostAppProvider: {
+                    let info = drv.frontmostAppInfo()
+                    return (appName: info.appName, bundleIdentifier: info.bundleIdentifier)
+                }
+            )
+        case .pi:
+            let drv = guiDriver
+            backend = PiAdapter(
+                memoryBuilder: memoryContextBuilder,
+                frontmostAppProvider: {
+                    let info = drv.frontmostAppInfo()
+                    return (appName: info.appName, bundleIdentifier: info.bundleIdentifier)
+                }
+            )
         }
         activeBackend = backend
         return backend
@@ -991,9 +1119,15 @@ struct ChatWindow: View {
             } else if let perm = model.pendingPermission {
                 panelPermissionCard(perm)
                     .frame(width: 380)
+            } else if model.showMemoryFirstRunNotice {
+                memoryFirstRunNoticeCard(compact: true)
+                    .frame(width: 360)
             } else if !model.busy && !model.stopping && !model.dismissedLastResult && model.draft.isEmpty && !model.latestCompletedMarkdown.isEmpty {
                 CompletedWhisperCard(
                     markdown: model.latestCompletedMarkdown,
+                    undoAction: model.lastMemoryConfirmation.map { pair in
+                        { model.undoMemoryEntry(itemID: pair.itemID, entryID: pair.entryID) }
+                    },
                     onExpand: onExpand,
                     onDismiss: { model.dismissedLastResult = true }
                 )
@@ -1170,10 +1304,19 @@ struct ChatWindow: View {
                             agentName: model.activeAgentDisplayName,
                             workspaceName: model.workspaceURL?.lastPathComponent ?? "~",
                             permissionModeName: model.effectiveProfile.permissionMode.displayName,
-                            onPermissionDecision: model.respondToPermission
+                            onPermissionDecision: model.respondToPermission,
+                            onUndoMemory: { itemID, entryID in
+                                model.undoMemoryEntry(itemID: itemID, entryID: entryID)
+                            }
                         )
                         .padding(.horizontal, 20)
                     }
+                }
+
+                if model.showMemoryFirstRunNotice {
+                    memoryFirstRunNoticeCard(compact: false)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 6)
                 }
 
                 if let approval = model.pendingApproval {
@@ -1334,6 +1477,45 @@ struct ChatWindow: View {
         .disabled(model.stopping)
         .help(Localizer.string("action.stop"))
         .accessibilityLabel(Localizer.string("action.stop"))
+    }
+
+    // MARK: - First-Run Shared Memory Notice
+    private func memoryFirstRunNoticeCard(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "memorychip")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(FJTheme.accentDefault)
+                Text(Localizer.string("memory.notice.title"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(FJTheme.textPrimary)
+            }
+            Text(Localizer.string("memory.notice.body"))
+                .font(.system(size: 11.5))
+                .foregroundStyle(FJTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Spacer()
+                if let permissionSetup {
+                    Button(Localizer.string("memory.notice.open_settings")) {
+                        model.dismissMemoryFirstRunNotice()
+                        settingsWindow?.show(model: model, permissionSetup: permissionSetup, initialTab: .memory)
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
+                Button(Localizer.string("memory.notice.got_it")) {
+                    model.dismissMemoryFirstRunNotice()
+                }
+                .buttonStyle(FJPrimaryButtonStyle())
+            }
+        }
+        .padding(compact ? 12 : 14)
+        .background(FJTheme.bgPopover, in: RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous)
+                .strokeBorder(FJTheme.borderDefault, lineWidth: 1)
+        )
+        .shadow(color: FJTheme.shadowSoft, radius: 10, x: 0, y: 4)
     }
 
     // MARK: - Mac Action Confirmation Card
@@ -1569,6 +1751,7 @@ private struct MacScopePickerSheet: View {
 // MARK: - Completed Result Whisper (quiet hierarchy + 30s dim + 2-minute auto-dismiss)
 private struct CompletedWhisperCard: View {
     let markdown: String
+    var undoAction: (() -> Void)? = nil
     let onExpand: (() -> Void)?
     let onDismiss: () -> Void
 
@@ -1578,17 +1761,23 @@ private struct CompletedWhisperCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             GlideMascotView(pose: .done, size: 24)
-            ScrollView {
-                MarkdownText(
-                    markdown: markdown,
-                    fontSize: 12,
-                    inline: false,
-                    textColor: isHovered ? FJTheme.textPrimary : FJTheme.textSecondary
-                )
-                .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 6) {
+                ScrollView {
+                    MarkdownText(
+                        markdown: markdown,
+                        fontSize: 12,
+                        inline: false,
+                        textColor: isHovered ? FJTheme.textPrimary : FJTheme.textSecondary
+                    )
+                    .textSelection(.enabled)
+                }
+                .frame(maxHeight: 200)
+                .fixedSize(horizontal: false, vertical: true)
+                if let undoAction {
+                    Button(Localizer.string("action.undo"), action: undoAction)
+                        .buttonStyle(FJSecondaryButtonStyle())
+                }
             }
-            .frame(maxHeight: 200)
-            .fixedSize(horizontal: false, vertical: true)
 
             VStack(spacing: 4) {
                 Button {

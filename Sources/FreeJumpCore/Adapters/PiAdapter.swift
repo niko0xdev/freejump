@@ -11,19 +11,35 @@ public actor PiAdapter: AgentBackend {
     public nonisolated let events: AsyncStream<AgentEvent>
     private let continuation: AsyncStream<AgentEvent>.Continuation
 
+    private let memoryBuilder: MemoryContextBuilder?
+    private let frontmostAppProvider: (@Sendable () -> (appName: String, bundleIdentifier: String?))?
     private var session: AgentSessionConfig?
     private var isolatedDir: IsolatedTempDirectory?
     private var processGroup: OwnedProcessGroup?
     private var sessionFilePath: String?
+    private var hasInjectedSessionMemory = false
+    private var lastInjectedAppKey: String?
     private var busy = false
     private var cancelled = false
 
-    public init() {
+    public init(
+        memoryBuilder: MemoryContextBuilder? = nil,
+        frontmostAppProvider: (@Sendable () -> (appName: String, bundleIdentifier: String?))? = nil
+    ) {
+        self.memoryBuilder = memoryBuilder
+        self.frontmostAppProvider = frontmostAppProvider
         var captured: AsyncStream<AgentEvent>.Continuation!
         self.events = AsyncStream { continuation in
             captured = continuation
         }
         self.continuation = captured
+    }
+
+    public static func composePrompt(userPrompt: String, memoryBlock: String?) -> String {
+        guard let memoryBlock = memoryBlock?.trimmingCharacters(in: .whitespacesAndNewlines), !memoryBlock.isEmpty else {
+            return userPrompt
+        }
+        return "\(memoryBlock)\n\nUser request:\n\(userPrompt)"
     }
 
     public func probe() async -> AgentProbeResult {
@@ -146,7 +162,47 @@ public actor PiAdapter: AgentBackend {
         busy = true
         cancelled = false
 
-        let args = Self.buildArguments(for: session, sessionFilePath: sessionFilePath, prompt: turn.prompt)
+        let front = frontmostAppProvider?()
+        let currentAppKey = front.map { SharedMemoryStore.canonicalKeySync(appName: $0.appName, bundleIdentifier: $0.bundleIdentifier) }
+        let isFirstTurn = !hasInjectedSessionMemory
+        let appChanged = !isFirstTurn && currentAppKey != nil && !currentAppKey!.isEmpty && currentAppKey != lastInjectedAppKey
+        var memoryBlock: String? = nil
+        if isFirstTurn {
+            if let explicit = session.memoryContext, !explicit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                memoryBlock = explicit
+            } else if let builder = memoryBuilder {
+                memoryBlock = await builder.build(
+                    MemoryContextRequest(
+                        scopes: (front != nil) ? [.global, .app] : [.global],
+                        appName: front?.appName,
+                        bundleIdentifier: front?.bundleIdentifier,
+                        userPrompt: turn.prompt,
+                        backendID: .pi,
+                        maxBytes: MemoryContextBuilder.defaultSessionMaxBytes,
+                        includeBuiltInSkill: front != nil
+                    )
+                )?.text
+            }
+            hasInjectedSessionMemory = true
+            lastInjectedAppKey = currentAppKey
+        } else if appChanged, let front {
+            if let builder = memoryBuilder {
+                memoryBlock = await builder.build(
+                    MemoryContextRequest(
+                        scopes: [.app],
+                        appName: front.appName,
+                        bundleIdentifier: front.bundleIdentifier,
+                        userPrompt: turn.prompt,
+                        backendID: .pi,
+                        maxBytes: MemoryContextBuilder.defaultStepAppMaxBytes,
+                        includeBuiltInSkill: true
+                    )
+                )?.text
+            }
+            lastInjectedAppKey = currentAppKey
+        }
+        let effectivePrompt = Self.composePrompt(userPrompt: turn.prompt, memoryBlock: memoryBlock)
+        let args = Self.buildArguments(for: session, sessionFilePath: sessionFilePath, prompt: effectivePrompt)
         let env = Self.buildEnvironment(for: session, isolatedDir: isolatedDir.url)
         let proc: OwnedProcessGroup
         do {
@@ -259,6 +315,8 @@ public actor PiAdapter: AgentBackend {
         cancelled = true
         busy = false
         sessionFilePath = nil
+        hasInjectedSessionMemory = false
+        lastInjectedAppKey = nil
         if let proc = processGroup {
             processGroup = nil
             await Task.detached {

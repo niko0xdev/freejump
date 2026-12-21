@@ -105,4 +105,16 @@ struct OpenCodeAdapterTests {
         #expect(env["OPENCODE_CONFIG_CONTENT"]?.contains("FreeJumpMCP") == true)
         #expect(env["OPENCODE_PASSWORD"] == "pw123")
     }
+
+    @Test("Prefixes shared memory without altering user request and skips prefix when disabled")
+    func composePromptWithMemory() {
+        let userText = "Check repo status and summarise changes verbatim."
+        let mem = "[FreeJump Memory]\n- [global/fact] \"Prefers concise replies\""
+        let withMem = OpenCodeAdapter.composePrompt(userPrompt: userText, includeDesktopInstruction: false, memoryBlock: mem)
+        #expect(withMem.hasPrefix(mem))
+        #expect(withMem.hasSuffix(userText))
+
+        let withoutMem = OpenCodeAdapter.composePrompt(userPrompt: userText, includeDesktopInstruction: false, memoryBlock: nil)
+        #expect(withoutMem == userText)
+    }
 }

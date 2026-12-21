@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "memory_remember",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "scope": {
+      "type": "string",
+      "enum": ["app", "global"]
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["tip", "shortcut", "fact"]
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 140
+    },
+    "app": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    }
+  },
+  "required": ["scope", "kind", "text"]
+}

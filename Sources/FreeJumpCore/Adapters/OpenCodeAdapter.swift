@@ -11,6 +11,8 @@ public actor OpenCodeAdapter: AgentBackend {
     public nonisolated let events: AsyncStream<AgentEvent>
     private let continuation: AsyncStream<AgentEvent>.Continuation
 
+    private let memoryBuilder: MemoryContextBuilder?
+    private let frontmostAppProvider: (@Sendable () -> (appName: String, bundleIdentifier: String?))?
     private var session: AgentSessionConfig?
     private var isolatedDir: IsolatedTempDirectory?
     private var processGroup: OwnedProcessGroup?
@@ -18,6 +20,8 @@ public actor OpenCodeAdapter: AgentBackend {
     private var servePort: UInt16?
     private var servePassword: String?
     private var remoteSessionID: String?
+    private var hasInjectedSessionMemory = false
+    private var lastInjectedAppKey: String?
     private var busy = false
     private var cancelled = false
 
@@ -25,12 +29,35 @@ public actor OpenCodeAdapter: AgentBackend {
     [FreeJump Desktop GUI] When asked to open an app or browser (e.g. Chrome, Safari, Notes) or check a website visually, ALWAYS use the attached `freejump` MCP GUI tools (open_app, open_url, capture_screen, click, type_text, press_key, scroll, list_scoped_windows, read_window, focus_window, press, set_value) visibly on screen. NEVER substitute headless curl, WebFetch, or Playwright unless explicitly asked.
     """
 
-    public init() {
+    public init(
+        memoryBuilder: MemoryContextBuilder? = nil,
+        frontmostAppProvider: (@Sendable () -> (appName: String, bundleIdentifier: String?))? = nil
+    ) {
+        self.memoryBuilder = memoryBuilder
+        self.frontmostAppProvider = frontmostAppProvider
         var captured: AsyncStream<AgentEvent>.Continuation!
         self.events = AsyncStream { continuation in
             captured = continuation
         }
         self.continuation = captured
+    }
+
+    public static func composePrompt(
+        userPrompt: String,
+        includeDesktopInstruction: Bool,
+        memoryBlock: String?
+    ) -> String {
+        var prefixes: [String] = []
+        if includeDesktopInstruction {
+            prefixes.append(desktopGUIInstruction)
+        }
+        if let memoryBlock = memoryBlock?.trimmingCharacters(in: .whitespacesAndNewlines), !memoryBlock.isEmpty {
+            prefixes.append(memoryBlock)
+        }
+        guard !prefixes.isEmpty else {
+            return userPrompt
+        }
+        return prefixes.joined(separator: "\n\n") + "\n\nUser request:\n\(userPrompt)"
     }
 
     public func probe() async -> AgentProbeResult {
@@ -295,12 +322,50 @@ public actor OpenCodeAdapter: AgentBackend {
         let serverURL: String? = (serveProcess?.isRunning() == true && servePort != nil)
             ? "http://127.0.0.1:\(servePort!)"
             : nil
-        let effectivePrompt: String
-        if session.mcpServer != nil && remoteSessionID == nil {
-            effectivePrompt = "\(Self.desktopGUIInstruction)\n\nUser request: \(turn.prompt)"
-        } else {
-            effectivePrompt = turn.prompt
+        let front = frontmostAppProvider?()
+        let currentAppKey = front.map { SharedMemoryStore.canonicalKeySync(appName: $0.appName, bundleIdentifier: $0.bundleIdentifier) }
+        let isFirstTurn = !hasInjectedSessionMemory && remoteSessionID == nil
+        let appChanged = !isFirstTurn && currentAppKey != nil && !currentAppKey!.isEmpty && currentAppKey != lastInjectedAppKey
+        var memoryBlock: String? = nil
+        if isFirstTurn {
+            if let explicit = session.memoryContext, !explicit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                memoryBlock = explicit
+            } else if let builder = memoryBuilder {
+                memoryBlock = await builder.build(
+                    MemoryContextRequest(
+                        scopes: (front != nil) ? [.global, .app] : [.global],
+                        appName: front?.appName,
+                        bundleIdentifier: front?.bundleIdentifier,
+                        userPrompt: turn.prompt,
+                        backendID: .openCode,
+                        maxBytes: MemoryContextBuilder.defaultSessionMaxBytes,
+                        includeBuiltInSkill: front != nil
+                    )
+                )?.text
+            }
+            hasInjectedSessionMemory = true
+            lastInjectedAppKey = currentAppKey
+        } else if appChanged, let front {
+            if let builder = memoryBuilder {
+                memoryBlock = await builder.build(
+                    MemoryContextRequest(
+                        scopes: [.app],
+                        appName: front.appName,
+                        bundleIdentifier: front.bundleIdentifier,
+                        userPrompt: turn.prompt,
+                        backendID: .openCode,
+                        maxBytes: MemoryContextBuilder.defaultStepAppMaxBytes,
+                        includeBuiltInSkill: true
+                    )
+                )?.text
+            }
+            lastInjectedAppKey = currentAppKey
         }
+        let effectivePrompt = Self.composePrompt(
+            userPrompt: turn.prompt,
+            includeDesktopInstruction: session.mcpServer != nil && remoteSessionID == nil,
+            memoryBlock: memoryBlock
+        )
         let args = Self.buildArguments(for: session, remoteSessionID: remoteSessionID, serverURL: serverURL, prompt: effectivePrompt)
         let env = Self.buildEnvironment(
             for: session,
@@ -424,6 +489,8 @@ public actor OpenCodeAdapter: AgentBackend {
         cancelled = true
         busy = false
         remoteSessionID = nil
+        hasInjectedSessionMemory = false
+        lastInjectedAppKey = nil
         if let proc = processGroup {
             processGroup = nil
             await Task.detached {

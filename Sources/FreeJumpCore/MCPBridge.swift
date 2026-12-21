@@ -14,13 +14,29 @@ public final class MCPBridgeServer: @unchecked Sendable {
     private var activeClientFDs: Set<Int32> = []
     private var running = false
     private var acceptThread: Thread?
+    private var expectedGeneration: UInt64?
+    private let currentGenerationProvider: (@Sendable () async -> UInt64)?
 
-    public init(socketPath: String? = nil, sessionToken: String? = nil, handler: @escaping ToolHandler) {
+    public init(
+        socketPath: String? = nil,
+        sessionToken: String? = nil,
+        expectedGeneration: UInt64? = nil,
+        currentGenerationProvider: (@Sendable () async -> UInt64)? = nil,
+        handler: @escaping ToolHandler
+    ) {
         self.socketPath = socketPath ?? "/tmp/fj-mcp-\(UUID().uuidString.prefix(12).lowercased()).sock"
         var tokenBytes = [UInt8](repeating: 0, count: 24)
         _ = SecRandomCopyBytes(kSecRandomDefault, tokenBytes.count, &tokenBytes)
         self.sessionToken = sessionToken ?? tokenBytes.map { String(format: "%02x", $0) }.joined()
+        self.expectedGeneration = expectedGeneration
+        self.currentGenerationProvider = currentGenerationProvider
         self.handler = handler
+    }
+
+    public func updateExpectedGeneration(_ generation: UInt64?) {
+        lock.lock()
+        expectedGeneration = generation
+        lock.unlock()
     }
 
     public func start() throws {
@@ -210,6 +226,20 @@ public final class MCPBridgeServer: @unchecked Sendable {
         }
         guard let name = req["name"] as? String else {
             return ["isError": true, "payload": ["status": "refused", "error": "missing_name", "message": "Missing tool name."]]
+        }
+        let boundGen = lock.withLock { expectedGeneration }
+        if let boundGen, let genProvider = currentGenerationProvider {
+            let currentGen = await genProvider()
+            if currentGen != boundGen {
+                return ["isError": true, "payload": ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped."]]
+            }
+        }
+        if let reqGen = (req["generation"] as? NSNumber)?.uint64Value,
+           let genProvider = currentGenerationProvider {
+            let currentGen = await genProvider()
+            if currentGen != reqGen {
+                return ["isError": true, "payload": ["status": "refused", "error": "stale_generation", "message": "Call came from a stale session generation."]]
+            }
         }
         let args = req["arguments"] as? [String: Any] ?? [:]
         let result = await handler(name, args)

@@ -4,7 +4,7 @@ import Testing
 
 @Suite("MacToolContract")
 struct MacToolContractTests {
-    @Test("Accepts valid calls for all 15 contract tools")
+    @Test("Accepts valid calls for all 17 contract tools")
     func acceptsValidCalls() throws {
         #expect(try MacToolContractValidator.validate(toolName: "list_scoped_windows", arguments: [:]) == .listScopedWindows)
         #expect(try MacToolContractValidator.validate(toolName: "read_window", arguments: ["window_ref": "win_abcd1234efgh"]) == .readWindow(windowRef: "win_abcd1234efgh"))
@@ -21,6 +21,9 @@ struct MacToolContractTests {
         #expect(try MacToolContractValidator.validate(toolName: "scroll", arguments: ["x": 500, "y": 400, "dx": 0, "dy": 360]) == .scroll(x: 500, y: 400, dx: 0, dy: 360))
         #expect(try MacToolContractValidator.validate(toolName: "drag", arguments: ["x1": 100, "y1": 200, "x2": 300, "y2": 400]) == .drag(x1: 100, y1: 200, x2: 300, y2: 400))
         #expect(try MacToolContractValidator.validate(toolName: "move_mouse", arguments: ["x": 250, "y": 150]) == .moveMouse(x: 250, y: 150))
+        #expect(try MacToolContractValidator.validate(toolName: "memory_recall", arguments: ["query": "slack shortcut", "app": "Slack"]) == .memoryRecall(query: "slack shortcut", app: "Slack"))
+        #expect(try MacToolContractValidator.validate(toolName: "memory_remember", arguments: ["scope": "app", "kind": "tip", "text": "Use cmd+k", "app": "Slack"]) == .memoryRemember(scope: "app", kind: "tip", text: "Use cmd+k", app: "Slack"))
+        #expect(MacToolName.allCases.count == 17)
     }
 
     @Test("Rejects unknown tools, extra fields, bad refs, bad URLs, bad keys, bidi overrides, and control chars")
@@ -64,6 +67,18 @@ struct MacToolContractTests {
         #expect(throws: MacToolContractError.outOfBounds) {
             _ = try MacToolContractValidator.validate(toolName: "scroll", arguments: ["x": 100, "y": 100, "dx": 0, "dy": 5000])
         }
+        #expect(throws: MacToolContractError.unexpectedField) {
+            _ = try MacToolContractValidator.validate(toolName: "memory_recall", arguments: ["query": "hi", "extra": true])
+        }
+        #expect(throws: MacToolContractError.unexpectedField) {
+            _ = try MacToolContractValidator.validate(toolName: "memory_remember", arguments: ["scope": "app", "kind": "tip", "text": "ok", "force": true])
+        }
+        #expect(throws: MacToolContractError.invalidArguments) {
+            _ = try MacToolContractValidator.validate(toolName: "memory_remember", arguments: ["scope": "workspace", "kind": "fact", "text": "ok"])
+        }
+        #expect(throws: MacToolContractError.textTooLong) {
+            _ = try MacToolContractValidator.validate(toolName: "memory_remember", arguments: ["scope": "global", "kind": "fact", "text": String(repeating: "a", count: 141)])
+        }
     }
 
     @Test("Classifies sensitive vs safe GUI actions accurately")
@@ -76,6 +91,8 @@ struct MacToolContractTests {
         #expect(MacToolContractValidator.isSensitiveAction(call: .press(elementRef: "el_abcd1234"), elementLabel: "Delete Account") == true)
         #expect(MacToolContractValidator.isSensitiveAction(call: .press(elementRef: "el_abcd1234"), elementLabel: "Thanh toán ngay") == true)
         #expect(MacToolContractValidator.isSensitiveAction(call: .press(elementRef: "el_abcd1234"), elementLabel: "Search") == false)
+        #expect(MacToolContractValidator.isSensitiveAction(call: .memoryRemember(scope: "global", kind: "fact", text: "concise", app: nil)) == true)
+        #expect(MacToolContractValidator.isSensitiveAction(call: .memoryRemember(scope: "app", kind: "tip", text: "cmd+k", app: "Slack")) == false)
     }
 
     @Test("Checked-in JSON schemas exist for every tool")

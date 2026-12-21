@@ -30,5 +30,5 @@ Even after Accessibility is granted:
 - **Password field exclusion**: `AXSecureTextField` values are never read or written.
 - **No silent actions**: Every mutating action blocks on a native confirmation card showing the target app, window title, element role/label, operation, and exact text. **Default is Deny**, expiry always denies, and pressing **Return** never approves.
 - **Honest verification**: After execution, FreeJump reads back AX state and reports `verified`, `refused`, or `uncertain` without auto-retrying.
-- **In-memory transcripts only**: Chat history is never written to disk and clears on **New chat** or quit.
+- **In-memory transcripts only**: Chat history is never written to disk and clears on **New chat** or quit. Short reusable tips, safe shortcuts, and user-stated facts are stored locally in `~/Library/Application Support/FreeJump/memory.sqlite` (`0600`, unencrypted at rest beyond FileVault) and can be inspected, exported, disabled, or erased in **Settings › Memory** (see [Memory & Privacy](MEMORY.md)).
 - **No global hotkey sniffing**: The `⌥ Space` hotkey uses macOS Carbon `RegisterEventHotKey`, requiring zero Input Monitoring permission.

@@ -45,4 +45,25 @@ struct MCPServerTests {
         let result = MCPBridgeServer.callBridge(socketPath: path, token: token, toolName: "list_scoped_windows", arguments: [:])
         #expect(result.isError == true)
     }
+
+    @Test("Bridge rejects calls from a stale generation")
+    func staleGenerationRejected() throws {
+        let server = MCPBridgeServer(
+            expectedGeneration: 1,
+            currentGenerationProvider: { 2 }
+        ) { _, _ in
+            (false, ["status": "ok"])
+        }
+        try server.start()
+        defer { server.stop() }
+
+        let result = MCPBridgeServer.callBridge(
+            socketPath: server.socketPath,
+            token: server.sessionToken,
+            toolName: "list_scoped_windows",
+            arguments: [:]
+        )
+        #expect(result.isError == true)
+        #expect(result.payload["error"] as? String == "stale_generation")
+    }
 }

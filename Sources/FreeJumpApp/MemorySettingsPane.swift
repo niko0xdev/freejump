@@ -1,0 +1,573 @@
+import AppKit
+import Foundation
+import FreeJumpCore
+import SwiftUI
+
+@MainActor
+final class MemorySettingsViewModel: ObservableObject {
+    @Published var isMemoryEnabled: Bool
+    @Published var isDiscoveryHookEnabled: Bool
+    @Published var backendEnabled: [MemoryBackendID: Bool]
+    @Published var searchQuery: String = ""
+    @Published var globalEntries: [MemoryEntry] = []
+    @Published var appGroups: [(appKey: String, appName: String, entries: [MemoryEntry], seen: AppSeenRecord?)] = []
+    @Published var pendingEntries: [MemoryEntry] = []
+    @Published var appSeenOnly: [AppSeenRecord] = []
+    @Published var corruptionWarning: String?
+    @Published var statusMessage: String?
+    @Published var statusIsError: Bool = false
+    @Published var pendingImportData: Data?
+    @Published var pendingImportPreview: MemoryImportReport?
+    @Published var showImportPreview: Bool = false
+    @Published var includeAppSeenInExport: Bool = false
+
+    let store: SharedMemoryStore
+    let preferences: UserDefaultsMemoryPreferences
+    let writeGuard: MemoryWriteGuard
+
+    init(
+        store: SharedMemoryStore = .shared,
+        preferences: UserDefaultsMemoryPreferences = .shared
+    ) {
+        self.store = store
+        self.preferences = preferences
+        self.writeGuard = MemoryWriteGuard(store: store, preferences: preferences)
+        self.isMemoryEnabled = preferences.isMemoryEnabled
+        self.isDiscoveryHookEnabled = preferences.isDiscoveryHookEnabled
+        var map: [MemoryBackendID: Bool] = [:]
+        for b in MemoryBackendID.allCases {
+            map[b] = preferences.isBackendEnabled(b)
+        }
+        self.backendEnabled = map
+    }
+
+    func setMemoryEnabled(_ enabled: Bool) {
+        isMemoryEnabled = enabled
+        preferences.isMemoryEnabled = enabled
+        Task { await refresh() }
+    }
+
+    func setDiscoveryHookEnabled(_ enabled: Bool) {
+        isDiscoveryHookEnabled = enabled
+        preferences.isDiscoveryHookEnabled = enabled
+    }
+
+    func setBackendEnabled(_ backend: MemoryBackendID, enabled: Bool) {
+        backendEnabled[backend] = enabled
+        preferences.setBackendEnabled(backend, enabled: enabled)
+    }
+
+    func refresh() async {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await store.ensureOpen()
+            let warning = await store.corruptionWarning
+            let activeEntries: [MemoryEntry]
+            if query.isEmpty {
+                activeEntries = try await store.listEntries(status: .active, includeDeleted: false)
+                    .filter { $0.scope == .global || $0.scope == .app }
+            } else {
+                activeEntries = try await store.searchEntries(query: query, scopes: [.global, .app], status: .active, limit: 200)
+                    .map(\.entry)
+            }
+            let pending = try await store.listEntries(status: .pending, includeDeleted: false)
+            let seen = try await store.listAppSeen()
+            let seenByKey = Dictionary(uniqueKeysWithValues: seen.map { ($0.appKey, $0) })
+
+            let globals = activeEntries.filter { $0.scope == .global }
+            let apps = activeEntries.filter { $0.scope == .app }
+            let grouped = Dictionary(grouping: apps, by: \.scopeKey)
+            let sortedGroups = grouped.keys.sorted().map { key -> (appKey: String, appName: String, entries: [MemoryEntry], seen: AppSeenRecord?) in
+                let items = grouped[key] ?? []
+                let seenRec = seenByKey[key]
+                let displayName = items.compactMap(\.appName).first(where: { !$0.isEmpty }) ?? seenRec?.appName ?? key
+                return (appKey: key, appName: displayName, entries: items, seen: seenRec)
+            }
+            let shownKeys = Set(sortedGroups.map(\.appKey))
+            let unseenApps = query.isEmpty ? seen.filter { !shownKeys.contains($0.appKey) } : []
+
+            self.corruptionWarning = warning
+            self.globalEntries = globals
+            self.appGroups = sortedGroups
+            self.pendingEntries = pending
+            self.appSeenOnly = unseenApps
+        } catch {
+            self.statusMessage = error.localizedDescription
+            self.statusIsError = true
+        }
+    }
+
+    func togglePin(_ entry: MemoryEntry) {
+        Task {
+            _ = try? await store.setPinned(id: entry.id, pinned: !entry.pinned)
+            await refresh()
+        }
+    }
+
+    func updateEntry(_ entry: MemoryEntry, newText: String) async -> MemoryRejectionReason? {
+        let result = await writeGuard.updateExisting(
+            id: entry.id,
+            scope: entry.scope,
+            appName: entry.appName,
+            bundleIdentifier: entry.scope == .app && entry.scopeKey.contains(".") ? entry.scopeKey : nil,
+            kind: entry.kind,
+            newText: newText
+        )
+        switch result {
+        case .saved, .duplicate:
+            await refresh()
+            return nil
+        case .rejected(let reason):
+            return reason
+        }
+    }
+
+    func deleteEntry(_ entry: MemoryEntry) {
+        Task {
+            try? await store.softDeleteEntry(id: entry.id)
+            await refresh()
+        }
+    }
+
+    func deleteAllForApp(_ appKey: String) {
+        Task {
+            try? await store.softDeleteAllForApp(appKey: appKey)
+            await refresh()
+        }
+    }
+
+    func setAppSuppressed(_ appKey: String, appName: String, suppressed: Bool) {
+        Task {
+            try? await store.setAppHintState(appKey: appKey, state: suppressed ? .suppressed : .none, appName: appName)
+            await refresh()
+        }
+    }
+
+    func approvePending(_ entry: MemoryEntry) {
+        Task {
+            _ = try? await store.approvePendingEntry(id: entry.id)
+            await refresh()
+        }
+    }
+
+    func rejectPending(_ entry: MemoryEntry) {
+        Task {
+            try? await store.softDeleteEntry(id: entry.id)
+            await refresh()
+        }
+    }
+
+    func forgetEverything() {
+        Task {
+            try? await store.forgetEverything()
+            statusMessage = Localizer.string("memory.status.forgot_all")
+            statusIsError = false
+            await refresh()
+        }
+    }
+
+    func exportJSON() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "freejump-memory.json"
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let includeSeen = includeAppSeenInExport
+        Task {
+            do {
+                let data = try await MemoryExporter.export(from: store, includeAppSeen: includeSeen)
+                try data.write(to: url, options: .atomic)
+                statusMessage = Localizer.format("memory.status.exported", url.lastPathComponent)
+                statusIsError = false
+            } catch {
+                statusMessage = error.localizedDescription
+                statusIsError = true
+            }
+        }
+    }
+
+    func beginImportJSON() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            do {
+                let data = try Data(contentsOf: url)
+                let preview = try await MemoryImporter.preview(data: data, guard: writeGuard, store: store)
+                pendingImportData = data
+                pendingImportPreview = preview
+                showImportPreview = true
+            } catch {
+                statusMessage = Localizer.string("memory.status.import_invalid")
+                statusIsError = true
+            }
+        }
+    }
+
+    func confirmImport() {
+        guard let data = pendingImportData else { return }
+        showImportPreview = false
+        pendingImportData = nil
+        pendingImportPreview = nil
+        Task {
+            do {
+                let report = try await MemoryImporter.importData(data: data, writeGuard: writeGuard, store: store)
+                statusMessage = Localizer.format(
+                    "memory.status.imported",
+                    report.importedCount,
+                    report.duplicateCount,
+                    report.rejected.count
+                )
+                statusIsError = !report.rejected.isEmpty
+                await refresh()
+            } catch {
+                statusMessage = Localizer.string("memory.status.import_invalid")
+                statusIsError = true
+            }
+        }
+    }
+}
+
+struct MemorySettingsPane: View {
+    @StateObject private var vm: MemorySettingsViewModel
+    @State private var confirmForgetAll = false
+    @State private var editingEntry: MemoryEntry?
+    @State private var editDraft = ""
+    @State private var editError: String?
+
+    init(store: SharedMemoryStore = .shared, preferences: UserDefaultsMemoryPreferences = .shared) {
+        _vm = StateObject(wrappedValue: MemorySettingsViewModel(store: store, preferences: preferences))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Localizer.string("settings.tab.memory"))
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                    Text(Localizer.string("memory.subtitle"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(FJTheme.textSecondary)
+                }
+                Spacer()
+                Button(Localizer.string("memory.forget_all"), role: .destructive) {
+                    confirmForgetAll = true
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
+                .accessibilityLabel(Localizer.string("memory.forget_all"))
+            }
+
+            if let warning = vm.corruptionWarning {
+                Text(warning)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(FJTheme.statusWarning)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(FJTheme.statusWarningBg, in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+            }
+
+            if let msg = vm.statusMessage {
+                Text(msg)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(vm.statusIsError ? FJTheme.statusWarning : FJTheme.statusSuccess)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(FJTheme.bgBody.opacity(0.65), in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle(Localizer.string("memory.master_toggle"), isOn: Binding(
+                    get: { vm.isMemoryEnabled },
+                    set: { vm.setMemoryEnabled($0) }
+                ))
+                .font(.system(size: 13, weight: .medium))
+                .accessibilityLabel(Localizer.string("memory.master_toggle"))
+
+                Toggle(Localizer.string("memory.discovery_toggle"), isOn: Binding(
+                    get: { vm.isDiscoveryHookEnabled },
+                    set: { vm.setDiscoveryHookEnabled($0) }
+                ))
+                .font(.system(size: 12.5))
+                .disabled(!vm.isMemoryEnabled)
+                .accessibilityLabel(Localizer.string("memory.discovery_toggle"))
+
+                Text(Localizer.string("memory.backends_title"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(FJTheme.textSecondary)
+                    .padding(.top, 2)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 6) {
+                    ForEach(MemoryBackendID.allCases) { backend in
+                        Toggle(backend.displayName, isOn: Binding(
+                            get: { vm.backendEnabled[backend] ?? true },
+                            set: { vm.setBackendEnabled(backend, enabled: $0) }
+                        ))
+                        .font(.system(size: 12))
+                        .disabled(!vm.isMemoryEnabled)
+                        .accessibilityLabel(Localizer.format("memory.backend_toggle_a11y", backend.displayName))
+                    }
+                }
+            }
+            .padding(12)
+            .background(FJTheme.bgBody.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusContainer, style: .continuous))
+
+            HStack(spacing: 8) {
+                TextField(Localizer.string("memory.search_placeholder"), text: $vm.searchQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(Localizer.string("memory.search_placeholder"))
+                    .onChange(of: vm.searchQuery) { _, _ in
+                        Task { await vm.refresh() }
+                    }
+                Button(Localizer.string("memory.export_btn")) {
+                    vm.exportJSON()
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
+                .accessibilityLabel(Localizer.string("memory.export_btn"))
+                Button(Localizer.string("memory.import_btn")) {
+                    vm.beginImportJSON()
+                }
+                .buttonStyle(FJSecondaryButtonStyle())
+                .accessibilityLabel(Localizer.string("memory.import_btn"))
+            }
+
+            Toggle(Localizer.string("memory.export_include_seen"), isOn: $vm.includeAppSeenInExport)
+                .font(.system(size: 11))
+                .foregroundStyle(FJTheme.textSecondary)
+
+            if !vm.pendingEntries.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(Localizer.string("memory.pending_title"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(FJTheme.statusWarning)
+                    ForEach(vm.pendingEntries) { entry in
+                        HStack(spacing: 8) {
+                            Text(entry.text)
+                                .font(.system(size: 12))
+                                .foregroundStyle(FJTheme.textPrimary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button(Localizer.string("action.allow_once")) {
+                                vm.approvePending(entry)
+                            }
+                            .buttonStyle(FJPrimaryButtonStyle())
+                            Button(Localizer.string("action.deny")) {
+                                vm.rejectPending(entry)
+                            }
+                            .buttonStyle(FJSecondaryButtonStyle())
+                        }
+                        .padding(8)
+                        .background(FJTheme.statusWarningBg.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+                    }
+                }
+            }
+
+            if vm.globalEntries.isEmpty && vm.appGroups.isEmpty && vm.pendingEntries.isEmpty && vm.appSeenOnly.isEmpty {
+                Text(Localizer.string("memory.empty"))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(FJTheme.textTertiary)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            } else {
+                if !vm.globalEntries.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(Localizer.string("memory.scope_global"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(FJTheme.textSecondary)
+                        ForEach(vm.globalEntries) { entry in
+                            entryRow(entry)
+                        }
+                    }
+                }
+
+                ForEach(vm.appGroups, id: \.appKey) { group in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(group.appName)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(FJTheme.textPrimary)
+                            Spacer()
+                            if let seen = group.seen {
+                                Toggle(Localizer.string("memory.suppress_nudges"), isOn: Binding(
+                                    get: { seen.hintState == .suppressed },
+                                    set: { vm.setAppSuppressed(group.appKey, appName: group.appName, suppressed: $0) }
+                                ))
+                                .font(.system(size: 11))
+                                .toggleStyle(.checkbox)
+                                .accessibilityLabel(Localizer.format("memory.suppress_nudges_a11y", group.appName))
+                            }
+                            Button(Localizer.string("memory.delete_app_all"), role: .destructive) {
+                                vm.deleteAllForApp(group.appKey)
+                            }
+                            .font(.system(size: 11))
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(FJTheme.statusError)
+                            .accessibilityLabel(Localizer.format("memory.delete_app_all_a11y", group.appName))
+                        }
+                        ForEach(group.entries) { entry in
+                            entryRow(entry)
+                        }
+                    }
+                }
+
+                if !vm.appSeenOnly.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(Localizer.string("memory.seen_apps_title"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(FJTheme.textSecondary)
+                        ForEach(vm.appSeenOnly) { seen in
+                            HStack {
+                                Text(seen.appName)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(FJTheme.textPrimary)
+                                Spacer()
+                                Toggle(Localizer.string("memory.suppress_nudges"), isOn: Binding(
+                                    get: { seen.hintState == .suppressed },
+                                    set: { vm.setAppSuppressed(seen.appKey, appName: seen.appName, suppressed: $0) }
+                                ))
+                                .font(.system(size: 11))
+                                .toggleStyle(.checkbox)
+                                .accessibilityLabel(Localizer.format("memory.suppress_nudges_a11y", seen.appName))
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+            }
+
+            Text(Localizer.string("memory.privacy_footnote"))
+                .font(.system(size: 11))
+                .foregroundStyle(FJTheme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .task {
+            await vm.refresh()
+        }
+        .confirmationDialog(Localizer.string("memory.forget_confirm_title"), isPresented: $confirmForgetAll, titleVisibility: .visible) {
+            Button(Localizer.string("memory.forget_all"), role: .destructive) {
+                vm.forgetEverything()
+            }
+            Button(Localizer.string("action.cancel"), role: .cancel) {}
+        } message: {
+            Text(Localizer.string("memory.forget_confirm_body"))
+        }
+        .alert(Localizer.string("memory.import_preview_title"), isPresented: $vm.showImportPreview) {
+            Button(Localizer.string("action.cancel"), role: .cancel) {
+                vm.pendingImportData = nil
+                vm.pendingImportPreview = nil
+            }
+            Button(Localizer.string("memory.import_confirm")) {
+                vm.confirmImport()
+            }
+        } message: {
+            if let report = vm.pendingImportPreview {
+                Text(Localizer.format(
+                    "memory.import_preview_body",
+                    report.importedCount,
+                    report.duplicateCount,
+                    report.skippedPinnedCount,
+                    report.rejected.count
+                ))
+            }
+        }
+        .sheet(item: $editingEntry) { entry in
+            VStack(alignment: .leading, spacing: 12) {
+                Text(Localizer.string("memory.edit_title"))
+                    .font(.system(size: 15, weight: .semibold))
+                TextField(Localizer.string("memory.edit_placeholder"), text: $editDraft)
+                    .textFieldStyle(.roundedBorder)
+                if let editError {
+                    Text(editError)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(FJTheme.statusError)
+                }
+                HStack {
+                    Spacer()
+                    Button(Localizer.string("action.cancel")) {
+                        editingEntry = nil
+                        editError = nil
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                    Button(Localizer.string("settings.fast_gui.save")) {
+                        Task {
+                            if let reason = await vm.updateEntry(entry, newText: editDraft) {
+                                editError = Localizer.format("memory.reject_reason", reason.rawValue)
+                            } else {
+                                editingEntry = nil
+                                editError = nil
+                            }
+                        }
+                    }
+                    .buttonStyle(FJPrimaryButtonStyle())
+                }
+            }
+            .padding(20)
+            .frame(width: 420)
+            .onAppear {
+                editDraft = entry.text
+                editError = nil
+            }
+        }
+    }
+
+    private func entryRow(_ entry: MemoryEntry) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(entry.text)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(FJTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    FJStatusBadge(text: entry.source.rawValue, tone: entry.source == .user ? .success : (entry.source == .agent ? .warning : .neutral))
+                    Text(entry.kind.rawValue)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(FJTheme.textTertiary)
+                    if let lastUsed = entry.lastUsedAt {
+                        Text(lastUsed, style: .date)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(FJTheme.textTertiary)
+                    }
+                    if entry.useCount > 0 {
+                        Text("×\(entry.useCount)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(FJTheme.textTertiary)
+                    }
+                }
+            }
+            Spacer(minLength: 4)
+            Button {
+                vm.togglePin(entry)
+            } label: {
+                Image(systemName: entry.pinned ? "pin.fill" : "pin")
+                    .font(.system(size: 11))
+                    .foregroundStyle(entry.pinned ? FJTheme.accentDefault : FJTheme.textTertiary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Localizer.string(entry.pinned ? "memory.unpin_a11y" : "memory.pin_a11y"))
+
+            Button {
+                editingEntry = entry
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.system(size: 11))
+                    .foregroundStyle(FJTheme.textSecondary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Localizer.string("memory.edit_a11y"))
+
+            Button(role: .destructive) {
+                vm.deleteEntry(entry)
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 11))
+                    .foregroundStyle(FJTheme.statusError)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Localizer.string("memory.delete_a11y"))
+        }
+        .padding(10)
+        .background(FJTheme.bgBody.opacity(0.6), in: RoundedRectangle(cornerRadius: FJTheme.radiusElement, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(entry.source.rawValue) \(entry.kind.rawValue): \(entry.text)")
+    }
+}

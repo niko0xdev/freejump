@@ -10,14 +10,17 @@ public actor CodexAdapter: AgentBackend {
     public nonisolated let events: AsyncStream<AgentEvent>
     private let continuation: AsyncStream<AgentEvent>.Continuation
 
+    private let memoryBuilder: MemoryContextBuilder?
     private var session: AgentSessionConfig?
+    private var sessionMemoryBlock: String?
     private var isolatedDir: IsolatedTempDirectory?
     private var processGroup: OwnedProcessGroup?
     private var threadID: String?
     private var busy = false
     private var cancelled = false
 
-    public init() {
+    public init(memoryBuilder: MemoryContextBuilder? = nil) {
+        self.memoryBuilder = memoryBuilder
         var captured: AsyncStream<AgentEvent>.Continuation!
         self.events = AsyncStream { continuation in
             captured = continuation
@@ -33,7 +36,8 @@ public actor CodexAdapter: AgentBackend {
 
     public static func buildArguments(
         for session: AgentSessionConfig,
-        resumeThreadID: String? = nil
+        resumeThreadID: String? = nil,
+        memoryBlock: String? = nil
     ) -> [String] {
         var args: [String] = ["exec"]
         let isResume = (resumeThreadID?.isEmpty == false)
@@ -92,8 +96,15 @@ public actor CodexAdapter: AgentBackend {
         }
         args += ["-c", "approval_policy=\"\(approvalPolicy)\""]
 
+        let effectiveMemory = (memoryBlock ?? session.memoryContext)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasMemory = effectiveMemory.map { !$0.isEmpty } ?? false
+
         if let mcp = session.mcpServer {
-            let instructions = "You are FreeJump on macOS. When asked to open an app/browser or interact with the screen, ALWAYS use the freejump MCP GUI tools (open_app, open_url, capture_screen, click, type_text, press_key, scroll) visibly on screen rather than headless curl/playwright."
+            var instructions = "You are FreeJump on macOS. When asked to open an app/browser or interact with the screen, ALWAYS use the freejump MCP GUI tools (open_app, open_url, capture_screen, click, type_text, press_key, scroll) visibly on screen rather than headless curl/playwright."
+            if !isResume, hasMemory, let effectiveMemory {
+                instructions += "\n\n\(effectiveMemory)"
+            }
             args += ["-c", "developer_instructions=\"\(tomlEscape(instructions))\""]
             args += ["-c", "mcp_servers.\(mcp.name).command=\"\(tomlEscape(mcp.executablePath))\""]
             let escapedArgs = mcp.arguments.map { "\"\(tomlEscape($0))\"" }.joined(separator: ",")
@@ -101,6 +112,8 @@ public actor CodexAdapter: AgentBackend {
             for (k, v) in mcp.environment.sorted(by: { $0.key < $1.key }) {
                 args += ["-c", "mcp_servers.\(mcp.name).env.\(k)=\"\(tomlEscape(v))\""]
             }
+        } else if !isResume, hasMemory, let effectiveMemory {
+            args += ["-c", "developer_instructions=\"\(tomlEscape(effectiveMemory))\""]
         }
 
         if let resumeThreadID, !resumeThreadID.isEmpty {
@@ -139,6 +152,21 @@ public actor CodexAdapter: AgentBackend {
         self.threadID = nil
         self.cancelled = false
         self.isolatedDir = try IsolatedTempDirectory(prefix: "freejump-codex")
+        if let explicit = session.memoryContext {
+            self.sessionMemoryBlock = explicit
+        } else if let builder = memoryBuilder {
+            self.sessionMemoryBlock = await builder.build(
+                MemoryContextRequest(
+                    scopes: [.global],
+                    userPrompt: "",
+                    backendID: .codex,
+                    maxBytes: MemoryContextBuilder.defaultSessionMaxBytes,
+                    includeBuiltInSkill: false
+                )
+            )?.text
+        } else {
+            self.sessionMemoryBlock = nil
+        }
     }
 
     public func send(turn: AgentTurnRequest) async throws {
@@ -152,7 +180,7 @@ public actor CodexAdapter: AgentBackend {
         busy = true
         cancelled = false
 
-        let args = Self.buildArguments(for: session, resumeThreadID: threadID)
+        let args = Self.buildArguments(for: session, resumeThreadID: threadID, memoryBlock: sessionMemoryBlock)
         let env = Self.buildEnvironment(for: session, isolatedDir: isolatedDir.url)
         let proc: OwnedProcessGroup
         do {
@@ -300,10 +328,25 @@ public actor CodexAdapter: AgentBackend {
         processGroup = nil
     }
 
-    private static func tomlEscape(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+    public static func tomlEscape(_ value: String) -> String {
+        var out = ""
+        out.reserveCapacity(value.count)
+        for scalar in value.unicodeScalars {
+            switch scalar.value {
+            case 0x5C: out += "\\\\"
+            case 0x22: out += "\\\""
+            case 0x0A: out += "\\n"
+            case 0x0D: out += "\\r"
+            case 0x09: out += "\\t"
+            case 0x08: out += "\\b"
+            case 0x0C: out += "\\f"
+            case 0x00..<0x20, 0x7F:
+                out += String(format: "\\u%04X", scalar.value)
+            default:
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out
     }
 }
 

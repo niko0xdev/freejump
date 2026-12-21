@@ -11,7 +11,10 @@ let package = Package(
         .executable(name: "FreeJumpFixture", targets: ["FreeJumpFixture"])
     ],
     targets: [
-        .target(name: "FreeJumpCore"),
+        .target(
+            name: "FreeJumpCore",
+            linkerSettings: [.linkedLibrary("sqlite3")]
+        ),
         .executableTarget(
             name: "FreeJumpApp",
             dependencies: ["FreeJumpCore"],

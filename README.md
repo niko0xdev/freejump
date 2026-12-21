@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.3"><img src="https://img.shields.io/badge/release-v0.7.3-E0B45A?style=flat-square" alt="Release v0.7.3" /></a>
+  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.4"><img src="https://img.shields.io/badge/release-v0.7.4-E0B45A?style=flat-square" alt="Release v0.7.4" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
@@ -18,8 +18,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.3)</strong></a> ·
+  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.4)</strong></a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="docs/MEMORY.md">Memory</a> ·
   <a href="docs/PERMISSIONS.md">Safety &amp; Permissions</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
@@ -35,7 +36,8 @@
 
 - **Fast GUI (Direct) & CLI modes** — Run FreeJump's pure-Swift **Fast GUI** direct SSE engine (zero CLI cold start, live `ScreenCaptureKit` vision, instant EN/VI single-step shortcuts) **or** drive `claude`, `codex`, `opencode`, and `pi` directly using their existing local login and configuration.
 - **Skydive-grade floating pill (`320×40`)** — Summon or hide anywhere with **`⌥ Space`**, drag to any screen corner (position saved), auto-wrapping growing input, throttled live Markdown/tool status while running, `Esc ×2` emergency stop, and a quiet result whisper that dims after 30 seconds and auto-dismisses after 2 minutes.
-- **Visible native macOS GUI control (`15` MCP tools + layer-aware `#N` table & Guide Mode)** — `open_app`, `open_url`, `capture_screen`, `click`, `drag`, `move_mouse`, `type_text`, `paste_text`, `press_key`, `scroll`, plus scoped AX tools (`list_scoped_windows`, `read_window`, `focus_window`, `press`, `set_value`), multi-display `ScreenMapping`, `SecureFieldMasker`, token-saving AX diffing, stale-target re-verification, `inspect` 2× zoom crops, and click-through Guide-mode overlays (`box`, `arrow`, `step`, `label`, `sharingType = .none`).
+- **Visible native macOS GUI control (`17` MCP tools + layer-aware `#N` table & Guide Mode)** — `open_app`, `open_url`, `capture_screen`, `click`, `drag`, `move_mouse`, `type_text`, `paste_text`, `press_key`, `scroll`, scoped AX tools (`list_scoped_windows`, `read_window`, `focus_window`, `press`, `set_value`), and shared memory tools (`memory_recall`, `memory_remember`), plus multi-display `ScreenMapping`, `SecureFieldMasker`, token-saving AX diffing, stale-target re-verification, `inspect` 2× zoom crops, and click-through Guide-mode overlays (`box`, `arrow`, `step`, `label`, `sharingType = .none`).
+- **Shared memory across all five backends ([docs/MEMORY.md](docs/MEMORY.md))** — One local SQLite database (`memory.sqlite`, `0600`, WAL, FTS5 with `LIKE` fallback) shared by Fast GUI, Claude Code, Codex, OpenCode, and Pi, with `MemoryWriteGuard` redaction/injection rejection, bounded untrusted-data framing, a rate-limited new-app discovery hook, explicit chat/voice "remember that…" / "nhớ rằng…" commands with Undo, **Settings › Memory** management, and versioned JSON export/import.
 - **Smart Auto-Approval & strict safety** — In **Auto** mode, safe GUI actions run directly with `Esc ×2` and physical-click takeover stop. Password managers (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`), macOS auth UI agents (`SecurityAgent`, `LocalAuthenticationUIAgent`, `CoreServicesUIAgent`), `AXSecureTextField` inputs (also redacted in screenshots), destructive shell commands (`rm -rf`, `sudo`, `curl | sh`), destructive shortcuts (`cmd+q`, `cmd+w`, `ctrl+cmd+q`, `shift+delete`), and sensitive/dialog actions remain protected or require native **one-use confirmation** (default **Deny**; Return never approves).
 - **Native macOS, tiny footprint** — Built with Swift, SwiftUI, and AppKit. Separate signed & notarized DMGs for **Apple Silicon (`arm64`)** and **Intel (`x86_64`)** (~3 MB each).
 
@@ -50,9 +52,9 @@
 
 ## Quick Start
 
-1. **Download** from [GitHub Releases (`v0.7.3`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
-   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.7.3-arm64.dmg`
-   - **Intel Mac (`x86_64`)**: `FreeJump-0.7.3-x86_64.dmg`
+1. **Download** from [GitHub Releases (`v0.7.4`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
+   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.7.4-arm64.dmg`
+   - **Intel Mac (`x86_64`)**: `FreeJump-0.7.4-x86_64.dmg`
    ```sh
    # Optional: verify download checksum
    shasum -a 256 -c SHA256SUMS.txt
@@ -92,7 +94,7 @@ Read the full breakdown in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## Safety & Privacy
 
 - **Zero telemetry, no built-in cloud**: Only the prompt you submit, workspace files your agent reads, and (when scoped) bounded non-secure AX snapshots go to your configured CLI/provider.
-- **No persisted transcripts**: Chat history lives in memory only and clears on **New chat** or quit.
+- **In-memory transcripts, local guarded memory**: Chat transcripts live in memory only and clear on **New chat** or quit. Short reusable UI tips, safe shortcuts, and user-stated facts live in `~/Library/Application Support/FreeJump/memory.sqlite` (`0600`, unencrypted at rest beyond FileVault) and can be inspected, disabled, exported, or erased in **Settings › Memory**. See [docs/MEMORY.md](docs/MEMORY.md).
 - **No blind retries**: Mutating calls (`focus_window`, `press`, `set_value`) verify via AX read-back and honestly report `verified`, `refused`, or `uncertain`.
 - **Hard Stop**: Clicking **Stop** (or pressing `Esc`) kills the agent's entire POSIX process group (`SIGTERM` → `SIGKILL`), invalidates pending approvals, and closes the MCP bridge.
 - **Strict input validation**: JSON Schemas live in [`contracts/`](contracts/); bidi overrides and control characters are rejected before approval cards render.
@@ -105,7 +107,7 @@ See [SECURITY.md](SECURITY.md) and [docs/PERMISSIONS.md](docs/PERMISSIONS.md) fo
 # Build all targets (FreeJump, FreeJumpMCP, FreeJumpFixture)
 swift build
 
-# Run the full test suite (8 XCTests + 98 Swift Testing tests across 24 suites)
+# Run the full test suite (8 XCTests + 167 Swift Testing tests across 35 suites)
 swift test
 
 # Run optional local loopback compatibility probes
@@ -135,8 +137,9 @@ open -a dist/FreeJump.app --args -AppleLanguages "(vi)"
 
 ## Documentation & Community
 
-- [CHANGELOG.md](CHANGELOG.md) — Release history (`v0.7.3`)
+- [CHANGELOG.md](CHANGELOG.md) — Release history (`v0.7.4`)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Modules, turn lifecycle, MCP bridge, and cancellation
+- [docs/MEMORY.md](docs/MEMORY.md) — Shared SQLite memory, write guard, discovery hook, and privacy
 - [docs/PERMISSIONS.md](docs/PERMISSIONS.md) — macOS permissions & drag-and-drop setup helper
 - [docs/acceptance.md](docs/acceptance.md) — v0.4 acceptance record
 - [docs/UPSTREAM.md](docs/UPSTREAM.md) — Attribution for [Freefall](https://github.com/walidboulanouar/freefall) (MIT)

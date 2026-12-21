@@ -190,6 +190,7 @@ public struct AgentSessionConfig: Equatable, Sendable {
     public let secret: String
     public let workspaceURL: URL
     public let mcpServer: MCPServerConfig?
+    public let memoryContext: String?
 
     public init(
         sessionID: UUID = UUID(),
@@ -198,7 +199,8 @@ public struct AgentSessionConfig: Equatable, Sendable {
         profile: RouterProfileV2,
         secret: String,
         workspaceURL: URL,
-        mcpServer: MCPServerConfig? = nil
+        mcpServer: MCPServerConfig? = nil,
+        memoryContext: String? = nil
     ) {
         self.sessionID = sessionID
         self.generation = generation
@@ -207,6 +209,7 @@ public struct AgentSessionConfig: Equatable, Sendable {
         self.secret = secret
         self.workspaceURL = workspaceURL
         self.mcpServer = mcpServer
+        self.memoryContext = memoryContext
     }
 }
 

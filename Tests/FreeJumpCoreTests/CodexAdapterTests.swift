@@ -91,4 +91,32 @@ struct CodexAdapterTests {
         #expect(env["HOME"] != "/tmp/isolated")
         #expect(env["FREEJUMP_ROUTER_KEY"] == nil)
     }
+
+    @Test("Injects shared memory with safe TOML escaping for quotes, newlines, and backslashes")
+    func sharedMemoryAndTomlEscaping() {
+        let hostileMemory = "Line 1 with \"quotes\" and \\backslash\\\nLine 2\twith tab"
+        let session = AgentSessionConfig(
+            executablePath: "/opt/homebrew/bin/codex",
+            profile: .cliDefault(permissionMode: .ask),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp/ws"),
+            memoryContext: hostileMemory
+        )
+        let args = CodexAdapter.buildArguments(for: session)
+        let devArg = args.first { $0.hasPrefix("developer_instructions=") }
+        #expect(devArg != nil)
+        #expect(devArg!.contains(#"\"quotes\""#))
+        #expect(devArg!.contains(#"\\backslash\\"#))
+        #expect(devArg!.contains(#"\nLine 2\twith tab"#))
+        #expect(!devArg!.contains("\n"))
+
+        let disabledSession = AgentSessionConfig(
+            executablePath: "/opt/homebrew/bin/codex",
+            profile: .cliDefault(permissionMode: .ask),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp/ws")
+        )
+        let disabledArgs = CodexAdapter.buildArguments(for: disabledSession)
+        #expect(!disabledArgs.contains { $0.hasPrefix("developer_instructions=") })
+    }
 }

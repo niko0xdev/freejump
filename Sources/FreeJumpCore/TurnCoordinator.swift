@@ -7,6 +7,7 @@ public struct TranscriptItem: Identifiable, Equatable, Sendable {
         case toolCall(ToolCallEvent)
         case toolResult(ToolResultEvent)
         case permissionRequest(PermissionRequestEvent, decision: PermissionDecision?)
+        case memoryConfirmation(entryID: String?, message: String, isError: Bool, undone: Bool)
         case diagnostic(String)
     }
 

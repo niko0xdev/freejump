@@ -5,13 +5,14 @@ import SwiftUI
 import FreeJumpCore
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case agents, voice, permissions, general
+    case agents, memory, voice, permissions, general
 
     var id: Self { self }
 
     var labelKey: String {
         switch self {
         case .agents: return "settings.tab.agents"
+        case .memory: return "settings.tab.memory"
         case .voice: return "settings.tab.voice"
         case .permissions: return "settings.tab.permissions"
         case .general: return "settings.tab.general"
@@ -21,6 +22,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .agents: return "terminal"
+        case .memory: return "memorychip"
         case .voice: return "mic"
         case .permissions: return "lock.shield"
         case .general: return "slider.horizontal.3"
@@ -28,8 +30,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Clean 4-tab Settings window (`680 × 500`) aligned with Skydive's simplicity:
-/// Agents (CLI + tool policy + workspace), Voice (push to talk), Permissions (macOS Privacy & Security + Mac safety), and General.
+/// Clean 5-tab Settings window (`680 × 500`):
+/// Agents, Memory, Voice, Permissions, and General.
 struct SettingsView: View {
     @State private var tab: SettingsTab
     @ObservedObject var model: ChatWindowModel
@@ -93,7 +95,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.7.3 · Apache-2.0")
+                Text("FreeJump 0.7.4 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -111,6 +113,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         switch tab {
                         case .agents: agentsPane
+                        case .memory: MemorySettingsPane(store: model.memoryStore, preferences: model.memoryPreferences)
                         case .voice: VoiceSettingsPane(model: model, voice: VoiceController.shared)
                         case .permissions: permissionsPane
                         case .general: generalPane

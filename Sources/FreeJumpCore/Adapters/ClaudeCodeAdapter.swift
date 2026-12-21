@@ -10,14 +10,17 @@ public actor ClaudeCodeAdapter: AgentBackend {
     public nonisolated let events: AsyncStream<AgentEvent>
     private let continuation: AsyncStream<AgentEvent>.Continuation
 
+    private let memoryBuilder: MemoryContextBuilder?
     private var session: AgentSessionConfig?
+    private var sessionMemoryBlock: String?
     private var isolatedDir: IsolatedTempDirectory?
     private var processGroup: OwnedProcessGroup?
     private var activeTurnID: UUID?
     private var busy = false
     private var cancelled = false
 
-    public init() {
+    public init(memoryBuilder: MemoryContextBuilder? = nil) {
+        self.memoryBuilder = memoryBuilder
         var captured: AsyncStream<AgentEvent>.Continuation!
         self.events = AsyncStream { continuation in
             captured = continuation
@@ -33,7 +36,15 @@ public actor ClaudeCodeAdapter: AgentBackend {
 
     public static let fastDesktopSystemPrompt = "You are FreeJump, a fast macOS desktop assistant. Reply concisely and act directly. Available FreeJump MCP GUI tools: open_app, open_url, capture_screen, click, type_text, press_key, scroll, list_scoped_windows, read_window, focus_window, press, set_value. When the user asks to open an app or browser (e.g. Chrome, Safari, Notes) or check something in Chrome/an app, ALWAYS perform it visibly on screen with FreeJump MCP tools (open_app / open_url / capture_screen / click / type_text / press_key). NEVER substitute headless curl, WebFetch, or Playwright unless the user explicitly asks for headless/CLI output. Do not narrate long plans for simple requests."
 
-    public static func buildArguments(for session: AgentSessionConfig, mcpConfigJSON: String? = nil) -> [String] {
+    public static func buildArguments(
+        for session: AgentSessionConfig,
+        mcpConfigJSON: String? = nil,
+        memoryBlock: String? = nil
+    ) -> [String] {
+        let effectiveMemory = (memoryBlock ?? session.memoryContext)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasMemory = effectiveMemory.map { !$0.isEmpty } ?? false
+
         if session.profile.isCLIDefault {
             var args = [
                 "--print",
@@ -49,6 +60,9 @@ public actor ClaudeCodeAdapter: AgentBackend {
                 "--no-session-persistence",
                 "--system-prompt", Self.fastDesktopSystemPrompt
             ]
+            if hasMemory, let effectiveMemory {
+                args += ["--append-system-prompt", effectiveMemory]
+            }
             if !session.profile.model.isEmpty {
                 args += ["--model", session.profile.model]
             }
@@ -90,6 +104,9 @@ public actor ClaudeCodeAdapter: AgentBackend {
             "--no-session-persistence",
             "--model", session.profile.model
         ]
+        if hasMemory, let effectiveMemory {
+            args += ["--append-system-prompt", effectiveMemory]
+        }
 
         switch session.profile.permissionMode {
         case .readOnly:
@@ -155,6 +172,21 @@ public actor ClaudeCodeAdapter: AgentBackend {
         self.session = session
         self.cancelled = false
         self.isolatedDir = try IsolatedTempDirectory(prefix: "freejump-claude")
+        if let explicit = session.memoryContext {
+            self.sessionMemoryBlock = explicit
+        } else if let builder = memoryBuilder {
+            self.sessionMemoryBlock = await builder.build(
+                MemoryContextRequest(
+                    scopes: [.global],
+                    userPrompt: "",
+                    backendID: .claudeCode,
+                    maxBytes: MemoryContextBuilder.defaultSessionMaxBytes,
+                    includeBuiltInSkill: false
+                )
+            )?.text
+        } else {
+            self.sessionMemoryBlock = nil
+        }
     }
 
     /// Pre-warms the persistent Claude Code CLI process in the background so Turn 1 skips cold-start latency.
@@ -167,10 +199,25 @@ public actor ClaudeCodeAdapter: AgentBackend {
         await cancel()
         self.session = session
         self.cancelled = false
+        if let explicit = session.memoryContext {
+            self.sessionMemoryBlock = explicit
+        } else if let builder = memoryBuilder {
+            self.sessionMemoryBlock = await builder.build(
+                MemoryContextRequest(
+                    scopes: [.global],
+                    userPrompt: "",
+                    backendID: .claudeCode,
+                    maxBytes: MemoryContextBuilder.defaultSessionMaxBytes,
+                    includeBuiltInSkill: false
+                )
+            )?.text
+        } else {
+            self.sessionMemoryBlock = nil
+        }
         guard let dir = try? IsolatedTempDirectory(prefix: "freejump-claude") else { return }
         self.isolatedDir = dir
         let mcpJSON = session.mcpServer.flatMap { try? Self.buildMCPConfigJSON(server: $0) }
-        let args = Self.buildArguments(for: session, mcpConfigJSON: mcpJSON)
+        let args = Self.buildArguments(for: session, mcpConfigJSON: mcpJSON, memoryBlock: sessionMemoryBlock)
         let env = Self.buildEnvironment(for: session, isolatedDir: dir.url)
         if let proc = try? OwnedProcessGroup.spawn(
             executablePath: session.executablePath,
@@ -205,7 +252,7 @@ public actor ClaudeCodeAdapter: AgentBackend {
             } else {
                 mcpJSON = nil
             }
-            let args = Self.buildArguments(for: session, mcpConfigJSON: mcpJSON)
+            let args = Self.buildArguments(for: session, mcpConfigJSON: mcpJSON, memoryBlock: sessionMemoryBlock)
             let env = Self.buildEnvironment(for: session, isolatedDir: isolatedDir.url)
             do {
                 proc = try OwnedProcessGroup.spawn(

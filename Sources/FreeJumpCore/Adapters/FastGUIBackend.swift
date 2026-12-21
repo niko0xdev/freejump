@@ -80,7 +80,10 @@ public actor FastGUIBackend: AgentBackend {
     private let maxSteps: Int
     private let actionSettleOverride: ((FastGUICommand) -> UInt64)?
     private let onOverlayCommand: (@Sendable (OverlayAnnotationCommand) -> Void)?
-    private let appMemory: AppMemoryStore
+    private let memoryStore: SharedMemoryStore
+    private let memoryGuard: MemoryWriteGuard
+    private let memoryBuilder: MemoryContextBuilder
+    private let discoveryHook: AppDiscoveryHook
     private let enableAppPreRouter: Bool
     private var perceptionMode: FastGUIPerceptionMode
 
@@ -103,6 +106,7 @@ public actor FastGUIBackend: AgentBackend {
     private var pendingInspectJPEG: String?
     private var lastOpenWindows: [String] = []
     private var lastSkillAppKey: String? = nil
+    private var stepStartFrontApp: (appName: String, bundleIdentifier: String?) = ("", nil)
 
     public static let systemPrompt = """
     You are FreeJump, a fast macOS desktop agent that operates the computer directly by emitting short command lines (one command per line). Each line executes IMMEDIATELY as soon as you finish writing it.
@@ -231,7 +235,11 @@ public actor FastGUIBackend: AgentBackend {
         maxSteps: Int = 10,
         actionSettleOverride: ((FastGUICommand) -> UInt64)? = nil,
         onOverlayCommand: (@Sendable (OverlayAnnotationCommand) -> Void)? = nil,
-        appMemory: AppMemoryStore = .shared,
+        memoryStore: SharedMemoryStore = .shared,
+        memoryGuard: MemoryWriteGuard? = nil,
+        memoryBuilder: MemoryContextBuilder? = nil,
+        discoveryHook: AppDiscoveryHook? = nil,
+        memoryPreferences: any MemoryPreferencesProvider = UserDefaultsMemoryPreferences.shared,
         enableAppPreRouter: Bool? = nil,
         perceptionMode: FastGUIPerceptionMode = .axFirstVisionOnDemand,
         streamTransport: StreamTransport? = nil
@@ -242,7 +250,10 @@ public actor FastGUIBackend: AgentBackend {
         self.maxSteps = max(1, min(maxSteps, 16))
         self.actionSettleOverride = actionSettleOverride
         self.onOverlayCommand = onOverlayCommand
-        self.appMemory = appMemory
+        self.memoryStore = memoryStore
+        self.memoryGuard = memoryGuard ?? MemoryWriteGuard(store: memoryStore, preferences: memoryPreferences)
+        self.memoryBuilder = memoryBuilder ?? MemoryContextBuilder(store: memoryStore, preferences: memoryPreferences)
+        self.discoveryHook = discoveryHook ?? AppDiscoveryHook(store: memoryStore, preferences: memoryPreferences)
         self.enableAppPreRouter = enableAppPreRouter ?? (streamTransport == nil)
         self.perceptionMode = perceptionMode
         self.customStreamTransport = streamTransport
@@ -338,6 +349,7 @@ public actor FastGUIBackend: AgentBackend {
         pendingInspectJPEG = nil
         previousElementTable = nil
         lastSkillAppKey = nil
+        stepStartFrontApp = ("", nil)
         forceScreenshotNextStep = false
         var usedShortcuts: [(appName: String, bundleID: String?, shortcut: String)] = []
 
@@ -390,7 +402,7 @@ public actor FastGUIBackend: AgentBackend {
                 || Self.promptNeedsVisualContext(turn.prompt)
             )
             forceScreenshotNextStep = false
-            let screenContext = await captureContextIfAvailable(step: step, needScreenshot: needVisual)
+            let screenContext = await captureContextIfAvailable(step: step, needScreenshot: needVisual, userPrompt: turn.prompt)
             let preActionSignature = uiStateSignature()
             var userSections: [String] = ["Step \(step)/\(maxSteps)", screenContext.textSummary]
             if !notes.isEmpty {
@@ -632,7 +644,16 @@ public actor FastGUIBackend: AgentBackend {
 
             if let doneText {
                 for item in usedShortcuts {
-                    appMemory.recordShortcut(appName: item.appName, bundleIdentifier: item.bundleID, shortcut: item.shortcut)
+                    _ = await memoryGuard.write(
+                        scope: .app,
+                        appName: item.appName,
+                        bundleIdentifier: item.bundleID,
+                        kind: .shortcut,
+                        text: item.shortcut,
+                        sourceBackend: "fast-gui",
+                        source: .learned,
+                        activeSecret: secret
+                    )
                 }
                 let safe = SecretRedactor.redact(doneText, secret: secret)
                 continuation.yield(.textDelta(safe))
@@ -791,9 +812,27 @@ public actor FastGUIBackend: AgentBackend {
             return CommandExecutionOutcome(observation: "Noted: \(safe)", doneText: nil, waitMS: 0, isError: false)
 
         case .remember(let tip):
-            let front = guiDriver.frontmostAppInfo()
-            let saved = appMemory.recordTip(appName: front.appName, bundleIdentifier: front.bundleIdentifier, tip: tip, secret: secret)
-            let msg = saved ? "Remembered tip for \(front.appName)." : "Ignored tip (empty or sensitive)."
+            let attrApp = stepStartFrontApp
+            let appDisplay = attrApp.appName.isEmpty ? "current app" : attrApp.appName
+            let outcome = await memoryGuard.write(
+                scope: .app,
+                appName: attrApp.appName,
+                bundleIdentifier: attrApp.bundleIdentifier,
+                kind: .tip,
+                text: tip,
+                sourceBackend: "fast-gui",
+                source: .agent,
+                activeSecret: secret
+            )
+            let msg: String
+            switch outcome {
+            case .saved:
+                msg = "Remembered tip for \(appDisplay) (saved)."
+            case .duplicate:
+                msg = "Tip for \(appDisplay) already saved (duplicate)."
+            case .rejected(let reason):
+                msg = "Rejected tip (\(reason.rawValue))."
+            }
             return CommandExecutionOutcome(observation: msg, doneText: nil, waitMS: 0, isError: false)
 
         case .wait(let ms):
@@ -1113,10 +1152,11 @@ public actor FastGUIBackend: AgentBackend {
         return visualTerms.contains { lower.contains($0) }
     }
 
-    private func captureContextIfAvailable(step: Int, needScreenshot: Bool) async -> (textSummary: String, jpegBase64: String?) {
+    private func captureContextIfAvailable(step: Int, needScreenshot: Bool, userPrompt: String = "") async -> (textSummary: String, jpegBase64: String?) {
         let driver = self.guiDriver
         let isAXOnly = (perceptionMode == .axOnly)
         let front = driver.frontmostAppInfo()
+        self.stepStartFrontApp = (appName: front.appName, bundleIdentifier: front.bundleIdentifier)
         let windowText = driver.frontmostWindowText(maxChars: isAXOnly ? 3600 : 2400)
         let elements = driver.frontmostElementTable(limit: isAXOnly ? 75 : 55)
         let previousSnapshot = self.previousElementTable
@@ -1162,11 +1202,24 @@ public actor FastGUIBackend: AgentBackend {
         }
 
         var sections = [screenHeader]
-        let appKey = AppMemoryStore.normalizedKey(appName: front.appName, bundleIdentifier: front.bundleIdentifier)
+        let appKey = SharedMemoryStore.canonicalKeySync(appName: front.appName, bundleIdentifier: front.bundleIdentifier)
         if step == 1 || lastSkillAppKey != appKey {
             lastSkillAppKey = appKey
-            if let skillBlock = appMemory.promptBlock(forAppName: front.appName, bundleIdentifier: front.bundleIdentifier) {
-                sections.append(skillBlock)
+            let memReq = MemoryContextRequest(
+                scopes: step == 1 ? [.global, .app] : [.app],
+                appName: front.appName,
+                bundleIdentifier: front.bundleIdentifier,
+                userPrompt: step == 1 ? userPrompt : "",
+                backendID: .fastGUI,
+                maxBytes: step == 1 ? MemoryContextBuilder.defaultSessionMaxBytes : MemoryContextBuilder.defaultStepAppMaxBytes,
+                includeBuiltInSkill: true
+            )
+            if let memResult = await memoryBuilder.build(memReq) {
+                sections.append(memResult.text)
+            }
+            if let nudge = await discoveryHook.noteAppSeen(appName: front.appName, bundleIdentifier: front.bundleIdentifier) {
+                sections.append(nudge.fastGUIPromptText)
+                continuation.yield(.diagnostic("memory.discovery_nudge.\(nudge.appKey)"))
             }
         }
         if !metaParts.isEmpty {
@@ -1267,7 +1320,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.3", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.4", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:

@@ -31,10 +31,104 @@ public struct LocalInstantAction: Equatable, Sendable {
     }
 }
 
+public enum LocalMemoryCommand: Equatable, Sendable {
+    case remember(scope: MemoryScope, appName: String?, text: String)
+    case forgetLast
+}
+
 /// Zero-latency local router for unambiguous single-step EN/VI commands.
 /// Multi-step or tasky prompts (e.g. "mở chrome và check giá BTC") ALWAYS return nil
 /// so the AI engine handles the complete workflow.
 public enum LocalInstantCommandRouter {
+    /// Matches explicit EN/VI "remember that..." / "forget that" commands with zero LLM call.
+    /// Rejects questions and past-tense/descriptive statements to avoid false triggers.
+    public static func matchMemoryCommand(_ rawPrompt: String) -> LocalMemoryCommand? {
+        let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 300 else { return nil }
+        // Never trigger on questions.
+        if trimmed.contains("?") || trimmed.contains("？") { return nil }
+
+        let lowered = trimmed.lowercased()
+        let cleaned = lowered.hasSuffix(".") || lowered.hasSuffix("!")
+            ? String(lowered.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            : lowered
+
+        // Forget-last commands (EN + VI).
+        let forgetPhrases: Set<String> = [
+            "forget that",
+            "forget the last thing",
+            "forget last memory",
+            "undo remember",
+            "quên đi",
+            "quên cái đó đi",
+            "quên cái đó",
+            "quên cái vừa nhớ",
+            "xóa cái vừa nhớ",
+            "xoá cái vừa nhớ"
+        ]
+        if forgetPhrases.contains(cleaned) {
+            return .forgetLast
+        }
+
+        // Guard against near-misses / conversational statements.
+        let nearMissPrefixes = [
+            "i remember", "we remember", "they remember", "he remembers", "she remembers",
+            "do you remember", "can you remember", "what do you remember", "remember when",
+            "remember how", "remember my old", "remember the time", "if you remember",
+            "don't remember", "dont remember", "i don't remember",
+            "tôi nhớ", "mình nhớ", "em nhớ", "anh nhớ", "bạn có nhớ", "có nhớ", "nhớ không",
+            "không nhớ", "nhớ lúc", "nhớ hồi", "nhớ ngày"
+        ]
+        for prefix in nearMissPrefixes where cleaned.hasPrefix(prefix) {
+            return nil
+        }
+
+        let noTrailPunct = trimmed.replacingOccurrences(of: #"[.]+$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Per-app patterns (EN + VI): evaluated before global patterns.
+        let appPatterns: [String] = [
+            #"^(?:please\s+)?remember\s+(?:for|in)\s+([A-Za-z0-9 ._-]{1,40}?)\s+(?:that|:)\s*(.+)$"#,
+            #"^in\s+([A-Za-z0-9 ._-]{1,40}?)\s*,\s*remember\s+(?:that\s+)?(.+)$"#,
+            #"^(?:hãy\s+)?(?:nhớ|ghi\s+nhớ)\s+(?:cho|trong|ở)\s+([A-Za-z0-9À-ỹ ._-]{1,40}?)\s+(?:rằng|là|:)\s*(.+)$"#,
+            #"^(?:trong|ở)\s+([A-Za-z0-9À-ỹ ._-]{1,40}?)\s*,\s*(?:hãy\s+)?(?:nhớ|ghi\s+nhớ)\s+(?:rằng\s+|là\s+)?(.+)$"#
+        ]
+        for pattern in appPatterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+               let match = regex.firstMatch(in: noTrailPunct, range: NSRange(noTrailPunct.startIndex..., in: noTrailPunct)),
+               let appRange = Range(match.range(at: 1), in: noTrailPunct),
+               let textRange = Range(match.range(at: 2), in: noTrailPunct) {
+                let app = String(noTrailPunct[appRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = String(noTrailPunct[textRange]).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
+                guard !app.isEmpty, !text.isEmpty else { return nil }
+                return .remember(scope: .app, appName: app, text: text)
+            }
+        }
+
+        // Global patterns (EN + VI).
+        let globalPatterns: [String] = [
+            #"^(?:please\s+)?remember\s+that\s+(.+)$"#,
+            #"^(?:please\s+)?remember\s*:\s*(.+)$"#,
+            #"^(?:please\s+)?remember\s+to\s+(.+)$"#,
+            #"^(?:hãy\s+)?nhớ\s+rằng\s+(.+)$"#,
+            #"^(?:hãy\s+)?nhớ\s+là\s+(.+)$"#,
+            #"^(?:hãy\s+)?nhớ\s+(?:giúp\s+tôi|giúp\s+mình|giùm\s+tôi|giùm\s+mình)\s+(.+)$"#,
+            #"^(?:hãy\s+)?ghi\s+nhớ\s+(?:rằng\s+|là\s+|giúp\s+tôi\s+|giúp\s+mình\s+|:\s*)?(.+)$"#,
+            #"^(?:hãy\s+)?lưu\s+ý\s+rằng\s+(.+)$"#
+        ]
+        for pattern in globalPatterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+               let match = regex.firstMatch(in: noTrailPunct, range: NSRange(noTrailPunct.startIndex..., in: noTrailPunct)),
+               let textRange = Range(match.range(at: 1), in: noTrailPunct) {
+                let text = String(noTrailPunct[textRange]).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
+                guard !text.isEmpty else { return nil }
+                return .remember(scope: .global, appName: nil, text: text)
+            }
+        }
+
+        return nil
+    }
+
     private static let taskyPatterns: [String] = [
         #"\band\b"#, #"\bthen\b"#, #"\binto\b"#, #"\bwith\b"#, #"\bfor\b"#,
         #"\bcheck\b"#, #"\bsearch\b"#, #"\bfind\b"#, #"\blook\b"#, #"\bread\b"#,

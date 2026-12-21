@@ -83,6 +83,12 @@ public enum FloatingPillStatusFormatter {
 
         let slice = transcript[(lastUserIdx + 1)...]
         for item in slice.reversed() {
+            if case .memoryConfirmation(_, let message, _, let undone) = item.kind {
+                let text = undone ? "\(message) (undone)" : message
+                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return truncate(text, maxLength: maxLength)
+                }
+            }
             if case .assistant(let text, _, _, let receipt) = item.kind {
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
@@ -114,6 +120,12 @@ public enum FloatingPillStatusFormatter {
 
         let slice = transcript[(lastUserIdx + 1)...]
         for item in slice.reversed() {
+            if case .memoryConfirmation(_, let message, _, let undone) = item.kind {
+                let cleaned = cleanSingleLine(undone ? "\(message) (undone)" : message)
+                if !cleaned.isEmpty {
+                    return truncate(cleaned, maxLength: maxLength)
+                }
+            }
             if case .assistant(let text, _, _, let receipt) = item.kind {
                 let cleaned = cleanSingleLine(text)
                 if !cleaned.isEmpty {

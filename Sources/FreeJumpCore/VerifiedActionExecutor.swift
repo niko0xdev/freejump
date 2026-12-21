@@ -39,6 +39,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
     private let generationProvider: @Sendable () async -> UInt64
     private let autoApproveSafeActionsProvider: @Sendable () async -> Bool
     private let onVisualFeedback: (@Sendable (_ point: (Double, Double)?, _ label: String) -> Void)?
+    private let memoryStore: SharedMemoryStore?
+    private let memoryGuard: MemoryWriteGuard?
+    private let memoryBuilder: MemoryContextBuilder?
+    private let memoryPreferences: (any MemoryPreferencesProvider)?
+    private let discoveryHook: AppDiscoveryHook?
 
     public init(
         scope: WindowScopeManager,
@@ -46,7 +51,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         guiDriver: any MacGUIDriver = LiveMacGUIDriver(),
         generationProvider: @escaping @Sendable () async -> UInt64,
         autoApproveSafeActionsProvider: @escaping @Sendable () async -> Bool = { false },
-        onVisualFeedback: (@Sendable (_ point: (Double, Double)?, _ label: String) -> Void)? = nil
+        onVisualFeedback: (@Sendable (_ point: (Double, Double)?, _ label: String) -> Void)? = nil,
+        memoryStore: SharedMemoryStore? = nil,
+        memoryGuard: MemoryWriteGuard? = nil,
+        memoryBuilder: MemoryContextBuilder? = nil,
+        memoryPreferences: (any MemoryPreferencesProvider)? = nil,
+        discoveryHook: AppDiscoveryHook? = nil
     ) {
         self.scope = scope
         self.approvalGate = approvalGate
@@ -54,6 +64,32 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         self.generationProvider = generationProvider
         self.autoApproveSafeActionsProvider = autoApproveSafeActionsProvider
         self.onVisualFeedback = onVisualFeedback
+        self.memoryStore = memoryStore
+        self.memoryPreferences = memoryPreferences
+        if let memoryStore {
+            let prefs = memoryPreferences ?? UserDefaultsMemoryPreferences.shared
+            self.memoryGuard = memoryGuard ?? MemoryWriteGuard(store: memoryStore, preferences: prefs)
+            self.memoryBuilder = memoryBuilder ?? MemoryContextBuilder(store: memoryStore, preferences: prefs)
+            self.discoveryHook = discoveryHook ?? AppDiscoveryHook(store: memoryStore, preferences: prefs)
+        } else {
+            self.memoryGuard = memoryGuard
+            self.memoryBuilder = memoryBuilder
+            self.discoveryHook = discoveryHook
+        }
+    }
+
+    private func attachDiscoveryHintIfNeeded(
+        to result: (isError: Bool, payload: [String: Any]),
+        appName: String,
+        bundleIdentifier: String?
+    ) async -> (isError: Bool, payload: [String: Any]) {
+        guard let discoveryHook,
+              let nudge = await discoveryHook.noteAppSeen(appName: appName, bundleIdentifier: bundleIdentifier) else {
+            return result
+        }
+        var payload = result.payload
+        payload["_memory_hint"] = nudge.mcpHintText
+        return (result.isError, payload)
     }
 
     private func approveOrAutoApprove(
@@ -126,7 +162,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     if let value = node.value { d["value"] = value }
                     return d
                 }
-                return (false, [
+                let result: (isError: Bool, payload: [String: Any]) = (false, [
                     "status": "ok",
                     "snapshot_id": snapshot.snapshotID,
                     "window_ref": snapshot.windowRef,
@@ -135,6 +171,8 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     "truncated": snapshot.truncated,
                     "nodes": nodes
                 ])
+                let front = guiDriver.frontmostAppInfo()
+                return await attachDiscoveryHintIfNeeded(to: result, appName: snapshot.appName, bundleIdentifier: front.appName == snapshot.appName ? front.bundleIdentifier : nil)
             } catch let error as WindowScopeError {
                 return (true, ["status": "refused", "error": error.rawValue, "message": "Could not read window: \(error.rawValue)."])
             } catch {
@@ -169,7 +207,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "window_closed_or_changed", "message": "Window changed before dispatch."])
             }
             let outcome = scope.executeFocusWindow(target: finalTarget)
-            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+            return await attachDiscoveryHintIfNeeded(
+                to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
+                appName: finalTarget.info.appName,
+                bundleIdentifier: finalTarget.identity.bundleIdentifier
+            )
 
         case .press(let elementRef):
             let startGen = await generationProvider()
@@ -259,7 +301,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             }
             let outcome = guiDriver.openApp(name: appName)
             if !outcome.isError { onVisualFeedback?(nil, "Open \(appName)") }
-            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+            let front = guiDriver.frontmostAppInfo()
+            let hintApp = front.appName.isEmpty ? appName : front.appName
+            return await attachDiscoveryHintIfNeeded(
+                to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
+                appName: hintApp,
+                bundleIdentifier: front.bundleIdentifier
+            )
 
         case .openURL(let urlString, let appName):
             guard let url = URL(string: urlString) else {
@@ -297,18 +345,23 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             }
             switch await guiDriver.captureScreen(windowPID: targetPID, maxWidth: maxWidth) {
             case .success(let cap):
-                return (false, [
-                    "status": "ok",
-                    "frontmost_app": cap.frontmostApp,
-                    "frontmost_title": cap.frontmostTitle,
-                    "width": cap.width,
-                    "height": cap.height,
-                    "screen_width": cap.screenWidth,
-                    "screen_height": cap.screenHeight,
-                    "image_path": cap.imagePath,
-                    "_image_base64": cap.jpegBase64,
-                    "_image_mime_type": "image/jpeg"
-                ])
+                let front = guiDriver.frontmostAppInfo()
+                return await attachDiscoveryHintIfNeeded(
+                    to: (false, [
+                        "status": "ok",
+                        "frontmost_app": cap.frontmostApp,
+                        "frontmost_title": cap.frontmostTitle,
+                        "width": cap.width,
+                        "height": cap.height,
+                        "screen_width": cap.screenWidth,
+                        "screen_height": cap.screenHeight,
+                        "image_path": cap.imagePath,
+                        "_image_base64": cap.jpegBase64,
+                        "_image_mime_type": "image/jpeg"
+                    ]),
+                    appName: cap.frontmostApp,
+                    bundleIdentifier: front.bundleIdentifier
+                )
             case .failure(let err):
                 return (true, ["status": "refused", "error": err.rawValue, "message": "Screen capture failed: \(err.rawValue)."])
             }
@@ -331,7 +384,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             }
             let outcome = guiDriver.click(x: x, y: y, button: button, clicks: clicks)
             if !outcome.isError { onVisualFeedback?((x, y), clicks == 2 ? "Double click" : (button == "right" ? "Right click" : "Click")) }
-            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+            return await attachDiscoveryHintIfNeeded(
+                to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
+                appName: front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
 
         case .typeText(let text, let submit):
             if let danger = MacToolContractValidator.containsDangerousShellText(text) {
@@ -357,7 +414,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let outcome = guiDriver.typeText(text, submit: submit)
-            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+            return await attachDiscoveryHintIfNeeded(
+                to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
+                appName: front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
 
         case .pasteText(let text, let submit):
             if let danger = MacToolContractValidator.containsDangerousShellText(text) {
@@ -383,7 +444,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let outcome = guiDriver.pasteText(text, submit: submit)
-            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+            return await attachDiscoveryHintIfNeeded(
+                to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
+                appName: front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
 
         case .pressKey(let combo):
             let front = guiDriver.frontmostAppInfo()
@@ -405,7 +470,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let outcome = guiDriver.pressKey(combo: combo)
-            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+            return await attachDiscoveryHintIfNeeded(
+                to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
+                appName: front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
 
         case .scroll(let x, let y, let dx, let dy):
             let startGen = await generationProvider()
@@ -425,7 +494,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             }
             let outcome = guiDriver.scroll(x: x, y: y, dx: dx, dy: dy)
             if !outcome.isError { onVisualFeedback?((x, y), "Scroll") }
-            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+            return await attachDiscoveryHintIfNeeded(
+                to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
+                appName: front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
 
         case .drag(let x1, let y1, let x2, let y2):
             let startGen = await generationProvider()
@@ -445,7 +518,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             }
             let outcome = guiDriver.drag(x1: x1, y1: y1, x2: x2, y2: y2)
             if !outcome.isError { onVisualFeedback?((x2, y2), "Drag") }
-            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+            return await attachDiscoveryHintIfNeeded(
+                to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
+                appName: front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
 
         case .moveMouse(let x, let y):
             let startGen = await generationProvider()
@@ -465,7 +542,110 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             }
             let outcome = guiDriver.moveMouse(x: x, y: y)
             if !outcome.isError { onVisualFeedback?((x, y), "Move") }
-            return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
+            return await attachDiscoveryHintIfNeeded(
+                to: (outcome.isError, ["status": outcome.statusString, "message": outcome.message]),
+                appName: front.appName,
+                bundleIdentifier: front.bundleIdentifier
+            )
+
+        case .memoryRecall(let query, let app):
+            guard let memoryPreferences, memoryPreferences.isMemoryEnabled else {
+                return (true, ["status": "refused", "error": "memory_disabled", "message": "Shared memory is disabled in Settings → Memory."])
+            }
+            guard let memoryBuilder else {
+                return (true, ["status": "refused", "error": "memory_unavailable", "message": "Shared memory is unavailable in this session."])
+            }
+            let front = guiDriver.frontmostAppInfo()
+            let targetApp = app ?? (front.appName.isEmpty ? nil : front.appName)
+            let targetBundle = (app == nil) ? front.bundleIdentifier : nil
+            let request = MemoryContextRequest(
+                scopes: [.global, .app],
+                appName: targetApp,
+                bundleIdentifier: targetBundle,
+                userPrompt: query,
+                backendID: nil,
+                maxBytes: MemoryContextBuilder.defaultSessionMaxBytes,
+                includeBuiltInSkill: targetApp != nil
+            )
+            let result = await memoryBuilder.build(request)
+            return (false, [
+                "status": "ok",
+                "memory": result?.text ?? "",
+                "entry_count": result?.usedEntryIDs.count ?? 0
+            ])
+
+        case .memoryRemember(let scopeStr, let kindStr, let text, let app):
+            guard let memoryPreferences, memoryPreferences.isMemoryEnabled else {
+                return (true, ["status": "refused", "error": "memory_disabled", "message": "Shared memory is disabled in Settings → Memory."])
+            }
+            guard let memoryGuard else {
+                return (true, ["status": "refused", "error": "memory_unavailable", "message": "Shared memory is unavailable in this session."])
+            }
+            let memScope: MemoryScope = (scopeStr == "global") ? .global : .app
+            let memKind: MemoryKind = MemoryKind(rawValue: kindStr) ?? .tip
+            let front = guiDriver.frontmostAppInfo()
+            let targetAppName: String?
+            let targetBundle: String?
+            if memScope == .global {
+                targetAppName = nil
+                targetBundle = nil
+            } else {
+                targetAppName = app ?? front.appName
+                targetBundle = (app == nil) ? front.bundleIdentifier : nil
+            }
+
+            // Evaluate via write guard BEFORE requesting approval or touching the database.
+            let eval = memoryGuard.evaluate(
+                scope: memScope,
+                appName: targetAppName,
+                bundleIdentifier: targetBundle,
+                kind: memKind,
+                text: text
+            )
+            if let reason = eval.rejectionReason {
+                return (true, [
+                    "status": "refused",
+                    "error": reason.rawValue,
+                    "message": "Memory entry rejected (\(reason.rawValue))."
+                ])
+            }
+
+            let startGen = await generationProvider()
+            if memScope == .global {
+                // Global facts proposed by an agent ALWAYS require explicit user approval.
+                let decision = await approvalGate.requestApproval(
+                    generation: startGen,
+                    call: call,
+                    appName: "FreeJump Memory",
+                    windowTitle: "Global fact",
+                    operationLabel: "Save global memory (\(memKind.rawValue))",
+                    exactText: eval.sanitizedText
+                )
+                guard decision == .approved else {
+                    return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+                }
+            }
+            guard await generationProvider() == startGen else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before saving memory."])
+            }
+
+            let writeOutcome = await memoryGuard.write(
+                scope: memScope,
+                appName: targetAppName,
+                bundleIdentifier: targetBundle,
+                kind: memKind,
+                text: eval.sanitizedText,
+                sourceBackend: "mcp",
+                source: .agent
+            )
+            switch writeOutcome {
+            case .saved(let entry):
+                return (false, ["status": "saved", "id": entry.id, "scope": entry.scope.rawValue, "message": "Saved memory entry."])
+            case .duplicate(let entry):
+                return (false, ["status": "duplicate", "id": entry.id, "scope": entry.scope.rawValue, "message": "Memory entry already exists."])
+            case .rejected(let reason):
+                return (true, ["status": "refused", "error": reason.rawValue, "message": "Memory entry rejected (\(reason.rawValue))."])
+            }
         }
     }
 

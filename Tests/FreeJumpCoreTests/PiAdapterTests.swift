@@ -113,4 +113,14 @@ struct PiAdapterTests {
         #expect(env["HOME"] != "/tmp/isolated")
         #expect(env["PI_CODING_AGENT_DIR"] != "/tmp/isolated")
     }
+
+    @Test("Prefixes shared memory without altering user request and skips prefix when disabled")
+    func composePromptWithMemory() {
+        let userText = "Keep my exact prompt text untouched."
+        let mem = "[FreeJump Memory]\n- [global/fact] \"Use English\""
+        let withMem = PiAdapter.composePrompt(userPrompt: userText, memoryBlock: mem)
+        #expect(withMem.hasPrefix(mem))
+        #expect(withMem.hasSuffix(userText))
+        #expect(PiAdapter.composePrompt(userPrompt: userText, memoryBlock: nil) == userText)
+    }
 }

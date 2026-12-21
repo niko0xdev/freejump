@@ -628,6 +628,22 @@
         }
       }
     },
+    "action.undo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hoàn tác"
+          }
+        }
+      }
+    },
     "action.unpin": {
       "localizations": {
         "en": {
@@ -1668,6 +1684,710 @@
         }
       }
     },
+    "memory.backend_toggle_a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use shared memory with %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng bộ nhớ chung với %@"
+          }
+        }
+      }
+    },
+    "memory.backends_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backends"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Các agent sử dụng bộ nhớ"
+          }
+        }
+      }
+    },
+    "memory.delete_a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete entry"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa ghi nhớ"
+          }
+        }
+      }
+    },
+    "memory.delete_app_all": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa tất cả"
+          }
+        }
+      }
+    },
+    "memory.delete_app_all_a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all memory for %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa toàn bộ bộ nhớ của %@"
+          }
+        }
+      }
+    },
+    "memory.discovery_toggle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask agents to learn new apps"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhờ agent ghi nhớ ứng dụng mới"
+          }
+        }
+      }
+    },
+    "memory.edit_a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit entry"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sửa ghi nhớ"
+          }
+        }
+      }
+    },
+    "memory.edit_placeholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Short tip or fact (max 140 chars)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mẹo hoặc thông tin ngắn (tối đa 140 ký tự)"
+          }
+        }
+      }
+    },
+    "memory.edit_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit memory entry"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sửa ghi nhớ"
+          }
+        }
+      }
+    },
+    "memory.empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No saved memory yet."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa có ghi nhớ nào."
+          }
+        }
+      }
+    },
+    "memory.export_btn": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xuất…"
+          }
+        }
+      }
+    },
+    "memory.export_include_seen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include app discovery history in export"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kèm lịch sử nhận diện ứng dụng khi xuất"
+          }
+        }
+      }
+    },
+    "memory.forget_all": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forget everything"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quên tất cả"
+          }
+        }
+      }
+    },
+    "memory.forget_confirm_body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This permanently removes all saved facts, app tips, shortcuts, and app discovery records."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thao tác này xóa vĩnh viễn mọi ghi nhớ, mẹo ứng dụng, phím tắt và lịch sử nhận diện ứng dụng."
+          }
+        }
+      }
+    },
+    "memory.forget_confirm_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erase all shared memory?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xóa toàn bộ bộ nhớ dùng chung?"
+          }
+        }
+      }
+    },
+    "memory.import_btn": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập…"
+          }
+        }
+      }
+    },
+    "memory.import_confirm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập"
+          }
+        }
+      }
+    },
+    "memory.import_preview_body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New entries: %d\nDuplicates: %d\nSkipped (pinned): %d\nRejected by guard: %d"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mục mới: %d\nTrùng lặp: %d\nBỏ qua (đã ghim): %d\nBị từ chối: %d"
+          }
+        }
+      }
+    },
+    "memory.import_preview_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import memory JSON?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhập bộ nhớ từ JSON?"
+          }
+        }
+      }
+    },
+    "memory.master_toggle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable shared memory"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bật bộ nhớ dùng chung"
+          }
+        }
+      }
+    },
+    "memory.notice.body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump saves short UI tips, safe shortcuts, and facts you ask it to remember in ~/Library/Application Support/FreeJump/memory.sqlite (0600). Secrets and chat transcripts are never saved. You can inspect, turn off, or erase it anytime in Settings › Memory."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FreeJump lưu mẹo giao diện ngắn, phím tắt an toàn và thông tin bạn yêu cầu nhớ tại ~/Library/Application Support/FreeJump/memory.sqlite (0600). Bí mật và lịch sử chat không bao giờ được lưu. Bạn có thể xem, tắt hoặc xóa bất kỳ lúc nào trong Cài đặt › Bộ nhớ."
+          }
+        }
+      }
+    },
+    "memory.notice.got_it": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Got it"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã hiểu"
+          }
+        }
+      }
+    },
+    "memory.notice.open_settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory Settings…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cài đặt bộ nhớ…"
+          }
+        }
+      }
+    },
+    "memory.notice.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared memory is enabled"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bộ nhớ dùng chung đã bật"
+          }
+        }
+      }
+    },
+    "memory.pending_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending global facts (approval required)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thông tin toàn cục chờ duyệt"
+          }
+        }
+      }
+    },
+    "memory.pin_a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin entry"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ghim ghi nhớ"
+          }
+        }
+      }
+    },
+    "memory.privacy_footnote": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stored locally at ~/Library/Application Support/FreeJump/memory.sqlite (0600). Unencrypted at rest beyond FileVault and file permissions. Chat transcripts remain in memory only."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lưu cục bộ tại ~/Library/Application Support/FreeJump/memory.sqlite (0600). Không mã hóa riêng ngoài FileVault và quyền tệp. Lịch sử chat chỉ giữ trong RAM."
+          }
+        }
+      }
+    },
+    "memory.reject_reason": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not saved: rejected by memory guard (%@)."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không lưu được: bị bộ lọc bảo mật từ chối (%@)."
+          }
+        }
+      }
+    },
+    "memory.scope_global": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toàn cục"
+          }
+        }
+      }
+    },
+    "memory.search_placeholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search memory…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tìm kiếm bộ nhớ…"
+          }
+        }
+      }
+    },
+    "memory.seen_apps_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seen apps without saved tips"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ứng dụng đã gặp chưa có mẹo"
+          }
+        }
+      }
+    },
+    "memory.status.duplicate_entry": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already remembered: \"%@\""
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã ghi nhớ trước đó: \"%@\""
+          }
+        }
+      }
+    },
+    "memory.status.exported": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exported memory to %@."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã xuất bộ nhớ ra %@."
+          }
+        }
+      }
+    },
+    "memory.status.forgot_all": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All shared memory erased."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã xóa toàn bộ bộ nhớ dùng chung."
+          }
+        }
+      }
+    },
+    "memory.status.forgot_entry": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forgot: \"%@\""
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã quên: \"%@\""
+          }
+        }
+      }
+    },
+    "memory.status.import_invalid": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read memory export file or unsupported version."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không đọc được tệp nhập hoặc phiên bản không được hỗ trợ."
+          }
+        }
+      }
+    },
+    "memory.status.imported": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported %d new, %d duplicates, %d rejected."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã nhập %d mới, %d trùng, %d bị từ chối."
+          }
+        }
+      }
+    },
+    "memory.status.nothing_to_forget": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No user-saved memory to forget."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không có ghi nhớ nào của bạn để quên."
+          }
+        }
+      }
+    },
+    "memory.status.saved_entry": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved to %@: \"%@\""
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã lưu vào %@: \"%@\""
+          }
+        }
+      }
+    },
+    "memory.status.undone": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed from memory."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã hoàn tác ghi nhớ."
+          }
+        }
+      }
+    },
+    "memory.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared across Fast GUI, Claude Code, Codex, OpenCode, and Pi."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng chung cho Fast GUI, Claude Code, Codex, OpenCode và Pi."
+          }
+        }
+      }
+    },
+    "memory.suppress_nudges": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mute learning nudges"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tắt gợi ý học ứng dụng"
+          }
+        }
+      }
+    },
+    "memory.suppress_nudges_a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mute learning nudges for %@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tắt gợi ý học cho %@"
+          }
+        }
+      }
+    },
+    "memory.unpin_a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpin entry"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bỏ ghim ghi nhớ"
+          }
+        }
+      }
+    },
     "panel.idle_helper": {
       "localizations": {
         "en": {
@@ -2438,70 +3158,6 @@
         }
       }
     },
-    "settings.fast_gui.reset_auto": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use Auto-Detect"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dùng tự động"
-          }
-        }
-      }
-    },
-    "settings.fast_gui.save": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save to Keychain"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lưu vào Keychain"
-          }
-        }
-      }
-    },
-    "settings.fast_gui.sheet_desc": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved securely in your macOS Keychain. Overrides auto-detection from ~/.claude/settings.json."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lưu an toàn trong macOS Keychain. Sẽ ưu tiên hơn cấu hình tự động từ ~/.claude/settings.json."
-          }
-        }
-      }
-    },
-    "settings.fast_gui.sheet_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fast GUI API Provider"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cấu hình API cho Fast GUI"
-          }
-        }
-      }
-    },
     "settings.fast_gui.mode_ax_only": {
       "localizations": {
         "en": {
@@ -2582,6 +3238,70 @@
         }
       }
     },
+    "settings.fast_gui.reset_auto": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Auto-Detect"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng tự động"
+          }
+        }
+      }
+    },
+    "settings.fast_gui.save": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save to Keychain"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lưu vào Keychain"
+          }
+        }
+      }
+    },
+    "settings.fast_gui.sheet_desc": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved securely in your macOS Keychain. Overrides auto-detection from ~/.claude/settings.json."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lưu an toàn trong macOS Keychain. Sẽ ưu tiên hơn cấu hình tự động từ ~/.claude/settings.json."
+          }
+        }
+      }
+    },
+    "settings.fast_gui.sheet_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast GUI API Provider"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cấu hình API cho Fast GUI"
+          }
+        }
+      }
+    },
     "settings.fast_gui.title": {
       "localizations": {
         "en": {
@@ -2635,13 +3355,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Off: sessions stay in memory and are cleared when you quit"
+            "value": "Chat transcripts live in memory only and clear on New chat or quit. Short reusable tips, shortcuts, and user-stated facts are stored locally in memory.sqlite (manage in Settings › Memory)."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tắt: phiên chỉ lưu trong bộ nhớ và xoá khi thoát"
+            "value": "Lịch sử chat chỉ giữ trong bộ nhớ tạm và xóa khi tạo cuộc trò chuyện mới hoặc thoát. Mẹo ngắn, phím tắt và thông tin bạn yêu cầu nhớ được lưu cục bộ trong memory.sqlite (quản lý tại Cài đặt › Bộ nhớ)."
           }
         }
       }
@@ -3058,6 +3778,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Điều khiển Mac"
+          }
+        }
+      }
+    },
+    "settings.tab.memory": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bộ nhớ"
           }
         }
       }

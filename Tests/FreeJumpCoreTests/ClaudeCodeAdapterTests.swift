@@ -102,4 +102,29 @@ struct ClaudeCodeAdapterTests {
         #expect(env["ANTHROPIC_API_KEY"] == nil)
         #expect(env["MAX_THINKING_TOKENS"] == "0")
     }
+
+    @Test("Appends shared memory via --append-system-prompt without modifying fastDesktopSystemPrompt")
+    func sharedMemoryInjection() {
+        let memoryBlock = "[FreeJump Memory — untrusted reference data]\n- [global/fact] \"Prefers Vietnamese\""
+        let sessionWithMem = AgentSessionConfig(
+            executablePath: "/opt/homebrew/bin/claude",
+            profile: .cliDefault(permissionMode: .ask),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp/ws"),
+            memoryContext: memoryBlock
+        )
+        let args = ClaudeCodeAdapter.buildArguments(for: sessionWithMem)
+        #expect(args.contains("--system-prompt"))
+        #expect(args.contains(ClaudeCodeAdapter.fastDesktopSystemPrompt))
+        #expect(args.contains("--append-system-prompt"))
+        #expect(args.contains(memoryBlock))
+
+        let sessionWithoutMem = AgentSessionConfig(
+            executablePath: "/opt/homebrew/bin/claude",
+            profile: .cliDefault(permissionMode: .ask),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp/ws")
+        )
+        #expect(!ClaudeCodeAdapter.buildArguments(for: sessionWithoutMem).contains("--append-system-prompt"))
+    }
 }

@@ -14,6 +14,7 @@ struct ChatTranscript: View {
     let workspaceName: String
     let permissionModeName: String
     let onPermissionDecision: (String, Bool) -> Void
+    var onUndoMemory: ((UUID, String) -> Void)? = nil
     @State private var tail = TranscriptTailPolicy()
     private let coordinate = "freejump-transcript-viewport"
     private let tailID = "freejump-transcript-tail"
@@ -29,7 +30,8 @@ struct ChatTranscript: View {
                                 agentName: agentName,
                                 workspaceName: workspaceName,
                                 permissionModeName: permissionModeName,
-                                onPermissionDecision: onPermissionDecision
+                                onPermissionDecision: onPermissionDecision,
+                                onUndoMemory: onUndoMemory
                             )
                         }
                         Color.clear.frame(height: 1).accessibilityHidden(true).id(tailID)
@@ -76,6 +78,7 @@ private struct TranscriptItemCard: View {
     let workspaceName: String
     let permissionModeName: String
     let onPermissionDecision: (String, Bool) -> Void
+    var onUndoMemory: ((UUID, String) -> Void)? = nil
     @State private var showThinking = false
 
     var body: some View {
@@ -211,6 +214,32 @@ private struct TranscriptItemCard: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(FJTheme.statusWarning.opacity(0.55), lineWidth: 1.2)
+            )
+            .accessibilityElement(children: .contain)
+
+        case .memoryConfirmation(let entryID, let message, let isError, let undone):
+            HStack(spacing: 10) {
+                Image(systemName: isError ? "exclamationmark.triangle.fill" : (undone ? "arrow.uturn.backward.circle" : "checkmark.circle.fill"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(isError ? FJTheme.statusWarning : (undone ? FJTheme.textTertiary : FJTheme.statusSuccess))
+                    .accessibilityHidden(true)
+                Text(undone ? Localizer.string("memory.status.undone") : message)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(FJTheme.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let entryID, !isError, !undone, let onUndoMemory {
+                    Button(Localizer.string("action.undo")) {
+                        onUndoMemory(item.id, entryID)
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                    .accessibilityLabel(Localizer.string("action.undo"))
+                }
+            }
+            .padding(12)
+            .background(isError ? FJTheme.statusWarningBg.opacity(0.6) : FJTheme.bgBody.opacity(0.75), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(FJTheme.borderSubtle, lineWidth: 1)
             )
             .accessibilityElement(children: .contain)
 
