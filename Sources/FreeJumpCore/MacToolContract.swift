@@ -156,6 +156,11 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
                         "type": "integer",
                         "minimum": 320,
                         "maximum": 1920
+                    ],
+                    "previous_frame_hash": [
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{16,64}$",
+                        "maxLength": 64
                     ]
                 ],
                 "required": []
@@ -434,7 +439,7 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
     case setValue(elementRef: String, text: String)
     case openApp(appName: String)
     case openURL(url: String, appName: String?)
-    case captureScreen(windowRef: String?, maxWidth: Int)
+    case captureScreen(windowRef: String?, maxWidth: Int, previousFrameHash: String? = nil)
     case click(x: Double, y: Double, button: String, clicks: Int)
     case typeText(text: String, submit: Bool)
     case pasteText(text: String, submit: Bool)
@@ -488,7 +493,7 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .setValue(let ref, let text): return "element_ref=\(ref)|text=\(text)"
         case .openApp(let name): return "app_name=\(name)"
         case .openURL(let url, let appName): return "url=\(url)|app_name=\(appName ?? "")"
-        case .captureScreen(let windowRef, let maxWidth): return "window_ref=\(windowRef ?? "")|max_width=\(maxWidth)"
+        case .captureScreen(let windowRef, let maxWidth, let prevHash): return "window_ref=\(windowRef ?? "")|max_width=\(maxWidth)|prev=\(prevHash ?? "")"
         case .click(let x, let y, let button, let clicks): return "x=\(x)|y=\(y)|button=\(button)|clicks=\(clicks)"
         case .typeText(let text, let submit): return "text=\(text)|submit=\(submit)"
         case .pasteText(let text, let submit): return "paste=\(text)|submit=\(submit)"
@@ -678,7 +683,7 @@ public enum MacToolContractValidator {
             return .openURL(url: cleanURL, appName: cleanApp)
 
         case .captureScreen:
-            let allowed = Set(["window_ref", "max_width"])
+            let allowed = Set(["window_ref", "max_width", "previous_frame_hash"])
             if !Set(arguments.keys).isSubset(of: allowed) {
                 throw MacToolContractError.unexpectedField
             }
@@ -700,7 +705,15 @@ public enum MacToolContractValidator {
                 }
                 maxWidth = w
             }
-            return .captureScreen(windowRef: windowRef, maxWidth: maxWidth)
+            var previousFrameHash: String? = nil
+            if let rawHash = arguments["previous_frame_hash"] {
+                guard let h = rawHash as? String,
+                      h.range(of: #"^[a-fA-F0-9]{16,64}$"#, options: .regularExpression) != nil else {
+                    throw MacToolContractError.invalidArguments
+                }
+                previousFrameHash = h.lowercased()
+            }
+            return .captureScreen(windowRef: windowRef, maxWidth: maxWidth, previousFrameHash: previousFrameHash)
 
         case .click:
             let allowed = Set(["x", "y", "button", "clicks"])

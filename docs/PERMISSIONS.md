@@ -43,4 +43,13 @@ Even after Accessibility is granted:
 | **macOS 26 (Tahoe)** | Pending real hardware verification | Pending real hardware verification | Pending real hardware verification | Pending real hardware verification |
 | **macOS 27.2 (Build 26B123)** | Verified locally on `FreeJumpFixture` | Verified locally (on-device Vision OCR, `ScreenPrivacyFilter`) | Verified locally (`osascript` `46 ms`, `NSAppleScript` `38 ms`, no 30 s stall) | Verified present (`Safari 1.0.0`, `17` MCP tools) |
 
-Note: Hosted GitHub Actions runners for macOS 26/27 are not currently available in this repository, and `macos-14` / `macos-15` jobs are currently blocked at start-up by GitHub account billing.
+Note: Hosted GitHub Actions runners are skipped per repository owner decision; run `sh scripts/verify-local.sh` locally to execute build, unit tests, `FreeJumpEval`, and bundle verification.
+
+## Change-Gated Screen Capture & v2 Threat Model
+
+`capture_screen` supports optional `previous_frame_hash` (SHA-256 of the prior frame) and returns `frame_hash` plus `changed`: when unchanged, FreeJump returns `status: "unchanged"` with no image payload, minimising data leaving the Mac. Every captured frame passes through:
+
+- `WindowScopeManager` blocklist (`1Password`, `Keychain Access`, `Passwords`, `Bitwarden`, auth UI agents)
+- `SecureFieldMasker` (`AXSecureTextField` regions masked before encoding)
+- On-device Vision OCR `ScreenPrivacyFilter` (emails, phones, cards, IBANs, JWTs, and API keys masked; zero OCR text stored or logged)
+- Native `ApprovalGate` confirmations for mutating pointer/keyboard actions (default **Deny**, Return never approves, `3 s` countdown for irreversible verbs)

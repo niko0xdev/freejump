@@ -1501,7 +1501,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.8", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.9", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:

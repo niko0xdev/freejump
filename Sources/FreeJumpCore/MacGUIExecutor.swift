@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ScreenCaptureKit
 
@@ -14,6 +15,7 @@ public struct ScreenCaptureResult: Equatable, Sendable {
     public let frontmostTitle: String
     public let imagePath: String
     public let mapping: ScreenMapping
+    public let frameHash: String
 
     public init(
         jpegBase64: String,
@@ -24,7 +26,8 @@ public struct ScreenCaptureResult: Equatable, Sendable {
         frontmostApp: String,
         frontmostTitle: String,
         imagePath: String,
-        mapping: ScreenMapping? = nil
+        mapping: ScreenMapping? = nil,
+        frameHash: String? = nil
     ) {
         self.jpegBase64 = jpegBase64
         self.width = width
@@ -42,6 +45,12 @@ public struct ScreenCaptureResult: Equatable, Sendable {
             displayWidthPt: screenWidth,
             displayHeightPt: screenHeight
         )
+        if let frameHash, !frameHash.isEmpty {
+            self.frameHash = frameHash.lowercased()
+        } else {
+            let digest = SHA256.hash(data: Data(jpegBase64.utf8))
+            self.frameHash = digest.map { String(format: "%02x", $0) }.joined()
+        }
     }
 }
 

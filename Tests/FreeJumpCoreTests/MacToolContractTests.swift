@@ -13,7 +13,8 @@ struct MacToolContractTests {
         #expect(try MacToolContractValidator.validate(toolName: "set_value", arguments: ["element_ref": "el_abcd1234efgh", "text": "Hello"]) == .setValue(elementRef: "el_abcd1234efgh", text: "Hello"))
         #expect(try MacToolContractValidator.validate(toolName: "open_app", arguments: ["app_name": "Google Chrome"]) == .openApp(appName: "Google Chrome"))
         #expect(try MacToolContractValidator.validate(toolName: "open_url", arguments: ["url": "https://www.google.com/search?q=BTC", "app_name": "Google Chrome"]) == .openURL(url: "https://www.google.com/search?q=BTC", appName: "Google Chrome"))
-        #expect(try MacToolContractValidator.validate(toolName: "capture_screen", arguments: ["max_width": 1280]) == .captureScreen(windowRef: nil, maxWidth: 1280))
+        #expect(try MacToolContractValidator.validate(toolName: "capture_screen", arguments: ["max_width": 1280]) == .captureScreen(windowRef: nil, maxWidth: 1280, previousFrameHash: nil))
+        #expect(try MacToolContractValidator.validate(toolName: "capture_screen", arguments: ["previous_frame_hash": "ABCDEF0123456789"]) == .captureScreen(windowRef: nil, maxWidth: 1280, previousFrameHash: "abcdef0123456789"))
         #expect(try MacToolContractValidator.validate(toolName: "click", arguments: ["x": 120.5, "y": 300, "button": "left", "clicks": 2]) == .click(x: 120.5, y: 300, button: "left", clicks: 2))
         #expect(try MacToolContractValidator.validate(toolName: "type_text", arguments: ["text": "BTC price", "submit": true]) == .typeText(text: "BTC price", submit: true))
         #expect(try MacToolContractValidator.validate(toolName: "paste_text", arguments: ["text": "Xin chào\nThế giới", "submit": false]) == .pasteText(text: "Xin chào\nThế giới", submit: false))
@@ -98,6 +99,9 @@ struct MacToolContractTests {
         }
         #expect(throws: MacToolContractError.invalidArguments) {
             _ = try MacToolContractValidator.validate(toolName: "safari_read", arguments: ["action": "evaluate_javascript"])
+        }
+        #expect(throws: MacToolContractError.invalidArguments) {
+            _ = try MacToolContractValidator.validate(toolName: "capture_screen", arguments: ["previous_frame_hash": "not-hex!"])
         }
         #expect(throws: MacToolContractError.forbiddenCharacters) {
             _ = try MacToolContractValidator.validate(toolName: "set_value", arguments: ["element_ref": "el_abcd1234efgh", "text": "a\u{0007}b"])

@@ -3,6 +3,15 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.9] - 2026-12-21
+
+Change-gated `capture_screen` stream (`frame_hash` and `previous_frame_hash` SHA-256 deduplication for `#32`), canonical local verification script (`scripts/verify-local.sh`), updated v2 threat-model documentation, and full macOS `27.2` live feature verification (`#94`, with GitHub Actions skipped per owner decision).
+
+### Added
+- **Change-gated `capture_screen` (`MacGUIExecutor`, `MacToolContract`, `VerifiedActionExecutor`, `#32`)**: Returns `frame_hash` (SHA-256) and `changed`; passing a matching `previous_frame_hash` returns `status: "unchanged"` without re-sending image bytes.
+- **Local verification script (`scripts/verify-local.sh`)**: Runs `swift build`, `swift test`, `FreeJumpEval`, `scripts/bundle.sh`, and `codesign --verify --deep --strict` cleanly on macOS.
+- **Updated documentation (`docs/PERMISSIONS.md`, `README.md`)**: Documented change-gated capture, v2 threat-model protections, and `sh scripts/verify-local.sh`.
+
 ## [0.7.8] - 2026-12-21
 
 December 2026 desktop-agent roadmap features (`#83`–`#93`) plus macOS `14`/`26`/`27` compatibility matrix and CI updates (`#94`): action speed setting, EN/VI irreversible-action guard with countdown, custom instructions, extensible JSON skill packs, on-device Vision screen privacy filter, usage budget meter and pauses, mid-task steering, background AX/PID execution path, API-first tool tiers (`22` MCP tools), recurring read-only tasks, and the `FreeJumpEval` benchmark/safety suite.

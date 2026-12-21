@@ -787,7 +787,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             )
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
 
-        case .captureScreen(let windowRef, let maxWidth):
+        case .captureScreen(let windowRef, let maxWidth, let previousFrameHash):
             let startGen = await generationProvider()
             var targetPID: pid_t? = nil
             var targetRect: AgentPresenceRect? = nil
@@ -832,18 +832,31 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             switch await guiDriver.captureScreen(windowPID: targetPID, maxWidth: maxWidth) {
             case .success(let cap):
                 let front = guiDriver.frontmostAppInfo()
+                let changed = previousFrameHash.map { $0.lowercased() != cap.frameHash.lowercased() } ?? true
                 await emitPresence(
                     generation: startGen,
                     phase: .done,
                     targetRect: targetRect,
-                    label: PresenceLabelSanitiser.label(actionVerb: "Viewed", appName: cap.frontmostApp, bundleIdentifier: front.bundleIdentifier),
+                    label: PresenceLabelSanitiser.label(actionVerb: changed ? "Viewed" : "Unchanged", appName: cap.frontmostApp, bundleIdentifier: front.bundleIdentifier),
                     toolKind: MacToolName.captureScreen.rawValue,
                     appName: cap.frontmostApp,
                     bundleIdentifier: front.bundleIdentifier
                 )
+                if !changed {
+                    return (false, [
+                        "status": "unchanged",
+                        "changed": false,
+                        "frame_hash": cap.frameHash,
+                        "frontmost_app": cap.frontmostApp,
+                        "frontmost_title": cap.frontmostTitle,
+                        "message": "Screen frame unchanged since previous_frame_hash."
+                    ])
+                }
                 return await attachDiscoveryHintIfNeeded(
                     to: (false, [
                         "status": "ok",
+                        "changed": true,
+                        "frame_hash": cap.frameHash,
                         "frontmost_app": cap.frontmostApp,
                         "frontmost_title": cap.frontmostTitle,
                         "width": cap.width,

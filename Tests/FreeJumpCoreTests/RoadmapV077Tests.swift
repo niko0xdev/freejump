@@ -531,3 +531,65 @@ private actor BoxBackend {
     func set(_ b: FastGUIBackend) { value = b }
     func get() -> FastGUIBackend? { value }
 }
+
+private final class ChangeGateCaptureDriver: MacGUIDriver, @unchecked Sendable {
+    var isAccessibilityTrusted: Bool { true }
+    var isScreenCaptureGranted: Bool { true }
+    var currentJPEG: String = "AAAA_FRAME_ONE"
+    func frontmostAppInfo() -> (appName: String, bundleIdentifier: String?, windowTitle: String) {
+        ("Notes", "com.apple.Notes", "Notes")
+    }
+    func openApp(name: String) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func openURL(_ url: URL, appName: String?) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func captureScreen(windowPID: pid_t?, maxWidth: Int) async -> Result<ScreenCaptureResult, MacGUIError> {
+        .success(ScreenCaptureResult(
+            jpegBase64: currentJPEG,
+            width: 320,
+            height: 200,
+            screenWidth: 1280,
+            screenHeight: 800,
+            frontmostApp: "Notes",
+            frontmostTitle: "Notes",
+            imagePath: "/tmp/fake.jpg"
+        ))
+    }
+    func click(x: Double, y: Double, button: String, clicks: Int) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func typeText(_ text: String, submit: Bool) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func pressKey(combo: String) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome { .verified(detail: "ok") }
+}
+
+@Suite("ChangeGatedCaptureScreen (#32)")
+struct ChangeGatedCaptureScreenTests {
+    @Test func omitsImageWhenFrameHashMatchesPrevious() async {
+        let driver = ChangeGateCaptureDriver()
+        let exec = VerifiedActionExecutor(
+            scope: WindowScopeManager(driver: DummyWindowDriver()),
+            approvalGate: ApprovalGate(timeoutSeconds: 1),
+            guiDriver: driver,
+            generationProvider: { 1 }
+        )
+
+        let first = await exec.executeTool(name: "capture_screen", arguments: [:])
+        #expect(!first.isError)
+        #expect((first.payload["changed"] as? Bool) == true)
+        #expect((first.payload["_image_base64"] as? String) == "AAAA_FRAME_ONE")
+        guard let hash1 = first.payload["frame_hash"] as? String, hash1.count == 64 else {
+            Issue.record("Expected 64-char SHA-256 frame_hash")
+            return
+        }
+
+        let unchanged = await exec.executeTool(name: "capture_screen", arguments: ["previous_frame_hash": hash1])
+        #expect(!unchanged.isError)
+        #expect((unchanged.payload["status"] as? String) == "unchanged")
+        #expect((unchanged.payload["changed"] as? Bool) == false)
+        #expect(unchanged.payload["_image_base64"] == nil)
+
+        driver.currentJPEG = "BBBB_FRAME_TWO"
+        let changed = await exec.executeTool(name: "capture_screen", arguments: ["previous_frame_hash": hash1])
+        #expect(!changed.isError)
+        #expect((changed.payload["changed"] as? Bool) == true)
+        #expect((changed.payload["_image_base64"] as? String) == "BBBB_FRAME_TWO")
+        #expect((changed.payload["frame_hash"] as? String) != hash1)
+    }
+}

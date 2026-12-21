@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.8"><img src="https://img.shields.io/badge/release-v0.7.8-E0B45A?style=flat-square" alt="Release v0.7.8" /></a>
+  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.9"><img src="https://img.shields.io/badge/release-v0.7.9-E0B45A?style=flat-square" alt="Release v0.7.9" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.8)</strong></a> ·
+  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.9)</strong></a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/PARALLEL_AGENTS.md">Parallel Agents</a> ·
   <a href="docs/MEMORY.md">Memory</a> ·
@@ -55,9 +55,9 @@
 
 ## Quick Start
 
-1. **Download** from [GitHub Releases (`v0.7.8`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
-   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.7.8-arm64.dmg`
-   - **Intel Mac (`x86_64`)**: `FreeJump-0.7.8-x86_64.dmg`
+1. **Download** from [GitHub Releases (`v0.7.9`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
+   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.7.9-arm64.dmg`
+   - **Intel Mac (`x86_64`)**: `FreeJump-0.7.9-x86_64.dmg`
    ```sh
    # Optional: verify download checksum
    shasum -a 256 -c SHA256SUMS.txt
@@ -71,10 +71,10 @@
 
 | macOS Version | Swift / Runner | Build & Unit Tests | Live `FreeJumpFixture` & Native Features | Status |
 | --- | --- | --- | --- | --- |
-| **macOS 14 (Sonoma)** | `macos-14` CI runner | Configured in `.github/workflows/ci.yml` | Minimum deployment target (`Package.swift`) | CI blocked by repo billing |
-| **macOS 15 (Sequoia)** | `macos-15` CI runner | Configured in `.github/workflows/ci.yml` | Supported | CI blocked by repo billing |
-| **macOS 26 (Tahoe)** | Local hardware needed | Not run in this repo | Not verified on real macOS 26 hardware | Pending hardware |
-| **macOS 27.2 (Build 26B123)** | `arm64`, Swift `6.4.2` | Local `swift test` + `FreeJumpEval` | Verified locally (see `#94` evidence table) | Verified locally |
+| **macOS 14 (Sonoma)** | `macos-14` CI runner | Minimum target (`Package.swift`) | `sh scripts/verify-local.sh` | Supported (GitHub Actions skipped by owner) |
+| **macOS 15 (Sequoia)** | `macos-15` CI runner | Supported | `sh scripts/verify-local.sh` | Supported (GitHub Actions skipped by owner) |
+| **macOS 26 (Tahoe)** | Local hardware needed | Not run locally | Pending macOS 26 hardware | Pending hardware |
+| **macOS 27.2 (Build 26B123)** | `arm64`, Swift `6.4.2` | Local `verify-local.sh` + `FreeJumpEval` | Verified locally (AX, SCK, OCR, Safari MCP, Voice, notarised launch) | Verified locally |
 
 ## Supported Agent CLIs
 
@@ -119,9 +119,12 @@ See [SECURITY.md](SECURITY.md) and [docs/PERMISSIONS.md](docs/PERMISSIONS.md) fo
 # Build all targets (FreeJump, FreeJumpMCP, FreeJumpFixture)
 swift build
 
-# Run the full test suite and baseline eval
+# Full local verification (build, tests, eval, bundle, codesign)
+sh scripts/verify-local.sh
+
+# Run the full test suite and baseline eval directly
 swift test
-swift run FreeJumpEval --json docs/eval/baseline-v0.7.8.json --markdown docs/eval/baseline-v0.7.8.md
+swift run FreeJumpEval --json docs/eval/baseline-v0.7.9.json --markdown docs/eval/baseline-v0.7.9.md
 
 # Run optional local loopback compatibility probes
 python3 Tests/Fixtures/claude_loopback_probe.py
@@ -150,7 +153,7 @@ open -a dist/FreeJump.app --args -AppleLanguages "(vi)"
 
 ## Documentation & Community
 
-- [CHANGELOG.md](CHANGELOG.md) – Release history (`v0.7.8`)
+- [CHANGELOG.md](CHANGELOG.md) – Release history (`v0.7.9`)
 - [docs/SKILLS.md](docs/SKILLS.md) – Extensible JSON skill packs and contribution guide
 - [docs/PARALLEL_AGENTS.md](docs/PARALLEL_AGENTS.md) – Parallel orchestration, threat model, benchmark, and virtual-display research
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Modules, turn lifecycle, MCP bridge, and cancellation

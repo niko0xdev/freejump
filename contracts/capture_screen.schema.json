@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/niko0xdev/freejump/contracts/capture_screen.schema.json",
   "title": "capture_screen",
-  "description": "Capture a JPEG screenshot of the screen or a scoped window via ScreenCaptureKit, excluding FreeJump and blocked password managers.",
+  "description": "Capture a JPEG screenshot of the screen or a scoped window via ScreenCaptureKit, excluding FreeJump and blocked password managers. Pass previous_frame_hash for change-gated capture.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -15,6 +15,11 @@
       "type": "integer",
       "minimum": 320,
       "maximum": 1920
+    },
+    "previous_frame_hash": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{16,64}$",
+      "maxLength": 64
     }
   },
   "required": []
