@@ -649,4 +649,129 @@ struct AutonomousAgentTests {
         #expect(seenModels.value == ["claude-haiku-4-5", "claude-haiku-4-5"])
         #expect(terminal?.outcome == .success(finalText: "Finished without step_done"))
     }
+
+    @Test("AppIntentPreRouter matches Gemini app and dynamic running apps while skipping Gemini CLI and blocked apps")
+    func preRouterMatchesGeminiAndDynamicRunningApps() {
+        #expect(AppIntentPreRouter.detectSingleTargetApp(from: "check xem gemini app đang dùng model nào")?.id == "gemini")
+        #expect(AppIntentPreRouter.detectSingleTargetApp(from: "check gemini cli version") == nil)
+
+        let running: [(appName: String, bundleIdentifier: String?)] = [
+            ("Linear", "com.linear"),
+            ("1Password", "com.1password.1password")
+        ]
+        #expect(AppIntentPreRouter.detectSingleTargetApp(from: "xem task trên Linear", runningApps: running)?.appName == "Linear")
+        #expect(AppIntentPreRouter.detectSingleTargetApp(from: "check 1Password vault", runningApps: running) == nil)
+    }
+
+    @Test("FastGUIBackend disables thinking on normal low-effort steps and enables it on recovery")
+    func disablesThinkingOnLowEffortAndEnablesOnRecovery() async throws {
+        let primaryOnly = DiscoveredAPIProvider(
+            sourceLabel: "TestPrimary",
+            protocolKind: .anthropicMessages,
+            baseURLString: "https://example.invalid/v1",
+            model: "claude-sonnet-4-6",
+            authMode: .bearer,
+            secret: "sk-test-think-123",
+            fastTextModel: nil
+        )
+        let driver = AutoFakeGUIDriver()
+        driver.frontApp = ("Gemini", "com.google.GeminiMacOS", "Gemini")
+        driver.text = String(repeating: "Gemini 2.5 Pro active. ", count: 10)
+        driver.table = ActionableElementSnapshot(
+            appName: "Gemini",
+            windowTitle: "Gemini",
+            elements: [
+                ActionableElement(id: 1, role: "AXButton", label: "Broken", centerX: 100, centerY: 100, width: 80, height: 30),
+                ActionableElement(id: 2, role: "AXButton", label: "Model", centerX: 200, centerY: 100, width: 80, height: 30)
+            ]
+        )
+        driver.refuseElementID = 1
+        let executor = makeExecutor(driver: driver)
+        let stepNum = AutoLockedBox(0)
+        let seenDisableThinking = AutoLockedBox<[Bool]>([])
+        let seenEfforts = AutoLockedBox<[String]>([])
+
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: driver,
+            provider: primaryOnly,
+            maxSteps: 4,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: false,
+            perceptionMode: .axFirstVisionOnDemand,
+            streamTransport: { req, onDelta in
+                stepNum.value += 1
+                seenDisableThinking.value.append(req.disableThinking)
+                seenEfforts.value.append(req.reasoningEffort)
+                if stepNum.value == 1 {
+                    await onDelta("click #1\n")
+                } else {
+                    await onDelta("done \"Recovered\"\n")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "check gemini model"))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        #expect(seenDisableThinking.value == [true, false])
+        #expect(seenEfforts.value == ["low", "medium"])
+        #expect(terminal?.outcome == .success(finalText: "Recovered"))
+    }
+
+    @Test("FastGUIBackend retries HTTP 400 with disableThinking=false while keeping fast Anthropic options")
+    func retriesHTTP400DisablingOnlyThinkingDisable() async throws {
+        let primaryOnly = DiscoveredAPIProvider(
+            sourceLabel: "TestProxy",
+            protocolKind: .anthropicMessages,
+            baseURLString: "https://example.invalid/v1",
+            model: "claude-sonnet-4-6",
+            authMode: .bearer,
+            secret: "sk-test-proxy-123",
+            fastTextModel: nil
+        )
+        let driver = AutoFakeGUIDriver()
+        driver.text = String(repeating: "Readable Gemini window text. ", count: 10)
+        let executor = makeExecutor(driver: driver)
+        let attempts = AutoLockedBox<[(fast: Bool, disableThinking: Bool)]>([])
+
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: driver,
+            provider: primaryOnly,
+            maxSteps: 3,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: false,
+            perceptionMode: .axOnly,
+            streamTransport: { req, onDelta in
+                attempts.value.append((req.useFastAnthropicOptions, req.disableThinking))
+                if req.disableThinking {
+                    throw FastGUIStreamError.httpStatus(400, "thinking.type=disabled unsupported")
+                }
+                await onDelta("done \"Fallback succeeded\"\n")
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "check gemini model"))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        #expect(attempts.value.count == 2)
+        #expect(attempts.value[0].fast == true && attempts.value[0].disableThinking == true)
+        #expect(attempts.value[1].fast == true && attempts.value[1].disableThinking == false)
+        #expect(terminal?.outcome == .success(finalText: "Fallback succeeded"))
+    }
 }

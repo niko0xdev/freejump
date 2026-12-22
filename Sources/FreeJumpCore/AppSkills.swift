@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(AppKit)
+import AppKit
+#endif
 
 public struct BuiltInAppSkill: Equatable, Sendable {
     public let id: String
@@ -217,6 +220,14 @@ public enum BuiltInAppSkillRegistry {
             aliases: ["spotify"],
             shortcuts: ["space (Play/Pause)", "cmd+l (Search)", "cmd+right (Next Track)"],
             fastPlaybook: "Read visible playback/library state in 1 step for status questions; otherwise use cmd+l to search and verify now-playing status after starting playback."
+        ),
+        BuiltInAppSkill(
+            id: "gemini",
+            appName: "Gemini",
+            bundleIdentifiers: ["com.google.GeminiMacOS"],
+            aliases: ["gemini", "gemini app"],
+            shortcuts: ["cmd+n (New chat)", "cmd+k (Search)", "escape (Close popup)"],
+            fastPlaybook: "For status, model, or chat checks, answer in 1 step from visible window text when available. Otherwise inspect the model selector or active conversation, scroll only if needed, and verify before finishing."
         )
     ]
 
@@ -282,7 +293,35 @@ public enum AppIntentPreRouter {
         "typescript", "function ", "sql ", "regex ", "algorithm "
     ]
 
-    public static func detectSingleTargetApp(from prompt: String) -> BuiltInAppSkill? {
+    private static let genericAppStopWords: Set<String> = [
+        "app", "web", "mac", "mail", "code"
+    ]
+
+    private static func activeRegularRunningApps() -> [(appName: String, bundleIdentifier: String?)] {
+        #if canImport(AppKit)
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        return NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular,
+                  !app.isTerminated,
+                  app.processIdentifier != ownPID else {
+                return nil
+            }
+            let name = (app.localizedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return nil }
+            if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: name) {
+                return nil
+            }
+            return (appName: name, bundleIdentifier: app.bundleIdentifier)
+        }
+        #else
+        return []
+        #endif
+    }
+
+    public static func detectSingleTargetApp(
+        from prompt: String,
+        runningApps: [(appName: String, bundleIdentifier: String?)]? = nil
+    ) -> BuiltInAppSkill? {
         let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return nil }
 
@@ -292,11 +331,16 @@ public enum AppIntentPreRouter {
         }
         // Skip Apple Mail pre-activation when the user explicitly says "gmail" (browser web app).
         let mentionsGmail = containsPhrase(lower, phrase: "gmail")
+        // Skip Gemini desktop app pre-activation when the user explicitly asks about "gemini cli".
+        let mentionsGeminiCLI = containsPhrase(lower, phrase: "gemini cli")
 
         var matched: [BuiltInAppSkill] = []
         var seenIDs = Set<String>()
         for skill in BuiltInAppSkillRegistry.allSkills {
             if skill.id == "mail" && mentionsGmail {
+                continue
+            }
+            if skill.id == "gemini" && mentionsGeminiCLI {
                 continue
             }
             if skill.aliases.contains(where: { containsPhrase(lower, phrase: $0) }) ||
@@ -314,7 +358,44 @@ public enum AppIntentPreRouter {
                 matched.removeAll { $0.id == "messages" }
             }
         }
-        return matched.count == 1 ? matched.first : nil
+        if matched.count == 1 {
+            return matched.first
+        }
+        if matched.isEmpty && hasExplicitVerb {
+            let candidates = runningApps ?? Self.activeRegularRunningApps()
+            var dynamicMatches: [(appName: String, bundleIdentifier: String?)] = []
+            var seenNames = Set<String>()
+            for candidate in candidates {
+                let name = candidate.appName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let lowerName = name.lowercased()
+                guard lowerName.count >= 3, !genericAppStopWords.contains(lowerName) else { continue }
+                if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: candidate.bundleIdentifier, appName: name) {
+                    continue
+                }
+                if lowerName == "gemini" && mentionsGeminiCLI {
+                    continue
+                }
+                if containsPhrase(lower, phrase: lowerName), seenNames.insert(lowerName).inserted {
+                    dynamicMatches.append((appName: name, bundleIdentifier: candidate.bundleIdentifier))
+                }
+            }
+            if dynamicMatches.count == 1 {
+                let hit = dynamicMatches[0]
+                let sanitized = hit.appName.lowercased()
+                    .unicodeScalars
+                    .map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }
+                    .joined()
+                return BuiltInAppSkill(
+                    id: "running_\(sanitized)",
+                    appName: hit.appName,
+                    bundleIdentifiers: hit.bundleIdentifier.map { [$0] } ?? [],
+                    aliases: [hit.appName.lowercased()],
+                    shortcuts: [],
+                    fastPlaybook: "Read visible window text and finish in 1 step if it already answers the request; otherwise navigate concisely and verify."
+                )
+            }
+        }
+        return nil
     }
 
     private static let readOnlyCheckVerbs: [String] = [

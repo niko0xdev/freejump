@@ -562,36 +562,44 @@ private struct FJInteractiveCardModifier: ViewModifier {
     }
 }
 
-/// Ultra-thin rotating Indigo → Cyan border sweep for the active running pill.
+/// GPU-composited Indigo → Cyan border pulse for the active running pill.
+/// Uses static sRGB colors and CoreAnimation opacity so it never triggers AppKit
+/// dynamic-color resolution or layout passes on the Main Thread.
 struct FJRunningBorderOverlay<S: InsettableShape>: View {
     let shape: S
     var isActive: Bool = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
+    private var indigo: Color { Color(red: 0.388, green: 0.400, blue: 0.945) }
+    private var cyan: Color { Color(red: 0.024, green: 0.714, blue: 0.831) }
 
     var body: some View {
         if !isActive || reduceMotion {
-            shape.strokeBorder(FJTheme.accentDefault.opacity(0.55), lineWidth: 0.75)
+            shape.strokeBorder(indigo.opacity(0.55), lineWidth: 0.75)
+                .allowsHitTesting(false)
         } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                let angle = Angle(degrees: (t * 110).truncatingRemainder(dividingBy: 360))
-                ZStack {
-                    shape.strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
-                    shape.strokeBorder(
-                        AngularGradient(
-                            gradient: Gradient(colors: [
-                                FJTheme.accentDefault.opacity(0.0),
-                                FJTheme.accentDefault.opacity(0.85),
-                                FJTheme.accentSecondary.opacity(0.95),
-                                FJTheme.accentDefault.opacity(0.0),
-                                FJTheme.accentDefault.opacity(0.0)
-                            ]),
-                            center: .center,
-                            angle: angle
-                        ),
-                        lineWidth: 0.85
-                    )
+            ZStack {
+                shape.strokeBorder(indigo.opacity(0.20), lineWidth: FJTheme.hairline)
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            indigo.opacity(0.95),
+                            cyan.opacity(0.95),
+                            indigo.opacity(0.35)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    lineWidth: 0.9
+                )
+                .opacity(pulsing ? 0.95 : 0.45)
+            }
+            .onAppear {
+                pulsing = false
+                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+                    pulsing = true
                 }
             }
             .allowsHitTesting(false)

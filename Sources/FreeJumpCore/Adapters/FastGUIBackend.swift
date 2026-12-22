@@ -42,6 +42,7 @@ public struct FastGUIModelRequest: Sendable {
     public let useFastAnthropicOptions: Bool
     public let modelOverride: String?
     public let reasoningEffort: String
+    public let disableThinking: Bool
 
     public init(
         provider: DiscoveredAPIProvider,
@@ -50,7 +51,8 @@ public struct FastGUIModelRequest: Sendable {
         maxTokens: Int = 2048,
         useFastAnthropicOptions: Bool = true,
         modelOverride: String? = nil,
-        reasoningEffort: String = "low"
+        reasoningEffort: String = "low",
+        disableThinking: Bool = false
     ) {
         self.provider = provider
         self.systemPrompt = systemPrompt
@@ -59,6 +61,7 @@ public struct FastGUIModelRequest: Sendable {
         self.useFastAnthropicOptions = useFastAnthropicOptions
         self.modelOverride = modelOverride
         self.reasoningEffort = reasoningEffort
+        self.disableThinking = disableThinking
     }
 }
 
@@ -134,6 +137,7 @@ public actor FastGUIBackend: AgentBackend {
     private var busy = false
     private var cancelled = false
     private var fastAnthropicOptionsSupported = true
+    private var thinkingDisableSupported = true
     private var fastTextModelSupported = true
     private var forceScreenshotNextStep = false
 
@@ -632,6 +636,7 @@ public actor FastGUIBackend: AgentBackend {
 
             let isRecoveryStep = (previousStepHadError || repeatNoOpStreak >= 2 || consecutiveAllRefusedSteps >= 1)
             let stepEffort = isRecoveryStep ? "medium" : "low"
+            let shouldDisableThinking = (stepEffort == "low" && thinkingDisableSupported)
             let needsSmartModel = (stepImage != nil || guideMode || isRecoveryStep)
             let useFastTextModel = (!needsSmartModel && fastTextModelSupported && provider.fastTextModel != nil)
             let chosenModel = useFastTextModel ? provider.fastTextModel : nil
@@ -645,7 +650,8 @@ public actor FastGUIBackend: AgentBackend {
                 maxTokens: 4096,
                 useFastAnthropicOptions: fastAnthropicOptionsSupported,
                 modelOverride: chosenModel,
-                reasoningEffort: stepEffort
+                reasoningEffort: stepEffort,
+                disableThinking: shouldDisableThinking
             )
 
             let cont = continuation
@@ -737,7 +743,25 @@ public actor FastGUIBackend: AgentBackend {
                             maxTokens: 4096,
                             useFastAnthropicOptions: fastAnthropicOptionsSupported,
                             modelOverride: nil,
-                            reasoningEffort: currentRequest.reasoningEffort
+                            reasoningEffort: currentRequest.reasoningEffort,
+                            disableThinking: currentRequest.disableThinking
+                        )
+                        continue
+                    } else if case .httpStatus(400, let body) = err,
+                              currentRequest.disableThinking,
+                              body.lowercased().contains("thinking") {
+                        // Retry once with thinking enabled while keeping effort/cache_control intact if a proxy rejects `thinking.type=disabled`.
+                        thinkingDisableSupported = false
+                        await execQueue.reset()
+                        currentRequest = FastGUIModelRequest(
+                            provider: provider,
+                            systemPrompt: activeSystemPrompt,
+                            messages: history,
+                            maxTokens: 4096,
+                            useFastAnthropicOptions: fastAnthropicOptionsSupported,
+                            modelOverride: currentRequest.modelOverride,
+                            reasoningEffort: currentRequest.reasoningEffort,
+                            disableThinking: false
                         )
                         continue
                     } else if case .httpStatus(400, _) = err, currentRequest.useFastAnthropicOptions {
@@ -751,7 +775,8 @@ public actor FastGUIBackend: AgentBackend {
                             maxTokens: 4096,
                             useFastAnthropicOptions: false,
                             modelOverride: currentRequest.modelOverride,
-                            reasoningEffort: currentRequest.reasoningEffort
+                            reasoningEffort: currentRequest.reasoningEffort,
+                            disableThinking: false
                         )
                         continue
                     } else if case .httpStatus(400, _) = err, screenContext.jpegBase64 != nil {
@@ -764,7 +789,8 @@ public actor FastGUIBackend: AgentBackend {
                             maxTokens: 4096,
                             useFastAnthropicOptions: fastAnthropicOptionsSupported,
                             modelOverride: currentRequest.modelOverride,
-                            reasoningEffort: currentRequest.reasoningEffort
+                            reasoningEffort: currentRequest.reasoningEffort,
+                            disableThinking: currentRequest.disableThinking
                         )
                         do {
                             try await runStream(textOnlyReq)
@@ -822,7 +848,8 @@ public actor FastGUIBackend: AgentBackend {
                     maxTokens: 8192,
                     useFastAnthropicOptions: fastAnthropicOptionsSupported,
                     modelOverride: currentRequest.modelOverride,
-                    reasoningEffort: currentRequest.reasoningEffort
+                    reasoningEffort: currentRequest.reasoningEffort,
+                    disableThinking: currentRequest.disableThinking
                 )
                 do {
                     try await runStream(retryReq)
@@ -1876,7 +1903,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.14", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.15", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:
@@ -1912,7 +1939,7 @@ public actor FastGUIBackend: AgentBackend {
             }
             let effectiveModel = modelReq.modelOverride ?? modelReq.provider.model
             if modelReq.useFastAnthropicOptions {
-                body = [
+                var fastBody: [String: Any] = [
                     "model": effectiveModel,
                     "max_tokens": modelReq.maxTokens,
                     "stream": true,
@@ -1926,6 +1953,10 @@ public actor FastGUIBackend: AgentBackend {
                     ],
                     "messages": msgs
                 ]
+                if modelReq.disableThinking {
+                    fastBody["thinking"] = ["type": "disabled"]
+                }
+                body = fastBody
             } else {
                 body = [
                     "model": effectiveModel,

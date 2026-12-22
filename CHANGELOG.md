@@ -3,6 +3,20 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.15] - 2026-12-22
+
+Performance and responsiveness release eliminating 1–2 extra LLM turns on running desktop apps (including `Gemini.app`), disabling extended thinking on normal low-effort Fast GUI steps, and fixing a 40–51% Main-Thread CPU spin while running or after opening Doctor.
+
+### Added
+- **Built-in `Gemini` app skill & dynamic running-app pre-router (`AppSkills`)**: Added built-in skill for `Gemini` (`com.google.GeminiMacOS`, skipping `"gemini cli"`), and enhanced `AppIntentPreRouter.detectSingleTargetApp` to dynamically match any single non-blocked `.regular` running macOS app when an explicit action/check verb is used — saving 1–2 LLM round-trips before touching the target app.
+
+### Changed
+- **Disable extended thinking on normal low-effort Fast GUI steps (`FastGUIBackend`)**: Added `disableThinking` to `FastGUIModelRequest` and sent `"thinking": ["type": "disabled"]` on normal `"low"`-effort Anthropic requests (re-enabling thinking and `"medium"` effort on recovery). Added a layered HTTP 400 fallback that disables only `thinking.type=disabled` while keeping `effort` and `cache_control` enabled.
+- **Avoid redundant `readiness.json` writes (`FreeJumpApp`)**: `refreshPermissions(forceWrite:)` now updates `permissionStatuses` and writes `readiness.json` only when permission statuses actually change (or when `forceWrite: true`).
+
+### Fixed
+- **Main-Thread 40–51% CPU spin during running pill & closed Doctor window (`Theme`, `AppSurfaces`)**: Replaced `FJRunningBorderOverlay`'s 30 fps `TimelineView` + dynamic `NSColor` gradient with a GPU-composited static sRGB `LinearGradient` opacity pulse, and cleared `DoctorWindowController`'s `contentViewController` on close (`willCloseNotification` and `close()`) so `DoctorView`'s 1-second polling `.task` cancels immediately.
+
 ## [0.7.14] - 2026-12-21
 
 Performance release restoring Fast GUI responsiveness across the autonomous agent loop without sacrificing recovery or safety guarantees.

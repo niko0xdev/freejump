@@ -649,13 +649,18 @@ final class ChatWindowModel: ObservableObject {
         await claude.warmUp(session: session)
     }
 
-    func refreshPermissions() {
+    func refreshPermissions(forceWrite: Bool = false) {
         let latest = MacPermissionService.allStatuses()
-        permissionStatuses = latest
+        let changed = (latest != permissionStatuses)
+        if changed {
+            permissionStatuses = latest
+        }
         for item in latest where item.isGranted {
             requestedPermissions.remove(item.kind)
         }
-        writeReadinessSnapshot()
+        if changed || forceWrite {
+            writeReadinessSnapshot()
+        }
     }
 
     func writeReadinessSnapshot() {
@@ -668,7 +673,7 @@ final class ChatWindowModel: ObservableObject {
             }
         }
         let snapshot = ReadinessSnapshot(
-            version: "0.7.14",
+            version: "0.7.15",
             activeBackend: useFastGUIEngine ? "fast-gui" : selectedAgentKind.rawValue,
             permissionMode: defaultPermissionMode.rawValue,
             summonShortcut: SummonShortcutPreferences.shared.shortcut.displayString,

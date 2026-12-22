@@ -199,6 +199,7 @@ final class PermissionSetupWindowController: ObservableObject {
 @MainActor
 final class DoctorWindowController: ObservableObject {
     private var controller: NSWindowController?
+    private var closeObserver: NSObjectProtocol?
 
     func show(model: ChatWindowModel, permissionSetup: PermissionSetupWindowController) {
         let view = DoctorView(
@@ -217,6 +218,15 @@ final class DoctorWindowController: ObservableObject {
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.center()
+            closeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.controller?.window?.contentViewController = nil
+                }
+            }
             controller = NSWindowController(window: window)
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -225,7 +235,14 @@ final class DoctorWindowController: ObservableObject {
     }
 
     func close() {
+        controller?.window?.contentViewController = nil
         controller?.window?.orderOut(nil)
+    }
+
+    deinit {
+        if let closeObserver {
+            NotificationCenter.default.removeObserver(closeObserver)
+        }
     }
 }
 
