@@ -9,7 +9,7 @@ Host environment:
 - Agent CLIs verified:
   - Claude Code: `2.1.347 (Claude Code)` (`/opt/homebrew/bin/claude`)
   - Codex: `codex-cli 0.169.0` (`/opt/homebrew/bin/codex`)
-  - OpenCode: `opencode v2.4.1` (`/Users/niko/.bun/bin/opencode`)
+  - OpenCode: `opencode v2.4.1` (`~/.bun/bin/opencode`)
   - Pi (`@mariozechner/pi-coding-agent`): `0.73.1` (verified via temporary isolated npm install, then removed)
 
 ## Automated & Live Local Mac Verification Summary

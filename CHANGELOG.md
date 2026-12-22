@@ -46,7 +46,7 @@ Open-source launch polish release: refreshed `v0.7.12` launch kit and Retina soc
 
 ### Changed
 - **Minimalist-modern UI/UX overhaul (`Sources/FreeJumpApp/`)**: New Cool-Slate + Electric Indigo/Cyan design system (`FJTheme`, `FJMotion`), hairline `0.5pt` borders, zero drop shadows, compact auto-sizing composer (floating pill `46pt` → `36pt`), flat `FJTextFieldStyle`, hover/press micro-interactions, animated running-pill border, sliding Settings tabs, and a redesigned virtual agent cursor (Bezier pointer, motion ribbon, click ripple, phase-aware collaborator pill) with corner-bracket HUD highlights.
-- **Neutral Fast GUI provider placeholder (`RouterSettings`, `FastGUITests`)**: Replaced the hardcoded default placeholder URL/model (`https://api.zrouter.space/v1` / `claude-coding[1m]`) with neutral placeholders (`https://api.example.com/v1` / `claude-sonnet-4-5`).
+- **Neutral Fast GUI provider placeholder (`RouterSettings`, `FastGUITests`)**: Replaced the hardcoded legacy default placeholder URL/model with neutral placeholders (`https://api.example.com/v1` / `claude-sonnet-4-5`).
 - **Open-source launch kit & docs (`docs/LAUNCH_KIT.md`, `docs/assets/social-preview.png`, `README.md`, `SECURITY.md`, `.github/`)**: Refreshed the `2560×1280` social preview banner, rewrote launch copy for `v0.7.12` (covering `25` MCP tools, Chromium Tier-1/WebMCP, Gemini CLI, Homebrew Cask, `scripts/install.sh`, and `24/24` + `16/16` eval baseline), added a 30–60s demo storyboard, updated `SECURITY.md` with `v0.7.x` safeguards, updated bug report template, aligned `.github/workflows/release.yml` to version-only release titles, and recorded macOS `26.5.1` (`arm64`, Swift `6.3`) verification.
 
 ### Fixed
@@ -262,7 +262,7 @@ Reliability and UX patch for the Fast GUI (Direct) engine, live browser reading 
 
 ### Added
 - **Fast `AXWebArea` live window text extraction (`LiveMacGUIDriver.frontmostWindowText`)**: Enables Chrome/Electron web AX trees and reads visible page content via batched `AXUIElementCopyMultipleAttributeValues` (~25 ms) so Fast GUI reads real-time browser pages (e.g. BTC price in Google Chrome) even when Screen Recording permission is not granted. Password managers and `AXSecureTextField` remain strictly excluded.
-- **In-app Fast GUI API Key editor (`CustomFastGUIConfigStore` + `FastGUIProviderSheet`)**: Click **API Key…** on the **Fast GUI (Direct)** card in **Settings → Agents** to configure or update your zrouter/custom Base URL, API key (stored in macOS Keychain), model, protocol, and auth mode, or reset to auto-detect.
+- **In-app Fast GUI API Key editor (`CustomFastGUIConfigStore` + `FastGUIProviderSheet`)**: Click **API Key…** on the **Fast GUI (Direct)** card in **Settings → Agents** to configure or update your custom Base URL, API key (stored in macOS Keychain), model, protocol, and auth mode, or reset to auto-detect.
 - **`thinking_delta` live status forwarding**: Streams Anthropic thinking events into `TurnCoordinator` so the floating pill displays live status while extended-thinking models prepare their response.
 
 ### Fixed

@@ -23,6 +23,7 @@
   <a href="docs/PARALLEL_AGENTS.md">Parallel Agents</a> ·
   <a href="docs/MEMORY.md">Memory</a> ·
   <a href="docs/PERMISSIONS.md">Safety &amp; Permissions</a> ·
+  <a href="SPONSOR.md">Sponsor</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -74,7 +75,7 @@
    curl -fsSL https://raw.githubusercontent.com/niko0xdev/freejump/main/scripts/install.sh | sh
 
    # Or install via Homebrew Cask
-   brew install --cask Casks/freejump.rb
+   brew install --cask niko0xdev/tap/freejump
 
    # Or verify downloaded DMG checksum manually
    shasum -a 256 -c SHA256SUMS.txt
@@ -183,6 +184,12 @@ open -a dist/FreeJump.app --args -AppleLanguages "(vi)"
 - [docs/UPSTREAM.md](docs/UPSTREAM.md) — Attribution for [Freefall](https://github.com/walidboulanouar/freefall) (MIT)
 - [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - [docs/LAUNCH_KIT.md](docs/LAUNCH_KIT.md) — Ready-to-share public launch copy & checklist
+
+## Sponsor
+
+If FreeJump helps you, you can support its development with a crypto donation (ETH, BTC, SOL, BNB).
+
+[![Buy me a coffee – sponsor FreeJump](docs/donations/sponsor.png)](SPONSOR.md)
 
 ## Licence
 
