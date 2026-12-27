@@ -106,8 +106,8 @@ struct RoadmapV0710Tests {
         #expect((try? ChromiumLoopbackGuard.validateEndpoint(host: "evil.example.com", port: 9222)) == nil)
         #expect((try? ChromiumLoopbackGuard.validateEndpoint(host: "127.0.0.1", port: 22)) == nil)
 
-        // MacToolContract exposes 31 tools including Chromium, Vault, Web Search & Mobile tools.
-        #expect(MacToolName.allCases.count == 31)
+        // MacToolContract exposes 33 tools including Chromium, Vault, Web Search, Mobile, Menu & Verify tools.
+        #expect(MacToolName.allCases.count == 33)
         let call = try MacToolContractValidator.validate(toolName: "chromium_read", arguments: ["port": 9222])
         #expect(call.name == .chromiumRead)
         #expect(throws: MacToolContractError.invalidURL) {

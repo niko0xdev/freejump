@@ -55,6 +55,8 @@ public enum FastGUICommand: Equatable, Sendable {
     case webSearch(query: String, maxResults: Int)
     case mobileControl(platform: String, action: String, deviceID: String?, target: String?, x: Int?, y: Int?, x2: Int?, y2: Int?, text: String?)
     case handoff(reason: String, appName: String?)
+    case invokeMenu(windowRef: String, menuPath: [String])
+    case verifyState(windowRef: String, expectContains: String?)
     case wait(milliseconds: Int)
     case say(String)
     case done(String)
@@ -66,11 +68,11 @@ public enum FastGUICommand: Equatable, Sendable {
              .pressKey, .holdKey, .releaseKey, .scroll, .scrollWindow,
              .elementPress, .elementFocus, .elementType, .elementPaste, .elementScroll, .elementAction,
              .focusWindow, .setScopedValue, .pressWindowPoint, .pressScopedElement, .runAppleScript, .safariNavigate, .browserNavigate,
-             .vaultFill, .browserTabs, .browserAct, .mobileControl:
+             .vaultFill, .browserTabs, .browserAct, .mobileControl, .invokeMenu:
             return true
         case .inspect, .look, .note, .remember, .plan, .stepDone, .ask,
              .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .browserScrape, .indexRead, .webSearch, .recall,
-             .delegate, .handoff, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
+             .delegate, .handoff, .verifyState, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
              .wait, .say, .done:
             return false
         }
@@ -88,7 +90,7 @@ public enum FastGUICommand: Equatable, Sendable {
     public func continuesAutonomousLoop(isAXOnly: Bool) -> Bool {
         if isMutating { return true }
         switch self {
-        case .wait, .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .browserScrape, .indexRead, .webSearch, .recall, .delegate, .handoff:
+        case .wait, .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .browserScrape, .indexRead, .webSearch, .recall, .delegate, .handoff, .verifyState:
             return true
         case .look, .inspect:
             return !isAXOnly
@@ -741,6 +743,17 @@ public struct FastGUICommandParser: Sendable {
             guard !reason.isEmpty else { return nil }
             let appName = strings.count >= 2 ? strings[1] : nil
             return .handoff(reason: reason, appName: appName)
+
+        case "invoke_menu":
+            let strings = parseQuotedStrings(rest)
+            guard strings.count >= 3 else { return nil }
+            return .invokeMenu(windowRef: strings[0], menuPath: Array(strings.dropFirst().prefix(4)))
+
+        case "verify_state":
+            let strings = parseQuotedStrings(rest)
+            guard let ref = strings.first, !ref.isEmpty else { return nil }
+            let expectContains = strings.count >= 2 ? strings[1] : nil
+            return .verifyState(windowRef: ref, expectContains: expectContains)
 
         case "wait", "sleep":
             let nums = parseNumbers(rest)

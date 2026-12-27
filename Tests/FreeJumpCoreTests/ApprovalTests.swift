@@ -6,7 +6,7 @@ import Testing
 struct ApprovalTests {
     @Test("Deny, mismatch, duplicate confirm, and timeout perform zero actions")
     func approvalGuards() async throws {
-        let gate = ApprovalGate(timeoutSeconds: 0.15)
+        let gate = ApprovalGate(timeoutSeconds: 2.0)
         let call = ValidatedMacToolCall.press(elementRef: "el_abcd1234efgh")
 
         // Deny
@@ -21,8 +21,9 @@ struct ApprovalTests {
         #expect(!duplicate)
         if case .denied = await denyTask.value {} else { Issue.record("Expected denied") }
 
-        // Timeout
-        let timeoutDecision = await gate.requestApproval(generation: 1, call: call, appName: "Fixture", windowTitle: "Main", operationLabel: "Press")
+        // Timeout (dedicated short-timeout gate so loaded CI runners never flake other checks)
+        let timeoutGate = ApprovalGate(timeoutSeconds: 0.15)
+        let timeoutDecision = await timeoutGate.requestApproval(generation: 1, call: call, appName: "Fixture", windowTitle: "Main", operationLabel: "Press")
         #expect(timeoutDecision == .timedOut)
 
         // Argument mismatch

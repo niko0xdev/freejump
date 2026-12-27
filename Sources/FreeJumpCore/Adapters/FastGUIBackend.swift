@@ -2017,6 +2017,26 @@ public actor FastGUIBackend: AgentBackend {
                 waitMS: 0,
                 isError: !resumed
             )
+
+        case .invokeMenu(let ref, let menuPath):
+            return await runTool(
+                name: "invoke_menu",
+                args: ["window_ref": ref, "menu_path": menuPath],
+                summary: "invoke_menu \(menuPath.joined(separator: " → "))",
+                secret: secret,
+                waitMS: 200
+            )
+
+        case .verifyState(let ref, let expectContains):
+            var args: [String: Any] = ["window_ref": ref]
+            if let expectContains { args["expect_contains"] = expectContains }
+            return await runTool(
+                name: "verify_state",
+                args: args,
+                summary: "verify_state \(ref)",
+                secret: secret,
+                waitMS: 0
+            )
         }
     }
 
@@ -2131,7 +2151,7 @@ public actor FastGUIBackend: AgentBackend {
             case .move, .elementFocus: maxMS = max(maxMS, 150)
             case .wait, .say, .done, .ask, .plan, .stepDone, .listWindows, .readWindow, .lookWindow, .setScopedValue, .pressWindowPoint, .pressScopedElement, .safariRead, .browserRead, .recall,
                  .inspect, .look, .note, .remember, .holdKey, .releaseKey, .delegate,
-                 .vaultFill, .browserTabs, .browserAct, .browserScrape, .indexRead, .webSearch, .mobileControl, .handoff,
+                 .vaultFill, .browserTabs, .browserAct, .browserScrape, .indexRead, .webSearch, .mobileControl, .handoff, .invokeMenu, .verifyState,
                  .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings: break
             }
         }

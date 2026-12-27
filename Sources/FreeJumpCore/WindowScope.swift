@@ -226,6 +226,7 @@ public final class WindowScopeManager: @unchecked Sendable {
     }
 
     private var latestSnapshots: [String: SnapshotRecord] = [:]
+    private var previousNodeSignatures: [String: (snapshotID: String, signatures: Set<String>)] = [:]
     private var refToSnapshot: [String: String] = [:]
 
     public convenience init(
@@ -527,6 +528,90 @@ public final class WindowScopeManager: @unchecked Sendable {
             title: entry.info.title,
             nodes: nodes,
             truncated: raw.truncated || raw.nodes.count > limits.maxNodes
+        )
+    }
+
+    public struct FilteredWindowRead: Equatable, Sendable {
+        public let snapshot: WindowSnapshot
+        public let sinceSnapshotID: String?
+        public let unchanged: Bool
+        public let addedCount: Int
+        public let removedCount: Int
+        public let totalNodes: Int
+    }
+
+    private static func nodeSignature(_ node: AXSnapshotNode) -> String {
+        "\(node.role)|\(node.label)|\(node.value ?? "")|\(node.isEnabled)|\(node.isSettable)|\(node.depth)"
+    }
+
+    /// Reads a scoped window with optional case-insensitive `query` filtering
+    /// and optional `changesOnly` incremental diff against the previous snapshot for that window.
+    public func readWindowFiltered(
+        windowRef: String,
+        query: String? = nil,
+        changesOnly: Bool = false
+    ) throws -> FilteredWindowRead {
+        let prevEntry: (snapshotID: String, signatures: Set<String>)? = {
+            lock.lock(); defer { lock.unlock() }
+            return previousNodeSignatures[windowRef]
+        }()
+
+        let full = try readWindow(windowRef: windowRef)
+        let currentSignatures = Set(full.nodes.map(Self.nodeSignature))
+
+        lock.lock()
+        previousNodeSignatures[windowRef] = (snapshotID: full.snapshotID, signatures: currentSignatures)
+        lock.unlock()
+
+        let normalizedQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let queryFiltered: [AXSnapshotNode]
+        if let q = normalizedQuery, !q.isEmpty {
+            queryFiltered = full.nodes.filter { node in
+                node.role.lowercased().contains(q)
+                    || node.label.lowercased().contains(q)
+                    || (node.value?.lowercased().contains(q) ?? false)
+            }
+        } else {
+            queryFiltered = full.nodes
+        }
+
+        if changesOnly, let prev = prevEntry {
+            let addedOrChanged = queryFiltered.filter { !prev.signatures.contains(Self.nodeSignature($0)) }
+            let removedCount = prev.signatures.subtracting(currentSignatures).count
+            let isUnchanged = addedOrChanged.isEmpty && removedCount == 0
+            let diffSnap = WindowSnapshot(
+                snapshotID: full.snapshotID,
+                windowRef: full.windowRef,
+                appName: full.appName,
+                title: full.title,
+                nodes: addedOrChanged,
+                truncated: full.truncated
+            )
+            return FilteredWindowRead(
+                snapshot: diffSnap,
+                sinceSnapshotID: prev.snapshotID,
+                unchanged: isUnchanged,
+                addedCount: addedOrChanged.count,
+                removedCount: removedCount,
+                totalNodes: full.nodes.count
+            )
+        }
+
+        let outSnap = WindowSnapshot(
+            snapshotID: full.snapshotID,
+            windowRef: full.windowRef,
+            appName: full.appName,
+            title: full.title,
+            nodes: queryFiltered,
+            truncated: full.truncated
+        )
+        return FilteredWindowRead(
+            snapshot: outSnap,
+            sinceSnapshotID: prevEntry?.snapshotID,
+            unchanged: false,
+            addedCount: queryFiltered.count,
+            removedCount: 0,
+            totalNodes: full.nodes.count
         )
     }
 

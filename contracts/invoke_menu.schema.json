@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "invoke_menu",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["window_ref", "menu_path"],
+  "properties": {
+    "window_ref": {
+      "type": "string",
+      "pattern": "^win_[a-zA-Z0-9_-]{8,64}$",
+      "maxLength": 72
+    },
+    "menu_path": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 4,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      }
+    }
+  }
+}

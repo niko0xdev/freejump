@@ -80,6 +80,18 @@ private final class GenBox: @unchecked Sendable {
     var value: UInt64 = 1
 }
 
+private struct PresenceFakeWebSearchDriver: WebSearchDriver {
+    func search(query: String, maxResults: Int) async -> Result<String, WebSearchError> {
+        .success("fake search result for \(query)")
+    }
+}
+
+private struct PresenceFakeMobileDriver: MobileDeviceDriver {
+    func execute(_ request: MobileDeviceRequest) async -> Result<String, MobileControlError> {
+        .success("fake mobile ok")
+    }
+}
+
 @Suite("VerifiedActionExecutor, TurnCoordinator, and FastGUI presence")
 struct VerifiedActionPresenceTests {
     private func makeIsolatedMemory() -> (SharedMemoryStore, InMemoryMemoryPreferences) {
@@ -114,7 +126,9 @@ struct VerifiedActionPresenceTests {
             backendProvider: { .claudeCode },
             memoryStore: memStore,
             memoryPreferences: memPrefs,
-            apiTierDriver: apiFake
+            apiTierDriver: apiFake,
+            webSearchDriver: PresenceFakeWebSearchDriver(),
+            mobileDriver: PresenceFakeMobileDriver()
         )
 
         let sentinel = "SUPER_SECRET_SENTINEL_98765"
@@ -157,6 +171,8 @@ struct VerifiedActionPresenceTests {
             (.chromiumScrape, { ["mode": "records"] }, []),
             (.webSearch, { ["query": "swift"] }, []),
             (.mobileControl, { ["platform": "android", "action": "list_devices"] }, []),
+            (.invokeMenu, { ["window_ref": winRef, "menu_path": ["File", "Save"]] }, []),
+            (.verifyState, { ["window_ref": winRef, "expect_contains": "Save"] }, []),
         ]
 
         // Ensure table covers EVERY case in MacToolName.

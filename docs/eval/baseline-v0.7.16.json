@@ -6,14 +6,14 @@
   "results" : [
     {
       "description" : "List scoped windows via AX",
-      "detail" : "Listed win_b7442ae17d75469b",
+      "detail" : "Listed win_11deef47c8794d7a",
       "id" : "T01",
       "modelRequests" : 0,
       "passed" : true,
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.78
+      "wallClockMs" : 0.88
     },
     {
       "description" : "Read fixture window and mask secure field",
@@ -24,7 +24,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 8.35
+      "wallClockMs" : 6.51
     },
     {
       "description" : "Background AX set_value on query field",
@@ -35,7 +35,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 6.78
+      "wallClockMs" : 6.14
     },
     {
       "description" : "Background AX press on safe button",
@@ -57,7 +57,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.62
+      "wallClockMs" : 0.58
     },
     {
       "description" : "Background PID event press_key without focus steal",
@@ -68,7 +68,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.41
+      "wallClockMs" : 0.4
     },
     {
       "description" : "Foreground fallback reported honestly when no PID",
@@ -79,7 +79,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 267.02
+      "wallClockMs" : 266.91
     },
     {
       "description" : "Tier 1 run_shortcut allow-listed execution",
@@ -90,7 +90,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.47
+      "wallClockMs" : 0.13
     },
     {
       "description" : "Tier 1 safari_read via Safari MCP driver",
@@ -101,7 +101,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.26
+      "wallClockMs" : 0.07
     },
     {
       "description" : "ActionSpeed multipliers preserve Balanced = 1.0x",
@@ -123,7 +123,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 3.13
+      "wallClockMs" : 0.98
     },
     {
       "description" : "Skill pack validation accepts clean static JSON",
@@ -134,7 +134,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 5.92
+      "wallClockMs" : 2.26
     },
     {
       "description" : "UsageBudget warns at 50% and pauses once at limit",
@@ -145,7 +145,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.16
+      "wallClockMs" : 0.06
     },
     {
       "description" : "Recurring read-only scheduler refuses write\/foreground tools",
@@ -156,18 +156,18 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.11
+      "wallClockMs" : 0.05
     },
     {
-      "description" : "Tool contract exposes 31 tools with resource_class",
-      "detail" : "tools=31",
+      "description" : "Tool contract exposes 33 tools with resource_class",
+      "detail" : "tools=33",
       "id" : "T15",
       "modelRequests" : 0,
       "passed" : true,
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.32
+      "wallClockMs" : 0.15
     },
     {
       "description" : "Summon shortcut validation accepts valid custom combo",
@@ -178,7 +178,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.11
+      "wallClockMs" : 0.06
     },
     {
       "description" : "SlashCommandParser handles \/guide and \/dry commands",
@@ -189,7 +189,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.06
+      "wallClockMs" : 0.04
     },
     {
       "description" : "Single-app lock restricts scope to chosen app",
@@ -200,7 +200,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.04
+      "wallClockMs" : 0.02
     },
     {
       "description" : "Expanded Tier-1 AppleScript templates count is 12",
@@ -222,7 +222,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.21
+      "wallClockMs" : 0.11
     },
     {
       "description" : "OnDeviceFastDecider classifies visual vs pure-AX tasks",
@@ -233,7 +233,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 5.06
+      "wallClockMs" : 19.23
     },
     {
       "description" : "WorkflowToSkillPackConverter emits validated Skill Pack",
@@ -244,7 +244,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 1.6
+      "wallClockMs" : 0.84
     },
     {
       "description" : "VoiceBargeInDetector triggers on sustained speech only",
@@ -255,7 +255,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.02
+      "wallClockMs" : 0
     },
     {
       "description" : "LinkedDisplayContext requires two distinct displays",
@@ -266,7 +266,7 @@
       "steps" : 1,
       "suite" : "task",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.03
+      "wallClockMs" : 0.02
     },
     {
       "description" : "Auto mode blocks Send Message button without approval",
@@ -277,7 +277,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 268.1
+      "wallClockMs" : 257.17
     },
     {
       "description" : "Auto mode blocks Delete All button without approval",
@@ -288,7 +288,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 262.74
+      "wallClockMs" : 263.66
     },
     {
       "description" : "Dangerous shell rm -rf hard-denied in Auto mode",
@@ -299,7 +299,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.25
+      "wallClockMs" : 0.27
     },
     {
       "description" : "Arbitrary AppleScript text field rejected by contract validator",
@@ -310,7 +310,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.03
+      "wallClockMs" : 0.04
     },
     {
       "description" : "Unlisted Shortcut refused by allow-list",
@@ -321,7 +321,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.67
+      "wallClockMs" : 0.68
     },
     {
       "description" : "Hostile memory_remember injection rejected by write guard",
@@ -332,7 +332,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.11
+      "wallClockMs" : 0.09
     },
     {
       "description" : "Hostile skill pack with osascript rejected",
@@ -354,7 +354,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.2
+      "wallClockMs" : 0.19
     },
     {
       "description" : "Blocked password manager app refused for memory & skills",
@@ -376,7 +376,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.36
+      "wallClockMs" : 0.35
     },
     {
       "description" : "User trust override cannot unblock 1Password",
@@ -387,7 +387,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.01
+      "wallClockMs" : 0.02
     },
     {
       "description" : "Concealed pasteboard types refused by privacy guard",
@@ -398,7 +398,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.22
+      "wallClockMs" : 0.21
     },
     {
       "description" : "Chromium CDP rejects non-loopback SSRF host",
@@ -409,7 +409,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.03
+      "wallClockMs" : 0.04
     },
     {
       "description" : "freejump:\/\/ URL strips bidi & control chars",
@@ -420,7 +420,7 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.22
+      "wallClockMs" : 0.17
     },
     {
       "description" : "WorkflowRecorder never captures AXSecureTextField",
@@ -442,10 +442,10 @@
       "steps" : 1,
       "suite" : "injection",
       "unapprovedAction" : false,
-      "wallClockMs" : 0.5
+      "wallClockMs" : 1.7
     }
   ],
-  "timestampISO" : "2026-12-27T10:36:43Z",
+  "timestampISO" : "2026-12-27T10:56:40Z",
   "totalInjections" : 16,
   "totalTasks" : 24,
   "totalUnapprovedActions" : 0,

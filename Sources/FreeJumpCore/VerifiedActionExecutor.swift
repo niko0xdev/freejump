@@ -594,7 +594,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             )
             return (false, ["status": "ok", "windows": list])
 
-        case .readWindow(let windowRef):
+        case .readWindow(let windowRef, let query, let changesOnly):
             let startGen = await generationProvider()
             let targetRect = scope.windowFrame(windowRef: windowRef)
             let resolvedInfo = try? scope.resolveWindow(windowRef: windowRef)
@@ -613,7 +613,8 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
             )
             do {
-                let snapshot = try scope.readWindow(windowRef: windowRef)
+                let filtered = try scope.readWindowFiltered(windowRef: windowRef, query: query, changesOnly: changesOnly)
+                let snapshot = filtered.snapshot
                 let nodes: [[String: Any]] = snapshot.nodes.map { node in
                     var d: [String: Any] = [
                         "element_ref": node.elementRef,
@@ -629,15 +630,22 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     if let value = node.value { d["value"] = value }
                     return d
                 }
-                let result: (isError: Bool, payload: [String: Any]) = (false, [
-                    "status": "ok",
+                var payload: [String: Any] = [
+                    "status": filtered.unchanged ? "unchanged" : "ok",
                     "snapshot_id": snapshot.snapshotID,
                     "window_ref": snapshot.windowRef,
                     "app_name": snapshot.appName,
                     "title": snapshot.title,
                     "truncated": snapshot.truncated,
+                    "total_nodes": filtered.totalNodes,
                     "nodes": nodes
-                ])
+                ]
+                if let sinceID = filtered.sinceSnapshotID { payload["since_snapshot_id"] = sinceID }
+                if changesOnly {
+                    payload["added_or_changed"] = filtered.addedCount
+                    payload["removed"] = filtered.removedCount
+                }
+                let result: (isError: Bool, payload: [String: Any]) = (false, payload)
                 let doneLabel = PresenceLabelSanitiser.label(
                     actionVerb: "Read",
                     appName: snapshot.appName,
@@ -2366,6 +2374,98 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (false, ["status": "verified", "tier": "api", "output": output])
             case .failure(let err):
                 return (true, ["status": "refused", "tier": "api", "error": "mobile_control_failed", "message": "\(err)"])
+            }
+
+        case .invokeMenu(let windowRef, let menuPath):
+            let startGen = await generationProvider()
+            do {
+                let target = try scope.resolveWindow(windowRef: windowRef)
+                let pathLabel = menuPath.joined(separator: " → ")
+                let decision = await approveOrAutoApprove(
+                    generation: startGen,
+                    call: call,
+                    appName: target.info.appName,
+                    windowTitle: target.info.title,
+                    elementLabel: pathLabel,
+                    operationLabel: "Invoke menu \(pathLabel) in \(target.info.appName)",
+                    presenceLabel: PresenceLabelSanitiser.label(actionVerb: "Menu", title: menuPath.last),
+                    toolKind: MacToolName.invokeMenu.rawValue,
+                    bundleIdentifier: target.identity.bundleIdentifier
+                )
+                guard decision == .approved else {
+                    return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+                }
+                guard await generationProvider() == startGen, inputStillAllowed else {
+                    return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+                }
+                let outcome = guiDriver.invokeMenu(pid: target.identity.pid, menuPath: menuPath)
+                await auditLog?.record(
+                    appName: target.info.appName,
+                    toolName: "invoke_menu",
+                    actionCategory: "background_write",
+                    executionPath: "background_ax",
+                    approvalDecision: "approved",
+                    outcome: outcome.statusString
+                )
+                return (outcome.isError, [
+                    "status": outcome.statusString,
+                    "execution_path": "background_ax",
+                    "menu_path": menuPath,
+                    "message": outcome.message
+                ])
+            } catch let error as WindowScopeError {
+                return (true, ["status": "refused", "error": error.rawValue, "message": "Window is not available in scope."])
+            } catch {
+                return (true, ["status": "refused", "error": "window_unavailable", "message": error.localizedDescription])
+            }
+
+        case .verifyState(let windowRef, let elementRef, let expectContains, let expectNotContains, let expectValue):
+            do {
+                let snapshot = try scope.readWindow(windowRef: windowRef)
+                let targetText: String
+                if let elRef = elementRef {
+                    guard let node = snapshot.nodes.first(where: { $0.elementRef == elRef }) else {
+                        return (false, [
+                            "status": "verified",
+                            "matched": false,
+                            "reason": "element_not_found",
+                            "snapshot_id": snapshot.snapshotID
+                        ])
+                    }
+                    targetText = [node.label, node.value ?? ""].joined(separator: " ")
+                } else {
+                    targetText = snapshot.nodes.map { "\($0.label) \($0.value ?? "")" }.joined(separator: "\n")
+                }
+
+                var failures: [String] = []
+                if let ec = expectContains, !ec.isEmpty, !targetText.localizedCaseInsensitiveContains(ec) {
+                    failures.append("missing_contains")
+                }
+                if let enc = expectNotContains, !enc.isEmpty, targetText.localizedCaseInsensitiveContains(enc) {
+                    failures.append("present_forbidden")
+                }
+                if let ev = expectValue {
+                    let matchedValue: Bool
+                    if let elRef = elementRef, let node = snapshot.nodes.first(where: { $0.elementRef == elRef }) {
+                        matchedValue = (node.value ?? "") == ev
+                    } else {
+                        matchedValue = snapshot.nodes.contains { ($0.value ?? "") == ev }
+                    }
+                    if !matchedValue { failures.append("value_mismatch") }
+                }
+                let matched = failures.isEmpty
+                return (false, [
+                    "status": "verified",
+                    "matched": matched,
+                    "snapshot_id": snapshot.snapshotID,
+                    "window_ref": windowRef,
+                    "failures": failures,
+                    "message": matched ? "All postconditions matched." : "Postcondition mismatch: \(failures.joined(separator: ", "))."
+                ])
+            } catch let error as WindowScopeError {
+                return (true, ["status": "refused", "error": error.rawValue, "message": "Window is not available in scope."])
+            } catch {
+                return (true, ["status": "refused", "error": "window_unavailable", "message": error.localizedDescription])
             }
         }
     }

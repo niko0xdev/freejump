@@ -252,6 +252,20 @@ public enum IrreversibleActionClassifier {
                 category: .accountOrSecurity,
                 reason: "Filling vault secret field '\(field)' always requires your explicit approval."
             )
+        case .invokeMenu(_, let menuPath):
+            let joined = menuPath.joined(separator: " → ")
+            let lowered = joined.lowercased()
+            let destructiveMenuTokens = [
+                "quit", "delete", "empty trash", "erase", "log out", "sign out",
+                "shut down", "restart", "reset", "force quit", "close all",
+                "xoá", "xóa", "thoát", "đăng xuất"
+            ]
+            if destructiveMenuTokens.contains(where: { lowered.contains($0) }) {
+                return IrreversibleActionClassification(
+                    category: .delete,
+                    reason: "Menu action '\(joined)' may quit, delete, or alter session state."
+                )
+            }
         case .memoryRemember(let scope, _, _, _):
             if scope == "global" {
                 return IrreversibleActionClassification(

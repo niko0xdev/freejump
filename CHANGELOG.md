@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.7.16] - 2026-12-27
 
-Major AutoCua-parity feature release implemented natively in pure Swift (zero Python/Rust/Electron dependencies, keeping FreeJump's lightweight footprint and strict approval/Keychain/privacy invariants). Expands FreeJump to `31` validated MCP tools.
+Major AutoCua-parity feature release implemented natively in pure Swift (zero Python/Rust/Electron dependencies, keeping FreeJump's lightweight footprint and strict approval/Keychain/privacy invariants). Expands FreeJump to `33` validated MCP tools.
 
 ### Added
 - **20×20 window occlusion filtering, Apple Vision OCR fusion & Set-of-Mark annotation (`WindowOcclusionFilter`, `VisionElementFusion`, `SetOfMarkAnnotator`)**: Filters hidden Accessibility elements via a 400-point z-order grid, fuses on-device OCR labels (`AXOCRText`) for canvas/Electron apps with secret redaction, renders crisp `#N` magenta-with-black-rim labels AFTER 1080p downscale, and encodes high-clarity JPEG (`0.85`).
@@ -19,6 +19,7 @@ Major AutoCua-parity feature release implemented natively in pure Swift (zero Py
 - **Resumable Saved Chats & redacted audit export (`ChatSessionStore`)**: `0600` redacted local session storage with Resume and versioned JSON export.
 - **Opt-in Telegram Remote Control (`TelegramRemoteBridge`)**: Keychain-only bot token, cryptographic 6-digit one-time pairing, fail-closed owner-only authorization, busy rejection, `/status`/`/stop`/`/unpair`, 2s throttled redacted replies, and visible `"Sent via: Telegram"` pill badge.
 - **Domain-matched app skills & new slash commands (`AppSkills`, `AppSkillPacks`, `SlashCommands`)**: Added longest-suffix `matchDomain(hostOrURL:)` with built-in `google_sheets`, `github`, `gmail_web`, and `notion_web` skills, plus `/fast`, `/quality`, `/export`, `/chats`, `/vault`.
+- **Cua-driver parity background tools (`WindowScope`, `MacGUIExecutor`, `VerifiedActionExecutor`)**: Extended `read_window` with `query` filtering and `changes_only` incremental diffs, added `invoke_menu` (`background_write`, destructive paths gated by `IrreversibleActionClassifier`), and added `verify_state` (`background_read` postcondition verification). Fixed `ApprovalTests` CI timeout flake and made `VerifiedActionPresenceTests` hermetic.
 
 ## [0.7.15] - 2026-12-22
 

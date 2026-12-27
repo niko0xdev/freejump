@@ -542,7 +542,7 @@ final class ChatWindowModel: ObservableObject {
                 await MainActor.run { self?.busy ?? false }
             },
             onTask: { [weak self] prompt, _ in
-                await MainActor.run {
+                Task { @MainActor in
                     guard let self else { return }
                     self.activeRemoteSource = "Telegram"
                     self.draft = prompt
@@ -550,7 +550,9 @@ final class ChatWindowModel: ObservableObject {
                 }
             },
             onStop: { [weak self] in
-                await MainActor.run { self?.stop() }
+                Task { @MainActor in
+                    self?.stop()
+                }
             }
         )
         await TelegramRemoteBridge.shared.startPollingIfConfigured()

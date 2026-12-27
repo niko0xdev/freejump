@@ -39,7 +39,9 @@ struct MacToolContractTests {
         #expect(try MacToolContractValidator.validate(toolName: "chromium_scrape", arguments: ["mode": "records", "offset": 0]) == .chromiumScrape(mode: "records", offset: 0, maxChars: 6000, port: 9222, host: "127.0.0.1"))
         #expect(try MacToolContractValidator.validate(toolName: "web_search", arguments: ["query": "swift testing", "max_results": 5]) == .webSearch(query: "swift testing", maxResults: 5))
         #expect(try MacToolContractValidator.validate(toolName: "mobile_control", arguments: ["platform": "android", "action": "list_devices"]) == .mobileControl(platform: "android", action: "list_devices", deviceID: nil, target: nil, x: nil, y: nil, x2: nil, y2: nil, text: nil))
-        #expect(MacToolName.allCases.count == 31)
+        #expect(try MacToolContractValidator.validate(toolName: "invoke_menu", arguments: ["window_ref": "win_abcd1234efgh", "menu_path": ["File", "Save"]]) == .invokeMenu(windowRef: "win_abcd1234efgh", menuPath: ["File", "Save"]))
+        #expect(try MacToolContractValidator.validate(toolName: "verify_state", arguments: ["window_ref": "win_abcd1234efgh", "expect_contains": "Saved"]) == .verifyState(windowRef: "win_abcd1234efgh", elementRef: nil, expectContains: "Saved", expectNotContains: nil, expectValue: nil))
+        #expect(MacToolName.allCases.count == 33)
 
         let expectedClasses: [MacToolName: ToolResourceClass] = [
             .memoryRecall: .compute,
@@ -53,6 +55,7 @@ struct MacToolContractTests {
             .safariRead: .backgroundRead,
             .chromiumRead: .backgroundRead,
             .chromiumScrape: .backgroundRead,
+            .verifyState: .backgroundRead,
             .press: .backgroundWrite,
             .setValue: .backgroundWrite,
             .runAppleScript: .backgroundWrite,
@@ -62,6 +65,7 @@ struct MacToolContractTests {
             .chromiumTabs: .backgroundWrite,
             .chromiumAct: .backgroundWrite,
             .mobileControl: .backgroundWrite,
+            .invokeMenu: .backgroundWrite,
             .focusWindow: .foreground,
             .openApp: .foreground,
             .openURL: .foreground,
@@ -79,7 +83,7 @@ struct MacToolContractTests {
             #expect(tool.resourceClass == cls)
         }
         let defs = MacToolContractValidator.toolDefinitions()
-        #expect(defs.count == 31)
+        #expect(defs.count == 33)
         #expect(defs.allSatisfy { ($0["resource_class"] as? String)?.isEmpty == false })
     }
 

@@ -39,6 +39,8 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
     case chromiumScrape = "chromium_scrape"
     case webSearch = "web_search"
     case mobileControl = "mobile_control"
+    case invokeMenu = "invoke_menu"
+    case verifyState = "verify_state"
 
     /// Compile-time exhaustive resource classification for the scheduler and ResourceBroker.
     /// - `compute`: no screen or window required.
@@ -49,9 +51,9 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
         switch self {
         case .memoryRecall, .memoryRemember, .spawnSubtask, .runShortcut, .webSearch:
             return .compute
-        case .listScopedWindows, .readWindow, .captureScreen, .safariRead, .chromiumRead, .chromiumScrape:
+        case .listScopedWindows, .readWindow, .captureScreen, .safariRead, .chromiumRead, .chromiumScrape, .verifyState:
             return .backgroundRead
-        case .press, .setValue, .runAppleScript, .safariNavigate, .chromiumNavigate, .chromiumWebMCP, .chromiumTabs, .chromiumAct, .mobileControl:
+        case .press, .setValue, .runAppleScript, .safariNavigate, .chromiumNavigate, .chromiumWebMCP, .chromiumTabs, .chromiumAct, .mobileControl, .invokeMenu:
             return .backgroundWrite
         case .focusWindow, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse, .vaultFill:
             return .foreground
@@ -60,9 +62,9 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
 
     public var isMutating: Bool {
         switch self {
-        case .listScopedWindows, .readWindow, .captureScreen, .memoryRecall, .spawnSubtask, .safariRead, .chromiumRead, .chromiumScrape, .webSearch:
+        case .listScopedWindows, .readWindow, .captureScreen, .memoryRecall, .spawnSubtask, .safariRead, .chromiumRead, .chromiumScrape, .webSearch, .verifyState:
             return false
-        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse, .memoryRemember, .runShortcut, .runAppleScript, .safariNavigate, .chromiumNavigate, .chromiumWebMCP, .vaultFill, .chromiumTabs, .chromiumAct, .mobileControl:
+        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse, .memoryRemember, .runShortcut, .runAppleScript, .safariNavigate, .chromiumNavigate, .chromiumWebMCP, .vaultFill, .chromiumTabs, .chromiumAct, .mobileControl, .invokeMenu:
             return true
         }
     }
@@ -76,7 +78,22 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
                 "properties": [:],
                 "required": []
             ]
-        case .readWindow, .focusWindow:
+        case .readWindow:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "window_ref": [
+                        "type": "string",
+                        "pattern": "^win_[a-zA-Z0-9_-]{8,64}$",
+                        "maxLength": 72
+                    ],
+                    "query": ["type": "string", "maxLength": 120],
+                    "changes_only": ["type": "boolean"]
+                ],
+                "required": ["window_ref"]
+            ]
+        case .focusWindow:
             return [
                 "type": "object",
                 "additionalProperties": false,
@@ -507,6 +524,46 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
                 ],
                 "required": ["platform", "action"]
             ]
+        case .invokeMenu:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "window_ref": [
+                        "type": "string",
+                        "pattern": "^win_[a-zA-Z0-9_-]{8,64}$",
+                        "maxLength": 72
+                    ],
+                    "menu_path": [
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 4,
+                        "items": ["type": "string", "minLength": 1, "maxLength": 80]
+                    ]
+                ],
+                "required": ["window_ref", "menu_path"]
+            ]
+        case .verifyState:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "window_ref": [
+                        "type": "string",
+                        "pattern": "^win_[a-zA-Z0-9_-]{8,64}$",
+                        "maxLength": 72
+                    ],
+                    "element_ref": [
+                        "type": "string",
+                        "pattern": "^el_[a-zA-Z0-9_-]{8,64}$",
+                        "maxLength": 72
+                    ],
+                    "expect_contains": ["type": "string", "maxLength": 200],
+                    "expect_not_contains": ["type": "string", "maxLength": 200],
+                    "expect_value": ["type": "string", "maxLength": 500]
+                ],
+                "required": ["window_ref"]
+            ]
         }
     }
 
@@ -574,13 +631,17 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
             return "Search the web over HTTPS (configured Keychain API provider or zero-key DuckDuckGo Lite + Wikipedia fallback)."
         case .mobileControl:
             return "Inspect or control a local iOS Simulator (xcrun simctl / WDA) or Android device (adb) using strict argument arrays."
+        case .invokeMenu:
+            return "Invoke a native macOS menu bar item (e.g. [\"File\", \"Save\"]) on a scoped window in the background via Accessibility."
+        case .verifyState:
+            return "Verify postconditions (expect_contains, expect_not_contains, expect_value) against a fresh background AX read of a scoped window."
         }
     }
 }
 
 public enum ValidatedMacToolCall: Equatable, Sendable {
     case listScopedWindows
-    case readWindow(windowRef: String)
+    case readWindow(windowRef: String, query: String? = nil, changesOnly: Bool = false)
     case focusWindow(windowRef: String)
     case press(elementRef: String)
     case setValue(elementRef: String, text: String, insertAtSelection: Bool = false)
@@ -610,6 +671,8 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
     case chromiumScrape(mode: String, offset: Int, maxChars: Int, port: Int, host: String)
     case webSearch(query: String, maxResults: Int)
     case mobileControl(platform: String, action: String, deviceID: String?, target: String?, x: Int?, y: Int?, x2: Int?, y2: Int?, text: String?)
+    case invokeMenu(windowRef: String, menuPath: [String])
+    case verifyState(windowRef: String, elementRef: String?, expectContains: String?, expectNotContains: String?, expectValue: String?)
 
     public var name: MacToolName {
         switch self {
@@ -644,6 +707,8 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .chromiumScrape: return .chromiumScrape
         case .webSearch: return .webSearch
         case .mobileControl: return .mobileControl
+        case .invokeMenu: return .invokeMenu
+        case .verifyState: return .verifyState
         }
     }
 
@@ -652,7 +717,7 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
     public var canonicalArgumentsDigest: String {
         switch self {
         case .listScopedWindows: return "{}"
-        case .readWindow(let ref): return "window_ref=\(ref)"
+        case .readWindow(let ref, let query, let changesOnly): return "window_ref=\(ref)|q=\(query ?? "")|diff=\(changesOnly)"
         case .focusWindow(let ref): return "window_ref=\(ref)"
         case .press(let ref): return "element_ref=\(ref)"
         case .setValue(let ref, let text, let insert): return "element_ref=\(ref)|insert_at_selection=\(insert)|text=\(text)"
@@ -682,6 +747,8 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .chromiumScrape(let mode, let offset, let maxChars, let port, let host): return "chromium_scrape=\(host):\(port)|\(mode)|\(offset)|\(maxChars)"
         case .webSearch(let query, let maxResults): return "web_search=\(query)|max=\(maxResults)"
         case .mobileControl(let platform, let action, let deviceID, let target, let x, let y, let x2, let y2, let text): return "mobile=\(platform)|\(action)|dev=\(deviceID ?? "")|target=\(target ?? "")|\(x ?? -1),\(y ?? -1)->\(x2 ?? -1),\(y2 ?? -1)|len=\(text?.count ?? 0)"
+        case .invokeMenu(let ref, let path): return "invoke_menu=\(ref)|\(path.joined(separator: ">"))"
+        case .verifyState(let ref, let elRef, let contains, let notContains, let value): return "verify=\(ref)|el=\(elRef ?? "")|c=\(contains ?? "")|nc=\(notContains ?? "")|v=\(value ?? "")"
         }
     }
 }
@@ -792,7 +859,33 @@ public enum MacToolContractValidator {
             }
             return .listScopedWindows
 
-        case .readWindow, .focusWindow:
+        case .readWindow:
+            let allowed = Set(["window_ref", "query", "changes_only"])
+            if !Set(arguments.keys).isSubset(of: allowed) {
+                throw MacToolContractError.unexpectedField
+            }
+            guard let ref = arguments["window_ref"] as? String else {
+                throw MacToolContractError.missingRequiredField
+            }
+            try validateRef(ref, prefix: "win_")
+            var query: String? = nil
+            if let rawQ = arguments["query"] {
+                guard let q = rawQ as? String, q.count <= 120, !containsForbiddenScalar(q) else {
+                    throw MacToolContractError.invalidArguments
+                }
+                let trimmed = q.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { query = trimmed }
+            }
+            var changesOnly = false
+            if let rawDiff = arguments["changes_only"] {
+                guard let b = rawDiff as? Bool else {
+                    throw MacToolContractError.invalidArguments
+                }
+                changesOnly = b
+            }
+            return .readWindow(windowRef: ref, query: query, changesOnly: changesOnly)
+
+        case .focusWindow:
             let allowed = Set(["window_ref"])
             if !Set(arguments.keys).isSubset(of: allowed) {
                 throw MacToolContractError.unexpectedField
@@ -801,7 +894,7 @@ public enum MacToolContractValidator {
                 throw MacToolContractError.missingRequiredField
             }
             try validateRef(ref, prefix: "win_")
-            return tool == .readWindow ? .readWindow(windowRef: ref) : .focusWindow(windowRef: ref)
+            return .focusWindow(windowRef: ref)
 
         case .press:
             let allowed = Set(["element_ref"])
@@ -1396,6 +1489,52 @@ public enum MacToolContractValidator {
                 throw MacToolContractError.invalidArguments
             }
             return .mobileControl(platform: platform, action: action, deviceID: deviceID, target: target, x: x, y: y, x2: x2, y2: y2, text: text)
+
+        case .invokeMenu:
+            let allowed = Set(["window_ref", "menu_path"])
+            if !Set(arguments.keys).isSubset(of: allowed) { throw MacToolContractError.unexpectedField }
+            guard let ref = arguments["window_ref"] as? String else { throw MacToolContractError.missingRequiredField }
+            try validateRef(ref, prefix: "win_")
+            guard let rawPath = arguments["menu_path"] as? [String],
+                  (2...4).contains(rawPath.count) else {
+                throw MacToolContractError.invalidArguments
+            }
+            var cleanedPath: [String] = []
+            for seg in rawPath {
+                let clean = seg.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty, clean.count <= 80, !containsForbiddenScalar(clean) else {
+                    throw MacToolContractError.invalidArguments
+                }
+                cleanedPath.append(clean)
+            }
+            return .invokeMenu(windowRef: ref, menuPath: cleanedPath)
+
+        case .verifyState:
+            let allowed = Set(["window_ref", "element_ref", "expect_contains", "expect_not_contains", "expect_value"])
+            if !Set(arguments.keys).isSubset(of: allowed) { throw MacToolContractError.unexpectedField }
+            guard let ref = arguments["window_ref"] as? String else { throw MacToolContractError.missingRequiredField }
+            try validateRef(ref, prefix: "win_")
+            var elRef: String? = nil
+            if let rawEl = arguments["element_ref"] as? String {
+                try validateRef(rawEl, prefix: "el_")
+                elRef = rawEl
+            }
+            let expectContains = arguments["expect_contains"] as? String
+            let expectNotContains = arguments["expect_not_contains"] as? String
+            let expectValue = arguments["expect_value"] as? String
+            for s in [expectContains, expectNotContains, expectValue].compactMap({ $0 }) {
+                if containsForbiddenScalar(s) { throw MacToolContractError.forbiddenCharacters }
+            }
+            if let ec = expectContains, ec.count > 200 { throw MacToolContractError.textTooLong }
+            if let enc = expectNotContains, enc.count > 200 { throw MacToolContractError.textTooLong }
+            if let ev = expectValue, ev.count > 500 { throw MacToolContractError.textTooLong }
+            return .verifyState(
+                windowRef: ref,
+                elementRef: elRef,
+                expectContains: expectContains,
+                expectNotContains: expectNotContains,
+                expectValue: expectValue
+            )
         }
     }
 

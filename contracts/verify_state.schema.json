@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "verify_state",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["window_ref"],
+  "properties": {
+    "window_ref": {
+      "type": "string",
+      "pattern": "^win_[a-zA-Z0-9_-]{8,64}$",
+      "maxLength": 72
+    },
+    "element_ref": {
+      "type": "string",
+      "pattern": "^el_[a-zA-Z0-9_-]{8,64}$",
+      "maxLength": 72
+    },
+    "expect_contains": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "expect_not_contains": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "expect_value": {
+      "type": "string",
+      "maxLength": 500
+    }
+  }
+}

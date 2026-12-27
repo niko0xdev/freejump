@@ -104,6 +104,7 @@ public protocol MacGUIDriver: AnyObject, Sendable {
     func backgroundPressKey(pid: pid_t, combo: String) -> VerifiedActionOutcome?
     func backgroundScroll(pid: pid_t, windowTitleHint: String?, dx: Int, dy: Int) -> VerifiedActionOutcome?
     func runningAppPID(bundleIdentifiers: [String], appName: String) -> pid_t?
+    func invokeMenu(pid: pid_t, menuPath: [String]) -> VerifiedActionOutcome
     func detectBlockingConsentDialog() -> (ownerApp: String, dialogTitle: String)?
     func fuseOCRAndAnnotate(capture: ScreenCaptureResult, elements: [ActionableElement]) -> (jpegBase64: String, fusedElements: [ActionableElement])?
 }
@@ -158,6 +159,9 @@ public extension MacGUIDriver {
     func backgroundPressKey(pid: pid_t, combo: String) -> VerifiedActionOutcome? { nil }
     func backgroundScroll(pid: pid_t, windowTitleHint: String?, dx: Int, dy: Int) -> VerifiedActionOutcome? { nil }
     func runningAppPID(bundleIdentifiers: [String], appName: String) -> pid_t? { nil }
+    func invokeMenu(pid: pid_t, menuPath: [String]) -> VerifiedActionOutcome {
+        .refused(reason: "Menu invocation is not supported by this driver.")
+    }
     func detectBlockingConsentDialog() -> (ownerApp: String, dialogTitle: String)? { nil }
     func fuseOCRAndAnnotate(capture: ScreenCaptureResult, elements: [ActionableElement]) -> (jpegBase64: String, fusedElements: [ActionableElement])? { nil }
 }
@@ -2440,6 +2444,88 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             }
         }
         return false
+    }
+
+    /// Walks `kAXMenuBarAttribute` strictly via Accessibility and performs `kAXPressAction`
+    /// on the matching menu item WITHOUT activating the app or moving the cursor.
+    public func invokeMenu(pid: pid_t, menuPath: [String]) -> VerifiedActionOutcome {
+        let permit = liveInputFence.currentPermit()
+        guard liveInputFence.allows(permit) else {
+            return .refused(reason: "Input stopped before menu invocation.")
+        }
+        guard isAccessibilityTrusted else {
+            return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
+        }
+        guard menuPath.count >= 2, menuPath.count <= 4,
+              menuPath.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            return .refused(reason: "menu_path must contain 2 to 4 non-empty segments (e.g. [\"File\", \"Save\"]).")
+        }
+        if let app = NSRunningApplication(processIdentifier: pid) {
+            let name = app.localizedName ?? app.bundleIdentifier ?? ""
+            if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: app.bundleIdentifier, appName: name) {
+                return .refused(reason: "Refused to invoke menu on blocked app: \(name).")
+            }
+        }
+        let appAX = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(appAX, 1.0)
+        var menuBarRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appAX, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
+              let menuBarObj = menuBarRef else {
+            return .refused(reason: "Could not access menu bar for pid \(pid).")
+        }
+        let menuBar = menuBarObj as! AXUIElement
+        var currentContainer: AXUIElement = menuBar
+
+        for (index, rawSegment) in menuPath.enumerated() {
+            let targetTitle = rawSegment.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let isLeaf = (index == menuPath.count - 1)
+            guard let children = Self.copyArrayAttribute(currentContainer, attribute: kAXChildrenAttribute as CFString) else {
+                return .refused(reason: "Menu level '\(rawSegment)' has no accessible items.")
+            }
+            var matched: AXUIElement? = nil
+            for child in children {
+                var titleRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(child, kAXTitleAttribute as CFString, &titleRef) == .success,
+                   let title = (titleRef as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                    if title == targetTitle || title.hasPrefix(targetTitle + "…") || title.hasPrefix(targetTitle + "...") {
+                        matched = child
+                        break
+                    }
+                }
+            }
+            guard let found = matched else {
+                return .refused(reason: "Menu item '\(rawSegment)' not found.")
+            }
+            if isLeaf {
+                var enabledRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(found, kAXEnabledAttribute as CFString, &enabledRef) == .success,
+                   let enabled = enabledRef as? Bool, !enabled {
+                    return .refused(reason: "Menu item '\(rawSegment)' is disabled.")
+                }
+                guard liveInputFence.allows(permit) else {
+                    return .refused(reason: "Input stopped before pressing menu item.")
+                }
+                var pressErr: AXError = .failure
+                let dispatched = liveInputFence.dispatch(permit) {
+                    pressErr = AXUIElementPerformAction(found, kAXPressAction as CFString)
+                }
+                guard dispatched else {
+                    return .refused(reason: "Input stopped before pressing menu item.")
+                }
+                guard pressErr == .success else {
+                    return .uncertain(reason: "AXPress on menu '\(menuPath.joined(separator: " → "))' returned error \(pressErr.rawValue).")
+                }
+                return .verified(detail: "Invoked menu \(menuPath.joined(separator: " → ")) in background.")
+            } else {
+                // Descend into child AXMenu of the AXMenuBarItem / submenu item.
+                guard let subChildren = Self.copyArrayAttribute(found, attribute: kAXChildrenAttribute as CFString),
+                      let subMenu = subChildren.first else {
+                    return .refused(reason: "Submenu '\(rawSegment)' is unavailable.")
+                }
+                currentContainer = subMenu
+            }
+        }
+        return .refused(reason: "Menu path could not be resolved.")
     }
 
     /// Structurally detects macOS permission/consent dialogs carrying negative buttons like
