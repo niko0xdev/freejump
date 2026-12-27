@@ -247,6 +247,12 @@ final class ChatWindowModel: ObservableObject {
     private var stopRevision: UInt64 = 0
     @Published var pendingPlan: SubtaskPlan? = nil
     @Published var usage: TaskUsageSnapshot = .zero
+    @Published var contextUsage: ContextUsageSnapshot? = nil
+    @Published var agentQualityMode: AgentQualityMode = UserDefaultsAgentQualityPreferences.shared.mode
+    @Published var activeRemoteSource: String? = nil
+    @Published var savedChatSummaries: [ChatSessionSummary] = []
+    @Published var showSavedChatsSheet = false
+    @Published var currentChatID = UUID()
     @Published var pendingBudgetPause: UsageBudgetPause? = nil
 
     @Published var scopePickerSurface: ChatSurface?
@@ -449,12 +455,30 @@ final class ChatWindowModel: ObservableObject {
                 self.needsUserInput = snapshot.needsUserInput
                 self.pendingPermission = snapshot.pendingPermission
                 self.usage = snapshot.usage
+                self.contextUsage = snapshot.contextUsage
                 self.pendingBudgetPause = snapshot.pendingBudgetPause
                 self.status = self.localizedStatus(snapshot.statusText)
+                if let handoff = snapshot.pendingHandoff {
+                    HumanHandoffBarController.shared.show(
+                        request: handoff,
+                        onDone: { [weak self] in
+                            Task { await self?.fastGUIBackend?.completeHandoff(id: handoff.id, resumed: true) }
+                        },
+                        onStop: { [weak self] in
+                            self?.stop()
+                        }
+                    )
+                } else {
+                    HumanHandoffBarController.shared.dismiss()
+                }
                 if snapshot.isBusy && !wasBusy {
                     self.turnStartedAt = Date()
                 } else if !snapshot.isBusy {
                     self.turnStartedAt = nil
+                    if wasBusy {
+                        self.activeRemoteSource = nil
+                        self.saveCurrentChatIfEnabled()
+                    }
                 }
             }
         }
@@ -511,6 +535,108 @@ final class ChatWindowModel: ObservableObject {
                 self.workers = orchSnap.workers
                 self.activeWorkerCount = orchSnap.activeWorkerCount
                 self.pendingPlan = orchSnap.pendingPlan
+            }
+        }
+        await TelegramRemoteBridge.shared.configureHandlers(
+            isBusy: { [weak self] in
+                await MainActor.run { self?.busy ?? false }
+            },
+            onTask: { [weak self] prompt, _ in
+                await MainActor.run {
+                    guard let self else { return }
+                    self.activeRemoteSource = "Telegram"
+                    self.draft = prompt
+                    self.submit(from: .expanded)
+                }
+            },
+            onStop: { [weak self] in
+                await MainActor.run { self?.stop() }
+            }
+        )
+        await TelegramRemoteBridge.shared.startPollingIfConfigured()
+    }
+
+    func setAgentQualityMode(_ mode: AgentQualityMode) {
+        agentQualityMode = mode
+        UserDefaultsAgentQualityPreferences.shared.mode = mode
+        status = "Mode: \(mode.displayName)"
+    }
+
+    func saveCurrentChatIfEnabled() {
+        guard ChatSessionPreferences.shared.isEnabled, !transcript.isEmpty else { return }
+        let msgs: [SavedChatMessage] = transcript.compactMap { item in
+            switch item.kind {
+            case .user(let text): return SavedChatMessage(role: "user", text: text)
+            case .assistant(let text, _, _, _): return SavedChatMessage(role: "assistant", text: text)
+            default: return nil
+            }
+        }
+        guard !msgs.isEmpty else { return }
+        let title = msgs.first(where: { $0.role == "user" })?.text ?? "Chat"
+        let id = currentChatID
+        let qMode = agentQualityMode
+        let totalTokens = usage.sessionInputTokens + usage.sessionOutputTokens
+        let backend = fastGUIBackend
+        Task {
+            let compacted = await backend?.exportCompactedHistory() ?? []
+            let session = SavedChatSession(
+                id: id,
+                title: String(title.prefix(60)),
+                messages: msgs,
+                compactedHistory: compacted,
+                qualityMode: qMode,
+                totalTokens: totalTokens
+            )
+            _ = try? await ChatSessionStore.shared.save(session)
+            let summaries = await ChatSessionStore.shared.listSummaries()
+            await MainActor.run { self.savedChatSummaries = summaries }
+        }
+    }
+
+    func exportCurrentChatAuditBundle() {
+        let msgs: [SavedChatMessage] = transcript.compactMap { item in
+            switch item.kind {
+            case .user(let text): return SavedChatMessage(role: "user", text: text)
+            case .assistant(let text, _, _, _): return SavedChatMessage(role: "assistant", text: text)
+            default: return nil
+            }
+        }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "freejump-chat-\(Int(Date().timeIntervalSince1970)).json"
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let session = SavedChatSession(
+            id: currentChatID,
+            title: msgs.first(where: { $0.role == "user" })?.text ?? "FreeJump Chat",
+            messages: msgs,
+            qualityMode: agentQualityMode
+        )
+        Task {
+            if let data = try? await ChatSessionStore.shared.exportAuditBundle(session: session) {
+                try? data.write(to: url, options: .atomic)
+                await MainActor.run { self.status = "Exported redacted audit JSON." }
+            }
+        }
+    }
+
+    func resumeSavedChat(id: UUID) {
+        Task {
+            guard let session = await ChatSessionStore.shared.load(id: id) else { return }
+            let restoredItems: [TranscriptItem] = session.messages.map { msg in
+                let turnID = UUID()
+                if msg.role == "user" {
+                    return TranscriptItem(turnID: turnID, kind: .user(msg.text))
+                } else {
+                    return TranscriptItem(turnID: turnID, kind: .assistant(text: msg.text, thinking: "", isIncomplete: false, receipt: nil))
+                }
+            }
+            await fastGUIBackend?.restoreCompactedHistory(session.compactedHistory)
+            await MainActor.run {
+                self.currentChatID = session.id
+                self.transcript = restoredItems
+                self.agentQualityMode = session.qualityMode
+                self.showSavedChatsSheet = false
+                self.status = "Resumed chat: \(session.title)"
             }
         }
     }
@@ -1060,6 +1186,33 @@ final class ChatWindowModel: ObservableObject {
                     prompt = arg.isEmpty ? "Demo walkthrough" : arg
                 case .brief:
                     prompt = arg.isEmpty ? "Summarize unread Mail, today's Calendar events, and open Reminders using read-only tools." : arg
+                case .fast:
+                    setAgentQualityMode(.fast)
+                    return
+                case .quality:
+                    setAgentQualityMode(.quality)
+                    return
+                case .export:
+                    exportCurrentChatAuditBundle()
+                    return
+                case .chats:
+                    Task {
+                        let list = await ChatSessionStore.shared.listSummaries()
+                        await MainActor.run {
+                            self.savedChatSummaries = list
+                            self.showSavedChatsSheet = true
+                        }
+                    }
+                    return
+                case .vault:
+                    Task {
+                        let entries = await CredentialVault.shared.listEntries()
+                        await MainActor.run {
+                            let names = entries.map { "\($0.label) (\($0.id))" }.joined(separator: ", ")
+                            self.status = entries.isEmpty ? "Vault is empty. Add entries in Settings › General." : "Vault: \(names)"
+                        }
+                    }
+                    return
                 }
             case .snippet(_, let expanded):
                 prompt = expanded
@@ -2163,6 +2316,43 @@ struct ChatWindow: View {
                     .padding(.bottom, 6)
                 }
 
+                if let remote = model.activeRemoteSource {
+                    HStack(spacing: 6) {
+                        Circle().fill(FJTheme.accentDefault).frame(width: 7, height: 7)
+                        Text("Sent via: \(remote)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(FJTheme.textPrimary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(FJTheme.bgBody, in: Capsule())
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 4)
+                }
+
+                if let ctx = model.contextUsage, ctx.estimatedTokens > 0 {
+                    HStack(spacing: 8) {
+                        ProgressView(value: ctx.fraction)
+                            .frame(width: 64)
+                        Text("\(ctx.estimatedTokens / 1000)k / \(ctx.budgetTokens / 1000)k tokens" + (ctx.compressionCount > 0 ? " · compacted ×\(ctx.compressionCount)" : ""))
+                            .font(.system(size: 11))
+                            .foregroundStyle(FJTheme.textSecondary)
+                        Spacer()
+                        Picker("", selection: Binding(
+                            get: { model.agentQualityMode },
+                            set: { model.setAgentQualityMode($0) }
+                        )) {
+                            Text("Fast").tag(AgentQualityMode.fast)
+                            Text("Quality").tag(AgentQualityMode.quality)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 120)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 4)
+                }
+
                 if let pause = model.pendingBudgetPause {
                     HStack(spacing: 8) {
                         Image(systemName: "gauge.with.dots.needle.67percent")
@@ -2202,6 +2392,59 @@ struct ChatWindow: View {
             .background(FJTheme.bgSurface)
         }
         .frame(minWidth: 760, minHeight: 520)
+        .sheet(isPresented: $model.showSavedChatsSheet) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Saved Chats")
+                        .font(.system(size: 16, weight: .semibold))
+                    Spacer()
+                    Button("Export Current") { model.exportCurrentChatAuditBundle() }
+                        .buttonStyle(FJSecondaryButtonStyle())
+                    Button("Close") { model.showSavedChatsSheet = false }
+                        .buttonStyle(FJSecondaryButtonStyle())
+                }
+                if model.savedChatSummaries.isEmpty {
+                    Text("No saved chats yet.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(FJTheme.textSecondary)
+                        .padding(.vertical, 20)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 6) {
+                            ForEach(model.savedChatSummaries) { summary in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(summary.title)
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .lineLimit(1)
+                                        Text("\(summary.messageCount) messages · \(summary.qualityMode.displayName)")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(FJTheme.textSecondary)
+                                    }
+                                    Spacer()
+                                    Button("Resume") { model.resumeSavedChat(id: summary.id) }
+                                        .buttonStyle(FJSecondaryButtonStyle())
+                                    Button(role: .destructive) {
+                                        Task {
+                                            await ChatSessionStore.shared.delete(id: summary.id)
+                                            let list = await ChatSessionStore.shared.listSummaries()
+                                            await MainActor.run { model.savedChatSummaries = list }
+                                        }
+                                    } label: {
+                                        Image(systemName: "trash").font(.system(size: 11))
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
+                                .padding(8)
+                                .background(FJTheme.bgBody.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(20)
+            .frame(width: 460, height: 360)
+        }
     }
 
     // MARK: - Minimalist Composer Card (auto-sizing, flat hairline, zero shadow)

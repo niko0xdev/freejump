@@ -141,6 +141,10 @@ public actor FastGUIBackend: AgentBackend {
     private var thinkingDisableSupported = true
     private var fastTextModelSupported = true
     private var forceScreenshotNextStep = false
+    private let contextCompressor = MidRunContextCompressor()
+    private var pendingHandoffID: UUID? = nil
+    private var pendingHandoffContinuation: CheckedContinuation<Bool, Never>? = nil
+    private var lastReportedInputTokens: Int? = nil
 
     // Per-turn perception state for exact coordinate mapping, #N elements, diffing, and inspect zoom.
     private var latestMapping: ScreenMapping?
@@ -211,8 +215,40 @@ public actor FastGUIBackend: AgentBackend {
         }
     }
 
+    private func recordReportedInputTokens(_ count: Int) {
+        lastReportedInputTokens = count
+    }
+
     public func setNextAttachedImageBase64JPEG(_ jpeg: String?) {
         pendingAttachedImageJPEG = jpeg
+    }
+
+    public func completeHandoff(id: UUID, resumed: Bool) {
+        guard pendingHandoffID == id, let cont = pendingHandoffContinuation else { return }
+        pendingHandoffID = nil
+        pendingHandoffContinuation = nil
+        cont.resume(returning: resumed)
+    }
+
+    public func exportCompactedHistory() -> [SavedHistoryPair] {
+        history.map { SavedHistoryPair(role: $0.role, text: $0.text) }
+    }
+
+    public func restoreCompactedHistory(_ pairs: [SavedHistoryPair]) {
+        history = pairs.map { FastGUIMessage(role: $0.role, text: $0.text) }
+    }
+
+    private func waitForHumanHandoff(request: HandoffRequest) async -> Bool {
+        if let existing = pendingHandoffContinuation {
+            existing.resume(returning: false)
+            pendingHandoffContinuation = nil
+            pendingHandoffID = nil
+        }
+        continuation.yield(.handoffRequested(request))
+        return await withCheckedContinuation { cont in
+            self.pendingHandoffID = request.id
+            self.pendingHandoffContinuation = cont
+        }
     }
     private var lastSkillAppKey: String? = nil
     private var stepStartFrontApp: (appName: String, bundleIdentifier: String?) = ("", nil)
@@ -500,6 +536,11 @@ public actor FastGUIBackend: AgentBackend {
         busy = false
         activeTask?.cancel()
         activeTask = nil
+        if let cont = pendingHandoffContinuation {
+            pendingHandoffID = nil
+            pendingHandoffContinuation = nil
+            cont.resume(returning: false)
+        }
         guiDriver.releaseAllHeldInput()
         heldKeyNames.removeAll()
         onOverlayCommand?(.clear)
@@ -525,12 +566,19 @@ public actor FastGUIBackend: AgentBackend {
         let secret = provider.secret
         let guideMode = isGuideMode
         let isAXOnly = (perceptionMode == .axOnly)
-        let activeSystemPrompt: String
+        let qualityMode = UserDefaultsAgentQualityPreferences.shared.mode
+        let baseSystemPrompt: String
         if isAXOnly {
-            activeSystemPrompt = guideMode ? Self.guideAXSystemPrompt : Self.axOnlySystemPrompt
+            baseSystemPrompt = guideMode ? Self.guideAXSystemPrompt : Self.axOnlySystemPrompt
         } else {
-            activeSystemPrompt = guideMode ? Self.guideSystemPrompt : Self.systemPrompt
+            baseSystemPrompt = guideMode ? Self.guideSystemPrompt : Self.systemPrompt
         }
+        let activeSystemPrompt = qualityMode == .quality
+            ? baseSystemPrompt + "\n\n" + qualityMode.promptAddendum
+            : baseSystemPrompt
+        await contextCompressor.reset(generation: turn.generation)
+        VaultValueRedactor.shared.reset()
+        lastReportedInputTokens = nil
         var executedAnyActionOverall = false
         var lastObservations: [String] = []
         var attemptedMutation = false
@@ -540,6 +588,7 @@ public actor FastGUIBackend: AgentBackend {
         var repeatNoOpStreak = 0
         var nudgedIncompletePlanOnce = false
         var previousStepHadError = false
+        var lastStepWasNonVisualDigest = false
         var consecutiveNonProgressSteps = 0
         var turnActionsLog: [String] = []
         let turnStartHistoryIndex = history.count
@@ -647,28 +696,42 @@ public actor FastGUIBackend: AgentBackend {
             if forceFullRefresh {
                 self.previousElementTable = nil
             }
-            let needVisual = !isAXOnly && (
+            let skipScan = lastStepWasNonVisualDigest && !forceFullRefresh && pendingInspectJPEG == nil && !guideMode
+            let needVisual = !isAXOnly && !skipScan && (
                 forceScreenshotNextStep
                 || pendingInspectJPEG != nil
                 || guideMode
                 || forceFullRefresh
+                || qualityMode.enablesSetOfMarkOCR
                 || Self.promptNeedsVisualContext(turn.prompt)
             )
             forceScreenshotNextStep = false
             pendingPressVerification.subtract(verifiedPressReadsForNextStep)
             verifiedPressReadsForNextStep.removeAll()
-            guard let screenContext = await captureContextIfAvailable(
-                step: step,
-                needScreenshot: needVisual,
-                scopedObservationsOnly: explicitBackground || workerID != nil,
-                userPrompt: turn.prompt,
-                ephemeralTargetWindow: activeEphemeralTargetWindow,
-                prefetchedWindowText: step == 1 ? prefetchedBackgroundText : nil,
-                forceFullRefresh: forceFullRefresh
-            ) else {
-                continuation.yield(.terminal(TerminalEvent(turnID: turnID,
-                    outcome: .failure(code: .noTerminal, message: "The assigned window could not be observed."))))
-                return
+            let screenContext: (textSummary: String, jpegBase64: String?, frontApp: (appName: String, bundleIdentifier: String?, windowTitle: String), signature: String)
+            if skipScan {
+                let front = guiDriver.frontmostAppInfo()
+                screenContext = (
+                    textSummary: "Skipped screen scan after non-visual tool result.",
+                    jpegBase64: nil,
+                    frontApp: front,
+                    signature: "skip-scan-\(step)"
+                )
+            } else {
+                guard let captured = await captureContextIfAvailable(
+                    step: step,
+                    needScreenshot: needVisual,
+                    scopedObservationsOnly: explicitBackground || workerID != nil,
+                    userPrompt: turn.prompt,
+                    ephemeralTargetWindow: activeEphemeralTargetWindow,
+                    prefetchedWindowText: step == 1 ? prefetchedBackgroundText : nil,
+                    forceFullRefresh: forceFullRefresh
+                ) else {
+                    continuation.yield(.terminal(TerminalEvent(turnID: turnID,
+                        outcome: .failure(code: .noTerminal, message: "The assigned window could not be observed."))))
+                    return
+                }
+                screenContext = captured
             }
             let activePlanLabel = activeTaskPlan.humanStatusLine()
             emitPresence(
@@ -698,6 +761,33 @@ public actor FastGUIBackend: AgentBackend {
                 windowTitle: frontInfo.windowTitle
             ) {
                 userSections.append(interruption.observationBanner)
+            }
+            if !explicitBackground && !skipScan,
+               let consent = guiDriver.detectBlockingConsentDialog() {
+                let req = HandoffRequest(
+                    reason: "Permission dialog: \(consent.dialogTitle)",
+                    appName: consent.ownerApp,
+                    fromAgentScreen: false
+                )
+                let resumed = await waitForHumanHandoff(request: req)
+                if !resumed || Task.isCancelled || cancelled {
+                    continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .cancelled)))
+                    return
+                }
+                userSections.append("User dismissed/completed the permission dialog in \(consent.ownerApp).")
+            }
+            if let domainSkill = BuiltInAppSkillRegistry.matchDomain(
+                hostOrURL: frontInfo.windowTitle,
+                userPacks: await AppSkillPackStore.shared.listPacks()
+            ) {
+                userSections.append(domainSkill.formattedPromptSection())
+            }
+            if let vaultBlock = await CredentialVault.shared.promptBlock(
+                matchingApp: frontInfo.appName,
+                windowTitle: frontInfo.windowTitle,
+                url: nil
+            ) {
+                userSections.append(vaultBlock)
             }
             let linkedCfg = LinkedDisplayPreferences.shared.config
             if linkedCfg.enabled,
@@ -763,6 +853,25 @@ public actor FastGUIBackend: AgentBackend {
 
             // Keep only the latest screenshot in history to minimize vision tokens & latency.
             pruneOldImages(keepLast: 1)
+
+            // Mid-run context compression when history crosses token threshold.
+            var workingHistory = history
+            let didCompress = await contextCompressor.compactInPlaceIfNeeded(
+                history: &workingHistory,
+                generation: turn.generation,
+                currentStep: step,
+                plan: activeTaskPlan,
+                scratchpad: notes,
+                reportedInputTokens: lastReportedInputTokens
+            )
+            if didCompress {
+                history = workingHistory
+            }
+            let ctxSnapshot = await contextCompressor.snapshot(
+                messages: history,
+                reportedInputTokens: lastReportedInputTokens
+            )
+            continuation.yield(.contextUsage(ctxSnapshot))
 
             let isRecoveryStep = (previousStepHadError || repeatNoOpStreak >= 2 || consecutiveAllRefusedSteps >= 1)
             let stepEffort = isRecoveryStep ? "medium" : "low"
@@ -848,6 +957,9 @@ public actor FastGUIBackend: AgentBackend {
                             }
                         },
                         onUsage: { usage in
+                            if let inputToks = usage.inputTokens, inputToks > 0 {
+                                Task { await actor.recordReportedInputTokens(inputToks) }
+                            }
                             cont.yield(.usage(usage))
                         }
                     )
@@ -1151,6 +1263,10 @@ public actor FastGUIBackend: AgentBackend {
             }
             let needsSettle = !mutatingThisStep.isEmpty
             previousStepHadError = summary.hadError
+            lastStepWasNonVisualDigest = !stepCommands.isEmpty
+                && !summary.hadError
+                && mutatingThisStep.isEmpty
+                && stepCommands.allSatisfy { $0.isNonVisualDigestOnly }
 
             if !mutatingThisStep.isEmpty {
                 executedAnyActionOverall = true
@@ -1240,10 +1356,10 @@ public actor FastGUIBackend: AgentBackend {
             } else {
                 fallback = ""
             }
-            let safe = SecretRedactor.redact(
+            let safe = VaultValueRedactor.shared.redact(SecretRedactor.redact(
                 fallback.isEmpty ? "Could not get a response right now. Please try again." : fallback,
                 secret: secret
-            )
+            ))
             finalizeTurnHistory(startIndex: turnStartHistoryIndex, prompt: turn.prompt, actions: turnActionsLog, outcome: safe, wasQuestion: false)
             continuation.yield(.textDelta(safe))
             continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .success(finalText: safe))))
@@ -1797,6 +1913,110 @@ public actor FastGUIBackend: AgentBackend {
         case .clearDrawings:
             onOverlayCommand?(.clear)
             return CommandExecutionOutcome(observation: "Cleared overlays.", doneText: nil, waitMS: 0, isError: false)
+
+        case .vaultFill(let elementID, let entryID, let field, let submit):
+            var args: [String: Any] = ["entry_id": entryID, "field": field, "submit": submit]
+            if let elementID { args["element_id"] = elementID }
+            let res = await runTool(
+                name: "vault_fill",
+                args: args,
+                summary: "vault_fill \(entryID).\(field)",
+                secret: secret,
+                waitMS: 250
+            )
+            return CommandExecutionOutcome(
+                observation: VaultValueRedactor.shared.redact(res.observation),
+                doneText: nil,
+                waitMS: res.waitMS,
+                isError: res.isError
+            )
+
+        case .browserTabs(let action, let url, let tabID, let port):
+            var args: [String: Any] = ["action": action]
+            if let url { args["url"] = url }
+            if let tabID { args["tab_id"] = tabID }
+            if let port { args["port"] = port }
+            return await runTool(
+                name: "chromium_tabs",
+                args: args,
+                summary: "browser_tabs \(action)",
+                secret: secret,
+                waitMS: 150
+            )
+
+        case .browserAct(let action, let x, let y, let text, let key, let port):
+            var args: [String: Any] = ["action": action]
+            if let x { args["x"] = x }
+            if let y { args["y"] = y }
+            if let text { args["text"] = text }
+            if let key { args["key"] = key }
+            if let port { args["port"] = port }
+            return await runTool(
+                name: "chromium_act",
+                args: args,
+                summary: "browser_act \(action)",
+                secret: secret,
+                waitMS: 180
+            )
+
+        case .browserScrape(let mode, let offset, let port):
+            var args: [String: Any] = ["mode": mode, "offset": offset]
+            if let port { args["port"] = port }
+            return await runTool(
+                name: "chromium_scrape",
+                args: args,
+                summary: "browser_scrape \(mode)",
+                secret: secret,
+                waitMS: 0
+            )
+
+        case .indexRead(let id):
+            if let entry = await ScrapeIndexStore.shared.readChunk(id: id) {
+                let preview = String(SecretRedactor.redactPatterns(entry.dataJSON).prefix(3000))
+                return CommandExecutionOutcome(
+                    observation: "Scrape index #\(entry.id) (\(entry.title) — \(entry.url)):\n\(preview)",
+                    doneText: nil,
+                    waitMS: 0,
+                    isError: false
+                )
+            }
+            return CommandExecutionOutcome(observation: "Scrape index #\(id) not found.", doneText: nil, waitMS: 0, isError: true)
+
+        case .webSearch(let query, let maxResults):
+            return await runTool(
+                name: "web_search",
+                args: ["query": query, "max_results": maxResults],
+                summary: "web_search \"\(query)\"",
+                secret: secret,
+                waitMS: 0
+            )
+
+        case .mobileControl(let platform, let action, let deviceID, let target, let x, let y, let x2, let y2, let text):
+            var args: [String: Any] = ["platform": platform, "action": action]
+            if let deviceID { args["device_id"] = deviceID }
+            if let target { args["target"] = target }
+            if let x { args["x"] = x }
+            if let y { args["y"] = y }
+            if let x2 { args["x2"] = x2 }
+            if let y2 { args["y2"] = y2 }
+            if let text { args["text"] = text }
+            return await runTool(
+                name: "mobile_control",
+                args: args,
+                summary: "mobile \(platform) \(action)",
+                secret: secret,
+                waitMS: 180
+            )
+
+        case .handoff(let reason, let appName):
+            let req = HandoffRequest(reason: reason, appName: appName, fromAgentScreen: false)
+            let resumed = await waitForHumanHandoff(request: req)
+            return CommandExecutionOutcome(
+                observation: resumed ? "Human finished step and handed control back." : "Human cancelled handoff.",
+                doneText: nil,
+                waitMS: 0,
+                isError: !resumed
+            )
         }
     }
 
@@ -1911,6 +2131,7 @@ public actor FastGUIBackend: AgentBackend {
             case .move, .elementFocus: maxMS = max(maxMS, 150)
             case .wait, .say, .done, .ask, .plan, .stepDone, .listWindows, .readWindow, .lookWindow, .setScopedValue, .pressWindowPoint, .pressScopedElement, .safariRead, .browserRead, .recall,
                  .inspect, .look, .note, .remember, .holdKey, .releaseKey, .delegate,
+                 .vaultFill, .browserTabs, .browserAct, .browserScrape, .indexRead, .webSearch, .mobileControl, .handoff,
                  .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings: break
             }
         }
@@ -2103,10 +2324,26 @@ public actor FastGUIBackend: AgentBackend {
         } else {
             capture = await driver.captureScreen(windowPID: capturePID, maxWidth: 960)
         }
+        var resolvedElements = elements
         if case .success(let cap) = capture {
             self.latestMapping = cap.mapping
             self.latestImagePath = cap.imagePath
-            jpeg = cap.jpegBase64
+            if UserDefaultsAgentQualityPreferences.shared.mode.enablesSetOfMarkOCR,
+               let fusedResult = driver.fuseOCRAndAnnotate(capture: cap, elements: elements.elements) {
+                jpeg = fusedResult.jpegBase64
+                resolvedElements = ActionableElementSnapshot(
+                    tableID: elements.tableID,
+                    appName: elements.appName,
+                    windowTitle: elements.windowTitle,
+                    elements: fusedResult.fusedElements,
+                    truncated: elements.truncated,
+                    focusedElementSummary: elements.focusedElementSummary
+                )
+                self.latestElementTable = resolvedElements
+                self.previousElementTable = resolvedElements
+            } else {
+                jpeg = cap.jpegBase64
+            }
             let headerPrefix = activeTarget != nil ? "Target window" : "Frontmost app"
             screenHeader = "Screenshot: \(cap.width)x\(cap.height) px (display \(Int(cap.screenWidth))x\(Int(cap.screenHeight)) pts at origin \(Int(cap.mapping.displayOriginX)),\(Int(cap.mapping.displayOriginY))) | \(headerPrefix): \(cap.frontmostApp) | Window: \(cap.frontmostTitle)"
         } else {
@@ -2178,7 +2415,7 @@ public actor FastGUIBackend: AgentBackend {
             }
         }
         // Use token-saving AX diff on subsequent steps in the same window.
-        let tableText = elements.promptDiff(
+        let tableText = resolvedElements.promptDiff(
             from: previousSnapshot,
             mapping: isAXOnly ? nil : latestMapping,
             includeCoordinates: !isAXOnly
@@ -2312,7 +2549,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.15", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.16", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:

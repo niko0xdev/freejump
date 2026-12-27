@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mobile_control",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["platform", "action"],
+  "properties": {
+    "platform": { "type": "string", "enum": ["ios_simulator", "android"] },
+    "action": {
+      "type": "string",
+      "enum": [
+        "list_devices",
+        "boot",
+        "open_app",
+        "open_url",
+        "screenshot",
+        "ui_tree",
+        "tap",
+        "swipe",
+        "input_text",
+        "press_key",
+        "terminate_app"
+      ]
+    },
+    "device_id": { "type": "string", "maxLength": 80 },
+    "target": { "type": "string", "maxLength": 2048 },
+    "x": { "type": "integer", "minimum": 0, "maximum": 4096 },
+    "y": { "type": "integer", "minimum": 0, "maximum": 4096 },
+    "x2": { "type": "integer", "minimum": 0, "maximum": 4096 },
+    "y2": { "type": "integer", "minimum": 0, "maximum": 4096 },
+    "text": { "type": "string", "maxLength": 500 }
+  }
+}

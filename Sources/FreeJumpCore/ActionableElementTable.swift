@@ -66,6 +66,7 @@ public struct ActionableElement: Equatable, Sendable {
     public let dialogContext: String?
     public let isFocused: Bool
     public let secondaryActions: [String]
+    public let visibilityPercent: Int?
 
     public init(
         id: Int,
@@ -82,7 +83,8 @@ public struct ActionableElement: Equatable, Sendable {
         help: String? = nil,
         dialogContext: String? = nil,
         isFocused: Bool = false,
-        secondaryActions: [String] = []
+        secondaryActions: [String] = [],
+        visibilityPercent: Int? = nil
     ) {
         self.id = id
         self.role = role
@@ -99,6 +101,7 @@ public struct ActionableElement: Equatable, Sendable {
         self.dialogContext = dialogContext
         self.isFocused = isFocused
         self.secondaryActions = secondaryActions
+        self.visibilityPercent = visibilityPercent
     }
 
     public var shortRole: String {
@@ -194,6 +197,9 @@ public struct ActionableElement: Equatable, Sendable {
         }
         if let layer {
             line += " (in open \(layer.rawValue))"
+        }
+        if let visibilityPercent, visibilityPercent < 100 {
+            line += " (partial \(visibilityPercent)%)"
         }
         if !secondaryActions.isEmpty {
             line += " actions=[\(secondaryActions.prefix(4).joined(separator: ","))]"

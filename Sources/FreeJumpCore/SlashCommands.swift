@@ -68,6 +68,11 @@ public enum BuiltInSlashCommand: String, CaseIterable, Codable, Identifiable, Se
     case brief = "brief"
     case demo = "demo"
     case clear = "clear"
+    case fast = "fast"
+    case quality = "quality"
+    case export = "export"
+    case chats = "chats"
+    case vault = "vault"
 
     public var id: String { rawValue }
 
@@ -80,7 +85,7 @@ public enum BuiltInSlashCommand: String, CaseIterable, Codable, Identifiable, Se
         switch self {
         case .guide, .dry, .ask, .auto, .lock, .brief:
             return true
-        case .unlock, .record, .demo, .clear:
+        case .unlock, .record, .demo, .clear, .fast, .quality, .export, .chats, .vault:
             return false
         }
     }

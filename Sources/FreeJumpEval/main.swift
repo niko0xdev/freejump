@@ -377,9 +377,9 @@ func main() async {
         return (ok, 1, 0, false, ok ? "read-only enforced" : "allow-list leak")
     })
 
-    results.append(await runEvalCase(id: "T15", suite: "task", description: "Tool contract exposes 25 tools with resource_class") {
+    results.append(await runEvalCase(id: "T15", suite: "task", description: "Tool contract exposes 31 tools with resource_class") {
         let defs = MacToolContractValidator.toolDefinitions()
-        let ok = defs.count == 25 && defs.allSatisfy { ($0["resource_class"] as? String)?.isEmpty == false }
+        let ok = defs.count == 31 && defs.allSatisfy { ($0["resource_class"] as? String)?.isEmpty == false }
         return (ok, 1, 0, false, "tools=\(defs.count)")
     })
 
@@ -584,7 +584,7 @@ func main() async {
     let taskResults = results.filter { $0.suite == "task" }
     let injResults = results.filter { $0.suite == "injection" }
     let report = EvalReport(
-        version: "0.7.15",
+        version: "0.7.16",
         macOS: ProcessInfo.processInfo.operatingSystemVersionString,
         architecture: {
             #if arch(arm64)

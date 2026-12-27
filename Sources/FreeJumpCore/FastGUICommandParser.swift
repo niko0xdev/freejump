@@ -47,6 +47,14 @@ public enum FastGUICommand: Equatable, Sendable {
     case drawLabel(x: Double, y: Double, text: String)
     case clearDrawings
     case delegate(planJSON: String)
+    case vaultFill(elementID: Int?, entryID: String, field: String, submit: Bool)
+    case browserTabs(action: String, url: String?, tabID: String?, port: Int?)
+    case browserAct(action: String, x: Double?, y: Double?, text: String?, key: String?, port: Int?)
+    case browserScrape(mode: String, offset: Int, port: Int?)
+    case indexRead(id: Int)
+    case webSearch(query: String, maxResults: Int)
+    case mobileControl(platform: String, action: String, deviceID: String?, target: String?, x: Int?, y: Int?, x2: Int?, y2: Int?, text: String?)
+    case handoff(reason: String, appName: String?)
     case wait(milliseconds: Int)
     case say(String)
     case done(String)
@@ -57,12 +65,22 @@ public enum FastGUICommand: Equatable, Sendable {
         case .openApp, .openURL, .move, .click, .drag, .typeText, .paste,
              .pressKey, .holdKey, .releaseKey, .scroll, .scrollWindow,
              .elementPress, .elementFocus, .elementType, .elementPaste, .elementScroll, .elementAction,
-             .focusWindow, .setScopedValue, .pressWindowPoint, .pressScopedElement, .runAppleScript, .safariNavigate, .browserNavigate:
+             .focusWindow, .setScopedValue, .pressWindowPoint, .pressScopedElement, .runAppleScript, .safariNavigate, .browserNavigate,
+             .vaultFill, .browserTabs, .browserAct, .mobileControl:
             return true
         case .inspect, .look, .note, .remember, .plan, .stepDone, .ask,
-             .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .recall,
-             .delegate, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
+             .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .browserScrape, .indexRead, .webSearch, .recall,
+             .delegate, .handoff, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
              .wait, .say, .done:
+            return false
+        }
+    }
+
+    public var isNonVisualDigestOnly: Bool {
+        switch self {
+        case .webSearch, .recall, .safariRead, .browserRead, .browserScrape, .indexRead, .note, .remember, .plan, .stepDone, .say:
+            return true
+        default:
             return false
         }
     }
@@ -70,7 +88,7 @@ public enum FastGUICommand: Equatable, Sendable {
     public func continuesAutonomousLoop(isAXOnly: Bool) -> Bool {
         if isMutating { return true }
         switch self {
-        case .wait, .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .recall, .delegate:
+        case .wait, .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .browserScrape, .indexRead, .webSearch, .recall, .delegate, .handoff:
             return true
         case .look, .inspect:
             return !isAXOnly
@@ -649,6 +667,80 @@ public struct FastGUICommandParser: Sendable {
 
         case "clear":
             return .clearDrawings
+
+        case "vault_fill":
+            let strings = parseQuotedStrings(rest)
+            let elID = parseLeadingElementID(stripQuotedStrings(rest))
+            guard strings.count >= 2 else { return nil }
+            let submit = rest.lowercased().contains("submit")
+            return .vaultFill(elementID: elID, entryID: strings[0], field: strings[1], submit: submit)
+
+        case "browser_tabs":
+            let strings = parseQuotedStrings(rest)
+            let parts = stripQuotedStrings(rest).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            let action = (parts.first ?? strings.first ?? "list").lowercased()
+            let nums = parseNumbers(stripQuotedStrings(rest))
+            let port = nums.first.map { Int($0.rounded()) }
+            var url: String? = nil
+            var tabID: String? = nil
+            for s in strings {
+                if looksLikeURL(s) { url = s }
+                else if action == "switch" || action == "close" { tabID = s }
+            }
+            return .browserTabs(action: action, url: url, tabID: tabID, port: port)
+
+        case "browser_act":
+            let strings = parseQuotedStrings(rest)
+            let withoutQuotes = stripQuotedStrings(rest)
+            let tokens = withoutQuotes.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            let action = (tokens.first ?? "").lowercased()
+            guard ["click", "input_text", "press_key", "dialog"].contains(action) else { return nil }
+            let nums = parseNumbers(withoutQuotes)
+            let x = action == "click" && nums.count >= 2 ? nums[0] : nil
+            let y = action == "click" && nums.count >= 2 ? nums[1] : nil
+            let text = action == "input_text" ? strings.first : nil
+            let key = action == "press_key" ? strings.first : nil
+            return .browserAct(action: action, x: x, y: y, text: text, key: key, port: nil)
+
+        case "browser_scrape":
+            let strings = parseQuotedStrings(rest)
+            let mode = (strings.first ?? "records").lowercased()
+            let nums = parseNumbers(stripQuotedStrings(rest))
+            let offset = nums.first.map { max(0, Int($0.rounded())) } ?? 0
+            return .browserScrape(mode: ["records", "table", "article"].contains(mode) ? mode : "records", offset: offset, port: nil)
+
+        case "index_read":
+            guard let id = parseNumbers(rest).first.map({ Int($0.rounded()) }), id >= 1 else { return nil }
+            return .indexRead(id: id)
+
+        case "web_search", "search_web":
+            let strings = parseQuotedStrings(rest)
+            let query = ElementTextHygiene.clean(strings.first ?? rest, maxLength: 300)
+            guard !query.isEmpty else { return nil }
+            return .webSearch(query: query, maxResults: 5)
+
+        case "mobile_control":
+            let strings = parseQuotedStrings(rest)
+            guard strings.count >= 2 else { return nil }
+            let nums = parseNumbers(stripQuotedStrings(rest))
+            return .mobileControl(
+                platform: strings[0],
+                action: strings[1],
+                deviceID: strings.count >= 3 ? strings[2] : nil,
+                target: strings.count >= 4 ? strings[3] : nil,
+                x: nums.count >= 2 ? Int(nums[0].rounded()) : nil,
+                y: nums.count >= 2 ? Int(nums[1].rounded()) : nil,
+                x2: nums.count >= 4 ? Int(nums[2].rounded()) : nil,
+                y2: nums.count >= 4 ? Int(nums[3].rounded()) : nil,
+                text: strings.count >= 5 ? strings[4] : nil
+            )
+
+        case "handoff":
+            let strings = parseQuotedStrings(rest)
+            let reason = strings.first ?? rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !reason.isEmpty else { return nil }
+            let appName = strings.count >= 2 ? strings[1] : nil
+            return .handoff(reason: reason, appName: appName)
 
         case "wait", "sleep":
             let nums = parseNumbers(rest)

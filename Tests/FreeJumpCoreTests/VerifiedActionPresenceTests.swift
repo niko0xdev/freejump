@@ -151,6 +151,12 @@ struct VerifiedActionPresenceTests {
             (.chromiumRead, { ["port": 9222] }, [.looking]),
             (.chromiumNavigate, { ["url": "https://example.com"] }, []),
             (.chromiumWebMCP, { ["action": "list"] }, []),
+            (.vaultFill, { ["entry_id": "missing", "field": "password"] }, []),
+            (.chromiumTabs, { ["action": "list"] }, []),
+            (.chromiumAct, { ["action": "click", "x": 10, "y": 20] }, []),
+            (.chromiumScrape, { ["mode": "records"] }, []),
+            (.webSearch, { ["query": "swift"] }, []),
+            (.mobileControl, { ["platform": "android", "action": "list_devices"] }, []),
         ]
 
         // Ensure table covers EVERY case in MacToolName.

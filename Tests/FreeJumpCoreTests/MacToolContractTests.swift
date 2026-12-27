@@ -33,24 +33,35 @@ struct MacToolContractTests {
         #expect(try MacToolContractValidator.validate(toolName: "chromium_read", arguments: ["port": 9222]) == .chromiumRead(port: 9222, host: "127.0.0.1"))
         #expect(try MacToolContractValidator.validate(toolName: "chromium_navigate", arguments: ["url": "https://example.com"]) == .chromiumNavigate(url: "https://example.com", port: 9222, host: "127.0.0.1"))
         #expect(try MacToolContractValidator.validate(toolName: "chromium_webmcp", arguments: ["action": "list"]) == .chromiumWebMCP(action: "list", toolName: nil, argumentsJSON: nil, port: 9222, host: "127.0.0.1"))
-        #expect(MacToolName.allCases.count == 25)
+        #expect(try MacToolContractValidator.validate(toolName: "vault_fill", arguments: ["entry_id": "github", "field": "password", "element_id": 12]) == .vaultFill(entryID: "github", field: "password", elementRef: nil, elementID: 12, submit: false))
+        #expect(try MacToolContractValidator.validate(toolName: "chromium_tabs", arguments: ["action": "list"]) == .chromiumTabs(action: "list", url: nil, tabID: nil, port: 9222, host: "127.0.0.1"))
+        #expect(try MacToolContractValidator.validate(toolName: "chromium_act", arguments: ["action": "click", "x": 100, "y": 200]) == .chromiumAct(action: "click", x: 100, y: 200, text: nil, key: nil, acceptDialog: nil, port: 9222, host: "127.0.0.1"))
+        #expect(try MacToolContractValidator.validate(toolName: "chromium_scrape", arguments: ["mode": "records", "offset": 0]) == .chromiumScrape(mode: "records", offset: 0, maxChars: 6000, port: 9222, host: "127.0.0.1"))
+        #expect(try MacToolContractValidator.validate(toolName: "web_search", arguments: ["query": "swift testing", "max_results": 5]) == .webSearch(query: "swift testing", maxResults: 5))
+        #expect(try MacToolContractValidator.validate(toolName: "mobile_control", arguments: ["platform": "android", "action": "list_devices"]) == .mobileControl(platform: "android", action: "list_devices", deviceID: nil, target: nil, x: nil, y: nil, x2: nil, y2: nil, text: nil))
+        #expect(MacToolName.allCases.count == 31)
 
         let expectedClasses: [MacToolName: ToolResourceClass] = [
             .memoryRecall: .compute,
             .memoryRemember: .compute,
             .spawnSubtask: .compute,
             .runShortcut: .compute,
+            .webSearch: .compute,
             .listScopedWindows: .backgroundRead,
             .readWindow: .backgroundRead,
             .captureScreen: .backgroundRead,
             .safariRead: .backgroundRead,
             .chromiumRead: .backgroundRead,
+            .chromiumScrape: .backgroundRead,
             .press: .backgroundWrite,
             .setValue: .backgroundWrite,
             .runAppleScript: .backgroundWrite,
             .safariNavigate: .backgroundWrite,
             .chromiumNavigate: .backgroundWrite,
             .chromiumWebMCP: .backgroundWrite,
+            .chromiumTabs: .backgroundWrite,
+            .chromiumAct: .backgroundWrite,
+            .mobileControl: .backgroundWrite,
             .focusWindow: .foreground,
             .openApp: .foreground,
             .openURL: .foreground,
@@ -61,13 +72,14 @@ struct MacToolContractTests {
             .scroll: .foreground,
             .drag: .foreground,
             .moveMouse: .foreground,
+            .vaultFill: .foreground,
         ]
         #expect(Set(expectedClasses.keys) == Set(MacToolName.allCases))
         for (tool, cls) in expectedClasses {
             #expect(tool.resourceClass == cls)
         }
         let defs = MacToolContractValidator.toolDefinitions()
-        #expect(defs.count == 25)
+        #expect(defs.count == 31)
         #expect(defs.allSatisfy { ($0["resource_class"] as? String)?.isEmpty == false })
     }
 

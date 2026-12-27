@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "chromium_tabs",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action"],
+  "properties": {
+    "action": { "type": "string", "enum": ["list", "new", "switch", "close"] },
+    "url": { "type": "string", "maxLength": 2048 },
+    "tab_id": { "type": "string", "maxLength": 80 },
+    "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+    "host": { "type": "string", "maxLength": 64 }
+  }
+}

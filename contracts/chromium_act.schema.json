@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "chromium_act",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action"],
+  "properties": {
+    "action": { "type": "string", "enum": ["click", "input_text", "press_key", "dialog"] },
+    "x": { "type": "number", "minimum": 0, "maximum": 16000 },
+    "y": { "type": "number", "minimum": 0, "maximum": 16000 },
+    "text": { "type": "string", "maxLength": 4096 },
+    "key": { "type": "string", "maxLength": 32 },
+    "accept_dialog": { "type": "boolean" },
+    "port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+    "host": { "type": "string", "maxLength": 64 }
+  }
+}

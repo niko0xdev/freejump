@@ -7717,6 +7717,76 @@
           }
         }
       }
+    },
+    "slash.fast.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Fast mode" } },
+        "vi": { "stringUnit": { "state": "translated", "value": "Chế độ nhanh" } }
+      }
+    },
+    "slash.fast.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Switch to low-latency Fast mode" } },
+        "vi": { "stringUnit": { "state": "translated", "value": "Chuyển sang chế độ nhanh độ trễ thấp" } }
+      }
+    },
+    "slash.quality.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Quality mode" } },
+        "vi": { "stringUnit": { "state": "translated", "value": "Chế độ chất lượng" } }
+      }
+    },
+    "slash.quality.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Enable SoM OCR & deeper checks" } },
+        "vi": { "stringUnit": { "state": "translated", "value": "Bật OCR đánh số và kiểm tra sâu hơn" } }
+      }
+    },
+    "slash.export.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Export chat" } },
+        "vi": { "stringUnit": { "state": "translated", "value": "Xuất hội thoại" } }
+      }
+    },
+    "slash.export.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Export redacted JSON audit bundle" } },
+        "vi": { "stringUnit": { "state": "translated", "value": "Xuất file JSON đã che bí mật" } }
+      }
+    },
+    "slash.chats.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Saved chats" } },
+        "vi": { "stringUnit": { "state": "translated", "value": "Hội thoại đã lưu" } }
+      }
+    },
+    "slash.chats.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Browse and resume saved chats" } },
+        "vi": { "stringUnit": { "state": "translated", "value": "Xem và tiếp tục hội thoại đã lưu" } }
+      }
+    },
+    "slash.vault.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Credential vault" } },
+        "vi": { "stringUnit": { "state": "translated", "value": "Kho thông tin đăng nhập" } }
+      }
+    },
+    "slash.vault.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "List Keychain vault entry IDs" } },
+        "vi": { "stringUnit": { "state": "translated", "value": "Liệt kê mã mục trong kho Keychain" } }
+      }
     }
   },
   "version": "1.0"

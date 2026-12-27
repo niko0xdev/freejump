@@ -12,6 +12,7 @@ public struct AppSkillPack: Identifiable, Codable, Equatable, Sendable {
     public let playbook: String
     public let overrideBuiltIn: Bool
     public let author: String?
+    public let domainPatterns: [String]
 
     public init(
         schemaVersion: Int = AppSkillPack.currentSchemaVersion,
@@ -22,7 +23,8 @@ public struct AppSkillPack: Identifiable, Codable, Equatable, Sendable {
         shortcuts: [String] = [],
         playbook: String,
         overrideBuiltIn: Bool = false,
-        author: String? = nil
+        author: String? = nil,
+        domainPatterns: [String] = []
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -33,6 +35,25 @@ public struct AppSkillPack: Identifiable, Codable, Equatable, Sendable {
         self.playbook = playbook
         self.overrideBuiltIn = overrideBuiltIn
         self.author = author
+        self.domainPatterns = domainPatterns
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, id, appName, bundleIdentifiers, aliases, shortcuts, playbook, overrideBuiltIn, author, domainPatterns
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.appName = try c.decode(String.self, forKey: .appName)
+        self.bundleIdentifiers = (try? c.decode([String].self, forKey: .bundleIdentifiers)) ?? []
+        self.aliases = (try? c.decode([String].self, forKey: .aliases)) ?? []
+        self.shortcuts = (try? c.decode([String].self, forKey: .shortcuts)) ?? []
+        self.playbook = try c.decode(String.self, forKey: .playbook)
+        self.overrideBuiltIn = (try? c.decode(Bool.self, forKey: .overrideBuiltIn)) ?? false
+        self.author = try? c.decodeIfPresent(String.self, forKey: .author)
+        self.domainPatterns = (try? c.decode([String].self, forKey: .domainPatterns)) ?? []
     }
 
     public func asBuiltInSkill() -> BuiltInAppSkill {
@@ -42,7 +63,8 @@ public struct AppSkillPack: Identifiable, Codable, Equatable, Sendable {
             bundleIdentifiers: bundleIdentifiers,
             aliases: aliases,
             shortcuts: shortcuts,
-            fastPlaybook: playbook
+            fastPlaybook: playbook,
+            domainPatterns: domainPatterns
         )
     }
 }

@@ -33,6 +33,12 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
     case chromiumRead = "chromium_read"
     case chromiumNavigate = "chromium_navigate"
     case chromiumWebMCP = "chromium_webmcp"
+    case vaultFill = "vault_fill"
+    case chromiumTabs = "chromium_tabs"
+    case chromiumAct = "chromium_act"
+    case chromiumScrape = "chromium_scrape"
+    case webSearch = "web_search"
+    case mobileControl = "mobile_control"
 
     /// Compile-time exhaustive resource classification for the scheduler and ResourceBroker.
     /// - `compute`: no screen or window required.
@@ -41,22 +47,22 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
     /// - `foreground`: exclusive global GUI lease (pointer, keyboard, open_app, open_url, focus_window).
     public var resourceClass: ToolResourceClass {
         switch self {
-        case .memoryRecall, .memoryRemember, .spawnSubtask, .runShortcut:
+        case .memoryRecall, .memoryRemember, .spawnSubtask, .runShortcut, .webSearch:
             return .compute
-        case .listScopedWindows, .readWindow, .captureScreen, .safariRead, .chromiumRead:
+        case .listScopedWindows, .readWindow, .captureScreen, .safariRead, .chromiumRead, .chromiumScrape:
             return .backgroundRead
-        case .press, .setValue, .runAppleScript, .safariNavigate, .chromiumNavigate, .chromiumWebMCP:
+        case .press, .setValue, .runAppleScript, .safariNavigate, .chromiumNavigate, .chromiumWebMCP, .chromiumTabs, .chromiumAct, .mobileControl:
             return .backgroundWrite
-        case .focusWindow, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse:
+        case .focusWindow, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse, .vaultFill:
             return .foreground
         }
     }
 
     public var isMutating: Bool {
         switch self {
-        case .listScopedWindows, .readWindow, .captureScreen, .memoryRecall, .spawnSubtask, .safariRead, .chromiumRead:
+        case .listScopedWindows, .readWindow, .captureScreen, .memoryRecall, .spawnSubtask, .safariRead, .chromiumRead, .chromiumScrape, .webSearch:
             return false
-        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse, .memoryRemember, .runShortcut, .runAppleScript, .safariNavigate, .chromiumNavigate, .chromiumWebMCP:
+        case .focusWindow, .press, .setValue, .openApp, .openURL, .click, .typeText, .pasteText, .pressKey, .scroll, .drag, .moveMouse, .memoryRemember, .runShortcut, .runAppleScript, .safariNavigate, .chromiumNavigate, .chromiumWebMCP, .vaultFill, .chromiumTabs, .chromiumAct, .mobileControl:
             return true
         }
     }
@@ -419,6 +425,88 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
                 ],
                 "required": ["action"]
             ]
+        case .vaultFill:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "entry_id": ["type": "string", "minLength": 1, "maxLength": 64],
+                    "field": ["type": "string", "minLength": 1, "maxLength": 64],
+                    "element_ref": ["type": "string", "pattern": "^el_[a-zA-Z0-9_-]{8,64}$", "maxLength": 72],
+                    "element_id": ["type": "integer", "minimum": 1, "maximum": 500],
+                    "submit": ["type": "boolean"]
+                ],
+                "required": ["entry_id", "field"]
+            ]
+        case .chromiumTabs:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "action": ["type": "string", "enum": ["list", "new", "switch", "close"]],
+                    "url": ["type": "string", "maxLength": 2048],
+                    "tab_id": ["type": "string", "maxLength": 80],
+                    "port": ["type": "integer", "minimum": 1024, "maximum": 65535],
+                    "host": ["type": "string", "maxLength": 64]
+                ],
+                "required": ["action"]
+            ]
+        case .chromiumAct:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "action": ["type": "string", "enum": ["click", "input_text", "press_key", "dialog"]],
+                    "x": ["type": "number", "minimum": 0, "maximum": 16000],
+                    "y": ["type": "number", "minimum": 0, "maximum": 16000],
+                    "text": ["type": "string", "maxLength": 4096],
+                    "key": ["type": "string", "maxLength": 32],
+                    "accept_dialog": ["type": "boolean"],
+                    "port": ["type": "integer", "minimum": 1024, "maximum": 65535],
+                    "host": ["type": "string", "maxLength": 64]
+                ],
+                "required": ["action"]
+            ]
+        case .chromiumScrape:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "mode": ["type": "string", "enum": ["records", "table", "article"]],
+                    "offset": ["type": "integer", "minimum": 0, "maximum": 50000],
+                    "max_chars": ["type": "integer", "minimum": 500, "maximum": 12000],
+                    "port": ["type": "integer", "minimum": 1024, "maximum": 65535],
+                    "host": ["type": "string", "maxLength": 64]
+                ],
+                "required": []
+            ]
+        case .webSearch:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "query": ["type": "string", "minLength": 1, "maxLength": 300],
+                    "max_results": ["type": "integer", "minimum": 1, "maximum": 10]
+                ],
+                "required": ["query"]
+            ]
+        case .mobileControl:
+            return [
+                "type": "object",
+                "additionalProperties": false,
+                "properties": [
+                    "platform": ["type": "string", "enum": ["ios_simulator", "android"]],
+                    "action": ["type": "string", "enum": ["list_devices", "boot", "open_app", "open_url", "screenshot", "ui_tree", "tap", "swipe", "input_text", "press_key", "terminate_app"]],
+                    "device_id": ["type": "string", "maxLength": 80],
+                    "target": ["type": "string", "maxLength": 2048],
+                    "x": ["type": "integer", "minimum": 0, "maximum": 4096],
+                    "y": ["type": "integer", "minimum": 0, "maximum": 4096],
+                    "x2": ["type": "integer", "minimum": 0, "maximum": 4096],
+                    "y2": ["type": "integer", "minimum": 0, "maximum": 4096],
+                    "text": ["type": "string", "maxLength": 500]
+                ],
+                "required": ["platform", "action"]
+            ]
         }
     }
 
@@ -474,6 +562,18 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
             return "Tier 1 API tool: navigate active Chrome/Arc/Brave tab to an http/https URL strictly over loopback CDP."
         case .chromiumWebMCP:
             return "Tier 1 API tool: list or invoke structured WebMCP tools exposed by the current webpage over loopback CDP."
+        case .vaultFill:
+            return "Fill a Keychain-stored credential or PIN into a target field without exposing its value to the model. Always requires explicit user approval."
+        case .chromiumTabs:
+            return "List, open, switch, or close Chromium tabs strictly over loopback CDP."
+        case .chromiumAct:
+            return "Dispatch trusted CDP click, text input, key press, or JS dialog response on the active Chromium tab."
+        case .chromiumScrape:
+            return "Extract structured records, tables, or article text from the active Chromium tab with guardrails and local index persistence."
+        case .webSearch:
+            return "Search the web over HTTPS (configured Keychain API provider or zero-key DuckDuckGo Lite + Wikipedia fallback)."
+        case .mobileControl:
+            return "Inspect or control a local iOS Simulator (xcrun simctl / WDA) or Android device (adb) using strict argument arrays."
         }
     }
 }
@@ -504,6 +604,12 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
     case chromiumRead(port: Int, host: String)
     case chromiumNavigate(url: String, port: Int, host: String)
     case chromiumWebMCP(action: String, toolName: String?, argumentsJSON: String?, port: Int, host: String)
+    case vaultFill(entryID: String, field: String, elementRef: String?, elementID: Int?, submit: Bool)
+    case chromiumTabs(action: String, url: String?, tabID: String?, port: Int, host: String)
+    case chromiumAct(action: String, x: Double?, y: Double?, text: String?, key: String?, acceptDialog: Bool?, port: Int, host: String)
+    case chromiumScrape(mode: String, offset: Int, maxChars: Int, port: Int, host: String)
+    case webSearch(query: String, maxResults: Int)
+    case mobileControl(platform: String, action: String, deviceID: String?, target: String?, x: Int?, y: Int?, x2: Int?, y2: Int?, text: String?)
 
     public var name: MacToolName {
         switch self {
@@ -532,6 +638,12 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .chromiumRead: return .chromiumRead
         case .chromiumNavigate: return .chromiumNavigate
         case .chromiumWebMCP: return .chromiumWebMCP
+        case .vaultFill: return .vaultFill
+        case .chromiumTabs: return .chromiumTabs
+        case .chromiumAct: return .chromiumAct
+        case .chromiumScrape: return .chromiumScrape
+        case .webSearch: return .webSearch
+        case .mobileControl: return .mobileControl
         }
     }
 
@@ -564,6 +676,12 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .chromiumRead(let port, let host): return "chromium_read=\(host):\(port)"
         case .chromiumNavigate(let url, let port, let host): return "chromium_nav=\(host):\(port)|url=\(url)"
         case .chromiumWebMCP(let action, let tool, let args, let port, let host): return "chromium_webmcp=\(host):\(port)|\(action)|\(tool ?? "")|\(args?.utf8.count ?? 0)"
+        case .vaultFill(let entryID, let field, let elRef, let elID, let submit): return "vault_fill=\(entryID)|\(field)|ref=\(elRef ?? "")|id=\(elID.map(String.init) ?? "")|submit=\(submit)"
+        case .chromiumTabs(let action, let url, let tabID, let port, let host): return "chromium_tabs=\(host):\(port)|\(action)|\(tabID ?? "")|\(url ?? "")"
+        case .chromiumAct(let action, let x, let y, let text, let key, let accept, let port, let host): return "chromium_act=\(host):\(port)|\(action)|x=\(x ?? -1)|y=\(y ?? -1)|key=\(key ?? "")|len=\(text?.count ?? 0)|accept=\(accept ?? false)"
+        case .chromiumScrape(let mode, let offset, let maxChars, let port, let host): return "chromium_scrape=\(host):\(port)|\(mode)|\(offset)|\(maxChars)"
+        case .webSearch(let query, let maxResults): return "web_search=\(query)|max=\(maxResults)"
+        case .mobileControl(let platform, let action, let deviceID, let target, let x, let y, let x2, let y2, let text): return "mobile=\(platform)|\(action)|dev=\(deviceID ?? "")|target=\(target ?? "")|\(x ?? -1),\(y ?? -1)->\(x2 ?? -1),\(y2 ?? -1)|len=\(text?.count ?? 0)"
         }
     }
 }
@@ -1134,6 +1252,150 @@ public enum MacToolContractValidator {
                 argsJSON = rawArgs
             }
             return .chromiumWebMCP(action: action, toolName: toolName, argumentsJSON: argsJSON, port: port, host: host)
+
+        case .vaultFill:
+            let allowed = Set(["entry_id", "field", "element_ref", "element_id", "submit"])
+            if !Set(arguments.keys).isSubset(of: allowed) { throw MacToolContractError.unexpectedField }
+            guard let entryID = arguments["entry_id"] as? String,
+                  CredentialVault.isValidIdentifier(entryID) else {
+                throw MacToolContractError.invalidArguments
+            }
+            guard let field = arguments["field"] as? String,
+                  CredentialVault.isValidIdentifier(field) else {
+                throw MacToolContractError.invalidArguments
+            }
+            var elementRef: String? = nil
+            if let rawRef = arguments["element_ref"] as? String {
+                try validateRef(rawRef, prefix: "el_")
+                elementRef = rawRef
+            }
+            var elementID: Int? = nil
+            if let rawID = arguments["element_id"] {
+                guard let id = extractExactInt(rawID), (1...500).contains(id) else {
+                    throw MacToolContractError.outOfBounds
+                }
+                elementID = id
+            }
+            let submit = (arguments["submit"] as? Bool) ?? false
+            return .vaultFill(entryID: entryID, field: field, elementRef: elementRef, elementID: elementID, submit: submit)
+
+        case .chromiumTabs:
+            let allowed = Set(["action", "url", "tab_id", "port", "host"])
+            if !Set(arguments.keys).isSubset(of: allowed) { throw MacToolContractError.unexpectedField }
+            guard let action = arguments["action"] as? String,
+                  ["list", "new", "switch", "close"].contains(action) else {
+                throw MacToolContractError.invalidArguments
+            }
+            let host = (arguments["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "127.0.0.1"
+            let port = (arguments["port"] as? Int) ?? ChromiumLoopbackGuard.defaultPort
+            guard (try? ChromiumLoopbackGuard.validateEndpoint(host: host, port: port)) != nil else {
+                throw MacToolContractError.invalidURL
+            }
+            var url: String? = nil
+            if let rawURL = arguments["url"] as? String {
+                url = try validateURLString(rawURL)
+                if BrowserScriptGuardrails.isBlockedURL(url!) {
+                    throw MacToolContractError.invalidURL
+                }
+            }
+            let tabID = (arguments["tab_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (action == "switch" || action == "close") && (tabID?.isEmpty ?? true) {
+                throw MacToolContractError.missingRequiredField
+            }
+            return .chromiumTabs(action: action, url: url, tabID: tabID, port: port, host: host)
+
+        case .chromiumAct:
+            let allowed = Set(["action", "x", "y", "text", "key", "accept_dialog", "port", "host"])
+            if !Set(arguments.keys).isSubset(of: allowed) { throw MacToolContractError.unexpectedField }
+            guard let action = arguments["action"] as? String,
+                  ["click", "input_text", "press_key", "dialog"].contains(action) else {
+                throw MacToolContractError.invalidArguments
+            }
+            let host = (arguments["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "127.0.0.1"
+            let port = (arguments["port"] as? Int) ?? ChromiumLoopbackGuard.defaultPort
+            guard (try? ChromiumLoopbackGuard.validateEndpoint(host: host, port: port)) != nil else {
+                throw MacToolContractError.invalidURL
+            }
+            let x = arguments["x"].flatMap(extractDouble)
+            let y = arguments["y"].flatMap(extractDouble)
+            let text = arguments["text"] as? String
+            let key = arguments["key"] as? String
+            let accept = arguments["accept_dialog"] as? Bool
+            if action == "click" && (x == nil || y == nil || x! < 0 || y! < 0 || x! > maxCoordinate || y! > maxCoordinate) {
+                throw MacToolContractError.outOfBounds
+            }
+            if action == "input_text" {
+                guard let text else { throw MacToolContractError.missingRequiredField }
+                try validateText(text)
+            }
+            if action == "press_key" && (key?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                throw MacToolContractError.missingRequiredField
+            }
+            return .chromiumAct(action: action, x: x, y: y, text: text, key: key, acceptDialog: accept, port: port, host: host)
+
+        case .chromiumScrape:
+            let allowed = Set(["mode", "offset", "max_chars", "port", "host"])
+            if !Set(arguments.keys).isSubset(of: allowed) { throw MacToolContractError.unexpectedField }
+            let mode = (arguments["mode"] as? String) ?? "records"
+            guard ["records", "table", "article"].contains(mode) else {
+                throw MacToolContractError.invalidArguments
+            }
+            let offset = arguments["offset"].flatMap(extractExactInt) ?? 0
+            let maxChars = arguments["max_chars"].flatMap(extractExactInt) ?? 6000
+            guard (0...50_000).contains(offset), (500...12_000).contains(maxChars) else {
+                throw MacToolContractError.outOfBounds
+            }
+            let host = (arguments["host"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "127.0.0.1"
+            let port = (arguments["port"] as? Int) ?? ChromiumLoopbackGuard.defaultPort
+            guard (try? ChromiumLoopbackGuard.validateEndpoint(host: host, port: port)) != nil else {
+                throw MacToolContractError.invalidURL
+            }
+            return .chromiumScrape(mode: mode, offset: offset, maxChars: maxChars, port: port, host: host)
+
+        case .webSearch:
+            let allowed = Set(["query", "max_results"])
+            if !Set(arguments.keys).isSubset(of: allowed) { throw MacToolContractError.unexpectedField }
+            guard let rawQuery = arguments["query"] as? String else {
+                throw MacToolContractError.missingRequiredField
+            }
+            let q = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !q.isEmpty, q.count <= 300, !containsForbiddenScalar(q) else {
+                throw MacToolContractError.invalidArguments
+            }
+            let maxResults = arguments["max_results"].flatMap(extractExactInt) ?? 5
+            guard (1...10).contains(maxResults) else {
+                throw MacToolContractError.outOfBounds
+            }
+            return .webSearch(query: q, maxResults: maxResults)
+
+        case .mobileControl:
+            let allowed = Set(["platform", "action", "device_id", "target", "x", "y", "x2", "y2", "text"])
+            if !Set(arguments.keys).isSubset(of: allowed) { throw MacToolContractError.unexpectedField }
+            guard let platform = arguments["platform"] as? String,
+                  MobilePlatform(rawValue: platform) != nil else {
+                throw MacToolContractError.invalidArguments
+            }
+            guard let action = arguments["action"] as? String,
+                  MobileControlAction(rawValue: action) != nil else {
+                throw MacToolContractError.invalidArguments
+            }
+            let deviceID = arguments["device_id"] as? String
+            if let deviceID, MobileControlValidator.validateDeviceID(deviceID) == nil {
+                throw MacToolContractError.invalidArguments
+            }
+            let target = arguments["target"] as? String
+            let x = arguments["x"].flatMap(extractExactInt)
+            let y = arguments["y"].flatMap(extractExactInt)
+            let x2 = arguments["x2"].flatMap(extractExactInt)
+            let y2 = arguments["y2"].flatMap(extractExactInt)
+            for coord in [x, y, x2, y2].compactMap({ $0 }) {
+                if coord < 0 || coord > 4096 { throw MacToolContractError.outOfBounds }
+            }
+            let text = arguments["text"] as? String
+            if let text, MobileControlValidator.validateText(text) == nil {
+                throw MacToolContractError.invalidArguments
+            }
+            return .mobileControl(platform: platform, action: action, deviceID: deviceID, target: target, x: x, y: y, x2: x2, y2: y2, text: text)
         }
     }
 
