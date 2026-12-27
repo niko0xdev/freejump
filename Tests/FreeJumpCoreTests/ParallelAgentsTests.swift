@@ -370,9 +370,9 @@ struct WorkerIsolationAndApprovalTests {
         let tokA = bridge.registerWorker(workerID: "wA") { _, _ in (false, ["owner": "wA"]) }
         let tokB = bridge.registerWorker(workerID: "wB") { _, _ in (false, ["owner": "wB"]) }
 
-        let rA = MCPBridgeServer.callBridge(socketPath: sock, token: tokA, toolName: "list_scoped_windows", arguments: [:])
-        let rB = MCPBridgeServer.callBridge(socketPath: sock, token: tokB, toolName: "list_scoped_windows", arguments: [:])
-        let rBad = MCPBridgeServer.callBridge(socketPath: sock, token: "wrong-token", toolName: "list_scoped_windows", arguments: [:])
+        let rA = await callTestBridge(socketPath: sock, token: tokA)
+        let rB = await callTestBridge(socketPath: sock, token: tokB)
+        let rBad = await callTestBridge(socketPath: sock, token: "wrong-token")
         #expect(rA.payload["owner"] as? String == "wA")
         #expect(rB.payload["owner"] as? String == "wB")
         #expect(rBad.isError == true)

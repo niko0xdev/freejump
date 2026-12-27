@@ -373,7 +373,12 @@ public final class MCPBridgeServer: @unchecked Sendable {
     }
 
     private static func writeAll(fd: Int32, data: Data) -> Bool {
-        data.withUnsafeBytes { raw in
+        // A cancelled or timed-out peer can close the socket before the reply is ready.
+        var noSignal: Int32 = 1
+        guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+            return false
+        }
+        return data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return true }
             var offset = 0
             while offset < raw.count {
