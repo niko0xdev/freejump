@@ -952,6 +952,12 @@ public actor SharedMemoryStore {
         enforceFilePermissions()
     }
 
+    public static let excludedFrequentAppKeys: Set<String> = [
+        "agent desktop", "fixture", "freejump", "freejumpfixture",
+        "io.github.niko0xdev.freejump", "loginwindow", "spotlight",
+        "windowserver", "dock", "systemuiserver", "usernotificationcenter"
+    ]
+
     public func listAppSeen() throws -> [AppSeenRecord] {
         try ensureOpen()
         dbTouchCounter += 1
@@ -971,6 +977,35 @@ public actor SharedMemoryStore {
             out.append(decodeAppSeen(stmt))
         }
         return out
+    }
+
+    /// Returns the user's most frequently used non-blocked, non-internal workspace apps
+    /// ranked deterministically by usage count, recency, and canonical key.
+    public func topFrequentApps(limit: Int = 6, minSeenCount: Int = 2) throws -> [AppSeenRecord] {
+        let all = try listAppSeen()
+        let filtered = all.filter { rec in
+            guard rec.seenCount >= minSeenCount else { return false }
+            let keyLower = rec.appKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let nameLower = rec.appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !keyLower.isEmpty, !nameLower.isEmpty else { return false }
+            if Self.excludedFrequentAppKeys.contains(keyLower) || Self.excludedFrequentAppKeys.contains(nameLower) {
+                return false
+            }
+            if let bid = rec.bundleID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               Self.excludedFrequentAppKeys.contains(bid) {
+                return false
+            }
+            if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: rec.bundleID, appName: rec.appName) {
+                return false
+            }
+            return true
+        }
+        let sorted = filtered.sorted { lhs, rhs in
+            if lhs.seenCount != rhs.seenCount { return lhs.seenCount > rhs.seenCount }
+            if lhs.lastSeenAt != rhs.lastSeenAt { return lhs.lastSeenAt > rhs.lastSeenAt }
+            return lhs.appKey < rhs.appKey
+        }
+        return Array(sorted.prefix(max(1, limit)))
     }
 
     public func importAppSeenRecord(_ record: AppSeenRecord) throws {

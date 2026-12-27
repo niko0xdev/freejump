@@ -187,12 +187,14 @@ public protocol WindowScopeDriver: AnyObject {
     func performSetValue(windowToken: UUID, elementHandle: UUID, text: String) -> VerifiedActionOutcome
     func performInsertText(windowToken: UUID, elementHandle: UUID, text: String) -> VerifiedActionOutcome
     func performFocusWindow(windowToken: UUID, matching identity: NativeWindowIdentity) -> VerifiedActionOutcome
+    func extractVisibleText(windowToken: UUID, bundleIdentifier: String?, maxChars: Int) -> String
 }
 
 public extension WindowScopeDriver {
     func performInsertText(windowToken: UUID, elementHandle: UUID, text: String) -> VerifiedActionOutcome {
         .refused(reason: "This driver cannot insert at a scoped selection.")
     }
+    func extractVisibleText(windowToken: UUID, bundleIdentifier: String?, maxChars: Int) -> String { "" }
 
     func matchesObservedElement(windowToken: UUID, elementHandle: UUID, node: AXSnapshotNode, originalLabel: String, originalValue: String?) -> Bool { true }
     func workerDriver(retaining token: UUID) -> (any WindowScopeDriver)? { nil }
@@ -831,6 +833,23 @@ public final class WindowScopeManager: @unchecked Sendable {
         return driver.performSetValue(windowToken: target.window.token, elementHandle: target.elementHandle, text: text)
     }
 
+    public func readWindowVisibleText(windowRef: String, maxChars: Int = 2000) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        guard driver.isTrusted,
+              selectedRefs.contains(windowRef),
+              let entry = listedByRef[windowRef],
+              !Self.isBlockedByPolicyOrDefault(bundleIdentifier: entry.identity.bundleIdentifier, appName: entry.identity.appName),
+              driver.isWindowValid(entry.token, matching: entry.identity) else {
+            return ""
+        }
+        return driver.extractVisibleText(
+            windowToken: entry.token,
+            bundleIdentifier: entry.identity.bundleIdentifier,
+            maxChars: maxChars
+        )
+    }
+
     func executeFocusWindow(target: ResolvedWindowTarget) -> VerifiedActionOutcome {
         lock.lock()
         defer { lock.unlock() }
@@ -846,8 +865,32 @@ public final class WindowScopeManager: @unchecked Sendable {
 public final class LiveAXWindowDriver: WindowScopeDriver {
     private var windowElements: [UUID: AXUIElement] = [:]
     private var elementHandles: [UUID: AXUIElement] = [:]
+    private let webAXLock = NSLock()
+    private var enabledWebAXByPID: [pid_t: Date] = [:]
+    private static let webAXCacheTTL: TimeInterval = 30.0
 
     public init() {}
+
+    private func enableWebAccessibilityIfNeeded(pid: pid_t, bundleIdentifier: String?) {
+        guard LiveMacGUIDriver.shouldSearchForWebArea(bundleIdentifier: bundleIdentifier) else { return }
+        let now = Date()
+        let isFirstEnable: Bool
+        webAXLock.lock()
+        if let last = enabledWebAXByPID[pid], now.timeIntervalSince(last) < Self.webAXCacheTTL {
+            webAXLock.unlock()
+            return
+        }
+        isFirstEnable = (enabledWebAXByPID[pid] == nil)
+        enabledWebAXByPID[pid] = now
+        webAXLock.unlock()
+        let root = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(root, 0.2)
+        _ = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        if isFirstEnable {
+            usleep(120_000)
+        }
+    }
 
     public func workerDriver(retaining token: UUID) -> (any WindowScopeDriver)? {
         guard let retainedWindow = windowElements[token] else { return nil }
@@ -958,6 +1001,7 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
         guard isWindowValid(token, matching: identity), let rootWin = windowElements[token] else {
             return nil
         }
+        enableWebAccessibilityIfNeeded(pid: identity.pid, bundleIdentifier: identity.bundleIdentifier)
         _ = AXUIElementSetMessagingTimeout(rootWin, 0.25)
         var queue: [(el: AXUIElement, depth: Int)] = [(rootWin, 0)]
         var nodes: [RawAXElementEntry] = []
@@ -1046,6 +1090,11 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
             }
         }
         return (nodes, truncated)
+    }
+
+    public func extractVisibleText(windowToken: UUID, bundleIdentifier: String?, maxChars: Int) -> String {
+        guard isTrusted, let win = windowElements[windowToken] else { return "" }
+        return LiveMacGUIDriver.extractVisibleText(from: win, bundleIdentifier: bundleIdentifier, maxChars: maxChars)
     }
 
     public func discardSnapshotHandles(_ handles: [UUID]) {

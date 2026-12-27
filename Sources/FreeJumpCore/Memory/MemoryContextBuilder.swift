@@ -100,6 +100,9 @@ public final class MemoryContextBuilder: @unchecked Sendable {
         }
 
         let queryScopes = activeScopes
+        let frequentApps: [AppSeenRecord] = queryScopes.contains(.global)
+            ? ((try? await store.topFrequentApps(limit: 6, minSeenCount: 2)) ?? [])
+            : []
 
         // Fetch all active entries for the requested scopes + relevance scores for the prompt.
         let allEntries: [MemoryEntry]
@@ -207,6 +210,24 @@ public final class MemoryContextBuilder: @unchecked Sendable {
                 refIncluded = true
                 includedContent = true
                 includedSkillID = skill.id
+            }
+        }
+
+        if !frequentApps.isEmpty {
+            let appList = frequentApps
+                .map { Self.sanitizeLabel($0.appName) }
+                .filter { !$0.isEmpty }
+                .joined(separator: ", ")
+            if !appList.isEmpty {
+                let appsLine = "- [global/workspace_apps] \"Learned frequent workspace apps (from user usage): \(appList)\""
+                let added = 1 + appsLine.utf8.count
+                if usedBytes + refHeaderOverhead + added <= request.maxBytes {
+                    refLines.append(appsLine)
+                    usedBytes += refHeaderOverhead + added
+                    refHeaderOverhead = 0
+                    refIncluded = true
+                    includedContent = true
+                }
             }
         }
 

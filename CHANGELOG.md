@@ -3,6 +3,20 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.21] - 2026-12-28
+
+### Added
+- **Learned Workspace Apps in Memory (`SharedMemoryStore`, `MemoryContextBuilder`, `MemorySettingsPane`, `FreeJumpApp`)**: Ranks non-blocked, non-internal frequent apps from `app_seen` (`topFrequentApps`), injects `[global/workspace_apps]` automatically into Step 1 memory context, displays learned workspace app chips in Settings → Memory, and passively records app activations (throttled 30s per app, gated on memory toggle & privacy filters).
+- **Side-by-side Agent Desktop Tiling (`AgentScreenManager`)**: New `workspaceTileFrame(slotIndex:bounds:)` tiles slots 0 and 1 side-by-side on the virtual Agent Display and cascades subsequent windows cleanly inside bounds; `open_app` uses adaptive cold-launch polling (`5s` for cold launches, `600ms` fast check when already open on main display).
+- **Zero-Key Google News RSS Fetching (`WebSearchTool`)**: News/reading queries (`tin tức`, `đọc báo`, `headlines`, `news`) fetch fresh Google News RSS headlines (Vietnamese/English locale-aware) via pure-Swift `XMLParser` before falling back to DuckDuckGo Lite or Wikipedia.
+
+### Fixed
+- **Broken `mail_recent_messages` AppleScript (`APITierExecutor`)**: Replaced invalid `min of {10, ...}` syntax with proper empty-inbox handling and `[UNREAD]` marking.
+- **Background Electron/Web AX reading (`WindowScope`)**: Enabled `AXEnhancedUserInterface` and `AXManualAccessibility` (30s TTL cache) in `LiveAXWindowDriver.snapshotWindow` so background `read_window` reads Slack channels and browser content cleanly.
+- **Multi-app workspace batch abort (`FastGUIBackend`)**: Keep executing remaining batch commands when one `open` reports `"already open on your main display"`, filter structural noise nodes in `read_window` output (cap raised to 65 lines), add `list_windows`/`read_window`/`verify_state` to `isNonVisualDigestOnly`, and guard `skipScan` for assigned/scoped views.
+- **Internal app pollution (`AppDiscoveryHook`)**: Exclude `"Agent Desktop"`, `"fixture"`, and system/internal names from `app_seen`.
+- **Smoother Live Preview (`AgentDesktopPreviewController`)**: Adaptive `220ms` refresh while busy (`850ms` idle) with live agent task status label in the preview footer.
+
 ## [0.7.20] - 2026-12-27
 
 ### Changed

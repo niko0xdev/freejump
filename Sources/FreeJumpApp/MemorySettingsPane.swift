@@ -13,6 +13,7 @@ final class MemorySettingsViewModel: ObservableObject {
     @Published var appGroups: [(appKey: String, appName: String, entries: [MemoryEntry], seen: AppSeenRecord?)] = []
     @Published var pendingEntries: [MemoryEntry] = []
     @Published var appSeenOnly: [AppSeenRecord] = []
+    @Published var frequentWorkspaceApps: [AppSeenRecord] = []
     @Published var corruptionWarning: String?
     @Published var statusMessage: String?
     @Published var statusIsError: Bool = false
@@ -77,6 +78,7 @@ final class MemorySettingsViewModel: ObservableObject {
             }
             let pending = try await store.listEntries(status: .pending, includeDeleted: false)
             let seen = try await store.listAppSeen()
+            let frequent = (try? await store.topFrequentApps(limit: 8, minSeenCount: 2)) ?? []
             let seenByKey = Dictionary(uniqueKeysWithValues: seen.map { ($0.appKey, $0) })
 
             let globals = activeEntries.filter { $0.scope == .global && $0.kind != .customInstruction }
@@ -101,6 +103,7 @@ final class MemorySettingsViewModel: ObservableObject {
             self.appGroups = sortedGroups
             self.pendingEntries = pending
             self.appSeenOnly = unseenApps
+            self.frequentWorkspaceApps = frequent
         } catch {
             self.statusMessage = error.localizedDescription
             self.statusIsError = true
@@ -516,6 +519,35 @@ struct MemorySettingsPane: View {
                                 Image(systemName: "trash").font(.system(size: 11))
                             }
                             .buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
+
+            if !vm.frequentWorkspaceApps.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Learned Workspace Apps")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(vm.frequentWorkspaceApps) { app in
+                                HStack(spacing: 5) {
+                                    Text(app.appName)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(FJTheme.textPrimary)
+                                    Text("×\(app.seenCount)")
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(FJTheme.textSecondary)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(FJTheme.bgBody.opacity(0.8), in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
+                                )
+                            }
                         }
                     }
                 }

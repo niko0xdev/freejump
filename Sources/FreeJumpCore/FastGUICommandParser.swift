@@ -80,7 +80,9 @@ public enum FastGUICommand: Equatable, Sendable {
 
     public var isNonVisualDigestOnly: Bool {
         switch self {
-        case .webSearch, .recall, .safariRead, .browserRead, .browserScrape, .indexRead, .note, .remember, .plan, .stepDone, .say:
+        case .webSearch, .recall, .safariRead, .browserRead, .browserScrape, .indexRead,
+             .listWindows, .readWindow, .verifyState,
+             .note, .remember, .plan, .stepDone, .say:
             return true
         default:
             return false

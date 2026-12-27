@@ -85,6 +85,10 @@ public actor AppDiscoveryHook {
         if trimmedBundle == Self.ownBundleID || trimmedName.lowercased() == "freejump" {
             return nil
         }
+        if SharedMemoryStore.excludedFrequentAppKeys.contains(trimmedName.lowercased())
+            || (trimmedBundle.map { SharedMemoryStore.excludedFrequentAppKeys.contains($0) } ?? false) {
+            return nil
+        }
         if WindowScopeManager.isBlockedApp(bundleIdentifier: trimmedBundle, appName: trimmedName) {
             return nil
         }

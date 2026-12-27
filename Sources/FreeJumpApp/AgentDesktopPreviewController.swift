@@ -14,6 +14,13 @@ final class AgentDesktopPreviewController: NSObject, NSWindowDelegate {
     private var previewState = AgentDesktopPreviewState()
     private var captureTask: Task<Void, Never>?
     private var onStopDesktop: (() -> Void)?
+    private var isAgentBusy: Bool = false
+
+    func setActiveTaskState(busy: Bool, statusText: String?) {
+        isAgentBusy = busy
+        let cleaned = statusText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        previewState.agentStatusLabel = (cleaned?.isEmpty == false) ? cleaned : nil
+    }
 
     var isVisible: Bool {
         panel?.isVisible == true
@@ -104,7 +111,8 @@ final class AgentDesktopPreviewController: NSObject, NSWindowDelegate {
             while !Task.isCancelled {
                 guard let self else { break }
                 await self.refreshFrame()
-                try? await Task.sleep(for: .milliseconds(600))
+                let delayMS = self.isAgentBusy ? 220 : 850
+                try? await Task.sleep(for: .milliseconds(delayMS))
             }
         }
     }
@@ -167,6 +175,7 @@ private final class AgentDesktopPreviewState: ObservableObject {
     @Published var image: NSImage?
     @Published var statusLabel: String = "Stopped"
     @Published var activeAppLabel: String?
+    @Published var agentStatusLabel: String?
     @Published var hintMessage: String?
 }
 
@@ -203,7 +212,7 @@ private struct AgentDesktopPreviewView: View {
                 Circle()
                     .fill(state.statusLabel.hasPrefix("Running") ? Color.green : Color.secondary)
                     .frame(width: 7, height: 7)
-                Text(state.activeAppLabel ?? state.statusLabel)
+                Text(state.agentStatusLabel ?? state.activeAppLabel ?? state.statusLabel)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(FJTheme.textPrimary)
                     .lineLimit(1)

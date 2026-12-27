@@ -548,7 +548,73 @@ public actor AgentScreenManager {
         return Set(wins.map { CFHash($0) })
     }
 
-    /// Moves the first AX window of `pid` (optionally excluding pre-existing user windows) onto the Agent Display.
+    /// Pure geometry helper that tiles workspace apps side-by-side (slots 0 & 1)
+    /// and cascades subsequent windows cleanly inside the virtual Agent Display.
+    public static func workspaceTileFrame(slotIndex: Int, bounds: CGRect) -> CGRect {
+        let safeW = max(640, bounds.width)
+        let safeH = max(480, bounds.height)
+        if slotIndex <= 0 {
+            let leftW = max(300, floor((safeW - 44) / 2))
+            return CGRect(
+                x: bounds.minX + 16,
+                y: bounds.minY + 28,
+                width: leftW,
+                height: max(300, safeH - 44)
+            )
+        }
+        if slotIndex == 1 {
+            let leftW = max(300, floor((safeW - 44) / 2))
+            let rightW = max(300, safeW - 44 - leftW)
+            return CGRect(
+                x: bounds.minX + 28 + leftW,
+                y: bounds.minY + 28,
+                width: rightW,
+                height: max(300, safeH - 44)
+            )
+        }
+        let offset = CGFloat((slotIndex - 2) % 4)
+        let w = min(safeW - 96, 1080)
+        let h = min(safeH - 88, 780)
+        let x = min(bounds.minX + 40 + offset * 32, bounds.maxX - w - 16)
+        let y = min(bounds.minY + 40 + offset * 28, bounds.maxY - h - 16)
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
+
+    /// Counts visible standard layer-0 windows currently centered inside the Agent Display,
+    /// ignoring FreeJump itself, `excludingPID`, blocked apps, and Finder desktop canvases.
+    public nonisolated func occupiedAgentWindowCount(excludingPID: pid_t) -> Int {
+        guard let snap = activeSnapshot() else { return 0 }
+        guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return 0
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        var seenPIDs = Set<pid_t>()
+        for entry in rawList {
+            let layer = (entry[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
+            guard layer == 0 else { continue }
+            guard let pidNum = entry[kCGWindowOwnerPID as String] as? NSNumber else { continue }
+            let pid = pid_t(pidNum.intValue)
+            guard pid > 0, pid != ownPID, pid != excludingPID, !seenPIDs.contains(pid) else { continue }
+            guard let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let winBounds = CGRect(dictionaryRepresentation: boundsDict),
+                  winBounds.width > 100, winBounds.height > 100 else { continue }
+            let center = CGPoint(x: winBounds.midX, y: winBounds.midY)
+            guard snap.bounds.contains(center) else { continue }
+            let ownerName = (entry[kCGWindowOwnerName as String] as? String) ?? ""
+            let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleID, appName: ownerName) {
+                continue
+            }
+            if bundleID == "com.apple.finder" && winBounds.width >= snap.bounds.width * 0.98 && winBounds.height >= snap.bounds.height * 0.98 {
+                continue
+            }
+            seenPIDs.insert(pid)
+        }
+        return seenPIDs.count
+    }
+
+    /// Moves the first AX window of `pid` (optionally excluding pre-existing user windows) onto the Agent Display,
+    /// tiling side-by-side cleanly for workspace visibility.
     public nonisolated func placeWindowOnAgentScreen(pid: pid_t, excludingWindowHashes: Set<UInt> = []) -> Bool {
         guard let bounds = virtualBounds() else { return false }
         let root = AXUIElementCreateApplication(pid)
@@ -562,16 +628,10 @@ public actor AgentScreenManager {
            (minRef as? Bool) == true {
             _ = AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         }
-        // Clamp oversized windows so they remain fully inside the virtual display.
-        if let curSize = Self.windowSize(win) {
-            let maxW = max(200, bounds.width - 48)
-            let maxH = max(200, bounds.height - 56)
-            if curSize.width > maxW || curSize.height > maxH {
-                _ = Self.setWindowSize(win, size: CGSize(width: min(curSize.width, maxW), height: min(curSize.height, maxH)))
-            }
-        }
-        let targetOrigin = CGPoint(x: bounds.minX + 24, y: bounds.minY + 28)
-        let moved = Self.setWindowOrigin(win, point: targetOrigin)
+        let slot = occupiedAgentWindowCount(excludingPID: pid)
+        let tile = Self.workspaceTileFrame(slotIndex: slot, bounds: bounds)
+        _ = Self.setWindowSize(win, size: tile.size)
+        let moved = Self.setWindowOrigin(win, point: tile.origin)
         if moved {
             runtimeBox.registerPID(pid)
         }

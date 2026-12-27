@@ -54,7 +54,7 @@ public enum BuiltInAppSkillRegistry {
             bundleIdentifiers: ["com.apple.mail"],
             aliases: ["mail", "apple mail", "email", "thư", "hộp thư"],
             shortcuts: ["cmd+1 (Inbox)", "cmd+shift+n (Check New Mail)", "cmd+option+f (Search)"],
-            fastPlaybook: "For unread checks or summaries, answer in 1 step from visible Inbox text or applescript \"mail_unread_count\" / \"mail_recent_messages\". Otherwise use cmd+option+f to locate emails, open full messages when details matter, and verify recipient/subject/body before sending."
+            fastPlaybook: "For unread checks or summaries, answer in 1 step from visible Inbox text or windows/read_window (no approval popup). Use applescript \"mail_unread_count\" / \"mail_recent_messages\" only as a fallback. Otherwise use cmd+option+f to locate emails, open full messages when details matter, and verify recipient/subject/body before sending."
         ),
         BuiltInAppSkill(
             id: "messages",

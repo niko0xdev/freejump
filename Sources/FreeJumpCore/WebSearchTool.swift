@@ -279,7 +279,14 @@ public actor LiveWebSearchDriver: WebSearchDriver {
     private func searchZeroKeyFallback(query: String, maxResults: Int) async -> Result<[WebSearchResultItem], WebSearchError> {
         var collected: [WebSearchResultItem] = []
 
-        if let ddgURL = URLComponents(string: "https://lite.duckduckgo.com/lite/") {
+        if Self.isNewsQuery(query) {
+            let rssItems = await fetchGoogleNewsRSS(query: query, maxResults: maxResults)
+            for item in rssItems where !collected.contains(where: { $0.url == item.url }) {
+                collected.append(item)
+            }
+        }
+
+        if collected.count < maxResults, let ddgURL = URLComponents(string: "https://lite.duckduckgo.com/lite/") {
             var comps = ddgURL
             comps.queryItems = [URLQueryItem(name: "q", value: query)]
             if let url = comps.url, url.scheme?.lowercased() == "https" {
@@ -289,8 +296,16 @@ public actor LiveWebSearchDriver: WebSearchDriver {
                 if let (data, resp) = try? await session.data(for: req),
                    let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
                    let html = String(data: data, encoding: .utf8) {
-                    collected.append(contentsOf: Self.parseDuckDuckGoLiteHTML(html, maxResults: maxResults))
+                    for item in Self.parseDuckDuckGoLiteHTML(html, maxResults: maxResults) where !collected.contains(where: { $0.url == item.url }) {
+                        collected.append(item)
+                    }
                 }
+            }
+        }
+
+        if collected.isEmpty && !Self.isNewsQuery(query) {
+            for item in await fetchGoogleNewsRSS(query: query, maxResults: maxResults) where !collected.contains(where: { $0.url == item.url }) {
+                collected.append(item)
             }
         }
 
@@ -301,9 +316,93 @@ public actor LiveWebSearchDriver: WebSearchDriver {
         }
 
         guard !collected.isEmpty else {
-            return .failure(.networkFailure("No results returned from DuckDuckGo Lite or Wikipedia."))
+            return .failure(.networkFailure("No results returned from Google News RSS, DuckDuckGo Lite, or Wikipedia."))
         }
         return .success(Array(collected.prefix(maxResults)))
+    }
+
+    public static func isNewsQuery(_ query: String) -> Bool {
+        let lower = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        let markers = [
+            "tin tức", "tin tuc", "đọc báo", "doc bao", "báo hôm nay", "bao hom nay",
+            "thời sự", "thoi su", "tin mới", "tin moi", "news", "headlines", "breaking"
+        ]
+        return markers.contains { lower.contains($0) }
+    }
+
+    private static func isVietnameseQuery(_ query: String) -> Bool {
+        let lower = query.lowercased()
+        let vnKeywords = ["tin", "báo", "bao", "hôm nay", "hom nay", "việt nam", "viet nam", "thời sự", "thoi su", "mới", "đọc"]
+        if vnKeywords.contains(where: { lower.contains($0) }) { return true }
+        let vnChars = "àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ"
+        return lower.contains { vnChars.contains($0) }
+    }
+
+    public static func isGenericTopNewsQuery(_ query: String) -> Bool {
+        var cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Strip numeric dates (e.g. "28/12/2026", "28-12", "2026") and punctuation noise.
+        cleaned = cleaned.replacingOccurrences(of: #"\b\d{1,4}(?:[/\-.]\d{1,4})*\b"#, with: " ", options: .regularExpression)
+        cleaned = cleaned.replacingOccurrences(of: #"[?,!.;:]+"#, with: " ", options: .regularExpression)
+        cleaned = cleaned.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let genericPhrases: Set<String> = [
+            "tin tức", "tin tuc",
+            "tin tức hôm nay", "tin tuc hom nay",
+            "tin tức nổi bật", "tin tuc noi bat",
+            "tin tức nổi bật hôm nay", "tin tuc noi bat hom nay",
+            "tin tức mới nhất", "tin tuc moi nhat",
+            "tin tức việt nam", "tin tuc viet nam",
+            "tin tức việt nam hôm nay", "tin tuc viet nam hom nay",
+            "tin tức hôm nay việt nam", "tin tuc hom nay viet nam",
+            "tin tức thế giới", "tin tuc the gioi",
+            "tin tức thế giới hôm nay", "tin tuc the gioi hom nay",
+            "đọc báo", "doc bao",
+            "đọc báo hôm nay", "doc bao hom nay",
+            "đọc báo tin tức hôm nay", "doc bao tin tuc hom nay",
+            "báo hôm nay", "bao hom nay",
+            "thời sự", "thoi su",
+            "thời sự hôm nay", "thoi su hom nay",
+            "tin mới", "tin moi",
+            "news", "today news", "top news", "top news today",
+            "latest news", "headlines", "breaking news"
+        ]
+        return genericPhrases.contains(cleaned)
+    }
+
+    private func fetchGoogleNewsRSS(query: String, maxResults: Int) async -> [WebSearchResultItem] {
+        let isVN = Self.isVietnameseQuery(query)
+        let localeQuery = isVN ? "hl=vi&gl=VN&ceid=VN:vi" : "hl=en-US&gl=US&ceid=US:en"
+        let urlString: String
+        if Self.isGenericTopNewsQuery(query) {
+            urlString = "https://news.google.com/rss?\(localeQuery)"
+        } else if let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            urlString = "https://news.google.com/rss/search?q=\(encoded)&\(localeQuery)"
+        } else {
+            return []
+        }
+        guard let url = URL(string: urlString), url.scheme?.lowercased() == "https" else {
+            return []
+        }
+        var req = URLRequest(url: url)
+        req.assumesHTTP3Capable = false
+        req.setValue("FreeJump/0.7.21", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            return []
+        }
+        return Self.parseGoogleNewsRSS(data, maxResults: maxResults)
+    }
+
+    /// Parses Google News RSS XML (`<item>` with `<title>`, `<link>`, `<pubDate>`, `<source>`, `<description>`).
+    public static func parseGoogleNewsRSS(_ data: Data, maxResults: Int = 5) -> [WebSearchResultItem] {
+        guard !data.isEmpty, maxResults > 0 else { return [] }
+        let delegate = GoogleNewsRSSParserDelegate(maxResults: maxResults)
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        parser.shouldResolveExternalEntities = false
+        _ = parser.parse()
+        return delegate.items
     }
 
     private func fetchWikipediaSummary(query: String) async -> WebSearchResultItem? {
@@ -317,7 +416,7 @@ public actor LiveWebSearchDriver: WebSearchDriver {
         }
         var req = URLRequest(url: url)
         req.assumesHTTP3Capable = false
-        req.setValue("FreeJump/0.7.20", forHTTPHeaderField: "User-Agent")
+        req.setValue("FreeJump/0.7.21", forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse, http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -435,7 +534,7 @@ public actor LiveWebSearchDriver: WebSearchDriver {
         return decoded
     }
 
-    private static func stripHTMLTags(_ raw: String) -> String {
+    fileprivate static func stripHTMLTags(_ raw: String) -> String {
         let noTags = raw.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
         let unescaped = noTags
             .replacingOccurrences(of: "&amp;", with: "&")
@@ -522,5 +621,84 @@ public enum WebIntentPreFetcher {
             break
         }
         return cleaned.isEmpty ? nil : cleaned
+    }
+}
+
+private final class GoogleNewsRSSParserDelegate: NSObject, XMLParserDelegate {
+    private let maxResults: Int
+    var items: [WebSearchResultItem] = []
+
+    private var inItem = false
+    private var currentElement = ""
+    private var titleBuf = ""
+    private var linkBuf = ""
+    private var pubDateBuf = ""
+    private var sourceBuf = ""
+    private var descBuf = ""
+
+    init(maxResults: Int) {
+        self.maxResults = maxResults
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didStartElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        let name = elementName.lowercased()
+        currentElement = name
+        if name == "item" {
+            inItem = true
+            titleBuf = ""
+            linkBuf = ""
+            pubDateBuf = ""
+            sourceBuf = ""
+            descBuf = ""
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        guard inItem else { return }
+        switch currentElement {
+        case "title": titleBuf.append(string)
+        case "link": linkBuf.append(string)
+        case "pubdate": pubDateBuf.append(string)
+        case "source": sourceBuf.append(string)
+        case "description": descBuf.append(string)
+        default: break
+        }
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        didEndElement elementName: String,
+        namespaceURI: String?,
+        qualifiedName qName: String?
+    ) {
+        let name = elementName.lowercased()
+        if name == "item", inItem {
+            inItem = false
+            guard items.count < maxResults else {
+                parser.abortParsing()
+                return
+            }
+            let title = LiveWebSearchDriver.stripHTMLTags(titleBuf)
+            let link = linkBuf.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty, LiveWebSearchDriver.isSafeHTTPSOrHTTP(link) else { return }
+            let source = LiveWebSearchDriver.stripHTMLTags(sourceBuf)
+            let pubDate = pubDateBuf.trimmingCharacters(in: .whitespacesAndNewlines)
+            let desc = LiveWebSearchDriver.stripHTMLTags(descBuf)
+            var parts: [String] = []
+            if !source.isEmpty { parts.append(source) }
+            if !pubDate.isEmpty { parts.append(pubDate) }
+            if !desc.isEmpty && desc != title && !desc.hasPrefix(title) {
+                parts.append(String(desc.prefix(200)))
+            }
+            let snippet = parts.joined(separator: " · ")
+            items.append(WebSearchResultItem(title: title, url: link, snippet: snippet))
+        }
+        currentElement = ""
     }
 }

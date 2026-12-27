@@ -328,6 +328,8 @@ final class ChatWindowModel: ObservableObject {
     private var activeBackend: (any AgentBackend)?
     private var fastGUIBackend: FastGUIBackend?
     nonisolated(unsafe) private var axDistributedObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var workspaceActivateObserver: NSObjectProtocol?
+    private var lastObservedAppAt: [String: Date] = [:]
 
     init() {
         presencePreferences.migrateIfNeeded()
@@ -435,6 +437,21 @@ final class ChatWindowModel: ObservableObject {
             }
         }
 
+        workspaceActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            let pid = app.processIdentifier
+            let isRegular = (app.activationPolicy == .regular)
+            let name = (app.localizedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let bid = app.bundleIdentifier
+            Task { @MainActor [weak self] in
+                self?.recordActivatedWorkspaceApp(pid: pid, isRegular: isRegular, appName: name, bundleIdentifier: bid)
+            }
+        }
+
         Task {
             await attachObservers()
             await refreshAgents()
@@ -445,6 +462,37 @@ final class ChatWindowModel: ObservableObject {
     deinit {
         if let axDistributedObserver {
             DistributedNotificationCenter.default().removeObserver(axDistributedObserver)
+        }
+        if let workspaceActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceActivateObserver)
+        }
+    }
+
+    private func recordActivatedWorkspaceApp(pid: pid_t, isRegular: Bool, appName: String, bundleIdentifier: String?) {
+        guard memoryPreferences.isMemoryEnabled,
+              isRegular,
+              pid != ProcessInfo.processInfo.processIdentifier,
+              !appName.isEmpty else {
+            return
+        }
+        let lowerName = appName.lowercased()
+        let lowerBid = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if SharedMemoryStore.excludedFrequentAppKeys.contains(lowerName)
+            || (lowerBid.map { SharedMemoryStore.excludedFrequentAppKeys.contains($0) } ?? false) {
+            return
+        }
+        if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleIdentifier, appName: appName) {
+            return
+        }
+        let canonical = SharedMemoryStore.canonicalKeySync(appName: appName, bundleIdentifier: bundleIdentifier)
+        let now = Date()
+        if let last = lastObservedAppAt[canonical], now.timeIntervalSince(last) < 30.0 {
+            return
+        }
+        lastObservedAppAt[canonical] = now
+        let store = memoryStore
+        Task {
+            _ = try? await store.upsertAppSeen(appName: appName, bundleIdentifier: bundleIdentifier, at: now)
         }
     }
 
@@ -462,6 +510,10 @@ final class ChatWindowModel: ObservableObject {
                 self.contextUsage = snapshot.contextUsage
                 self.pendingBudgetPause = snapshot.pendingBudgetPause
                 self.status = self.localizedStatus(snapshot.statusText)
+                AgentDesktopPreviewController.shared.setActiveTaskState(
+                    busy: snapshot.isBusy,
+                    statusText: snapshot.isBusy ? self.status : nil
+                )
                 if let handoff = snapshot.pendingHandoff {
                     HumanHandoffBarController.shared.show(
                         request: handoff,
@@ -856,7 +908,7 @@ final class ChatWindowModel: ObservableObject {
             }
         }
         let snapshot = ReadinessSnapshot(
-            version: "0.7.20",
+            version: "0.7.21",
             activeBackend: useFastGUIEngine ? "fast-gui" : selectedAgentKind.rawValue,
             permissionMode: defaultPermissionMode.rawValue,
             summonShortcut: SummonShortcutPreferences.shared.shortcut.displayString,

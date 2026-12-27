@@ -66,9 +66,15 @@ public enum VettedAppleScriptTemplate: String, Codable, CaseIterable, Sendable {
             return #"""
             tell application "Mail"
                 set outLines to {}
-                set msgs to messages 1 thru (min of {10, count of messages of inbox}) of inbox
-                repeat with m in msgs
-                    set end of outLines to ((sender of m) & " — " & (subject of m))
+                set totalCount to count of messages of inbox
+                if totalCount is 0 then return "Inbox is empty (0 messages)."
+                set cap to totalCount
+                if cap > 10 then set cap to 10
+                repeat with i from 1 to cap
+                    set m to message i of inbox
+                    set readMark to ""
+                    if read status of m is false then set readMark to "[UNREAD] "
+                    set end of outLines to (readMark & (sender of m) & " — " & (subject of m))
                 end repeat
                 set AppleScript's text item delimiters to linefeed
                 return outLines as text
@@ -286,7 +292,7 @@ public actor LiveAPITierDriver: APITierDriver {
             "params": [
                 "protocolVersion": "2024-11-05",
                 "capabilities": [String: Any](),
-                "clientInfo": ["name": "freejump", "version": "0.7.20"]
+                "clientInfo": ["name": "freejump", "version": "0.7.21"]
             ]
         ]
         let initializedMsg: [String: Any] = [

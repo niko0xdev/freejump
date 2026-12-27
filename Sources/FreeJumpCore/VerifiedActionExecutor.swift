@@ -645,6 +645,15 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     payload["added_or_changed"] = filtered.addedCount
                     payload["removed"] = filtered.removedCount
                 }
+                if let resolved = resolvedInfo,
+                   !filtered.unchanged,
+                   !WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: resolved.identity.bundleIdentifier, appName: resolved.identity.appName) {
+                    let rawText = scope.readWindowVisibleText(windowRef: windowRef, maxChars: 2000)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !rawText.isEmpty {
+                        payload["visible_text"] = VaultValueRedactor.shared.redact(SecretRedactor.redactPatterns(rawText))
+                    }
+                }
                 let result: (isError: Bool, payload: [String: Any]) = (false, payload)
                 let doneLabel = PresenceLabelSanitiser.label(
                     actionVerb: "Read",

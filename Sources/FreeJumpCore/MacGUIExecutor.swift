@@ -580,8 +580,9 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 return list
             }()
 
+            let maxPolls = (existingApp == nil) ? 100 : 12
             var placedPID: pid_t?
-            for _ in 0..<40 {
+            for _ in 0..<maxPolls {
                 for pid in candidatePIDs {
                     let excluded = (pid == existingApp?.processIdentifier) ? existingWindowHashes : []
                     if AgentScreenManager.shared.placeWindowOnAgentScreen(pid: pid, excludingWindowHashes: excluded) {
@@ -1591,15 +1592,20 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         }
 
         guard let window = resolveWindowElement(for: root, titleHint: windowTitleHint) else { return "" }
+        return Self.extractVisibleText(from: window, bundleIdentifier: app.bundleIdentifier, maxChars: maxChars)
+    }
 
+    public static func extractVisibleText(from window: AXUIElement, bundleIdentifier: String?, maxChars: Int) -> String {
+        guard maxChars > 0 else { return "" }
+        let searchWeb = shouldSearchForWebArea(bundleIdentifier: bundleIdentifier)
         var webArea: AXUIElement?
         if searchWeb {
-            // Batched BFS up to 150 nodes or 60ms to locate AXWebArea in browsers/Electron apps.
+            // Batched BFS up to 220 nodes or 100ms to locate AXWebArea in browsers/Electron apps.
             let bfsAttrs = [kAXRoleAttribute, kAXChildrenAttribute] as CFArray
-            let bfsDeadline = CFAbsoluteTimeGetCurrent() + 0.06
+            let bfsDeadline = CFAbsoluteTimeGetCurrent() + 0.10
             var bfsQueue: [AXUIElement] = [window]
             var bfsIndex = 0
-            while bfsIndex < bfsQueue.count && bfsIndex < 150 && CFAbsoluteTimeGetCurrent() < bfsDeadline {
+            while bfsIndex < bfsQueue.count && bfsIndex < 220 && CFAbsoluteTimeGetCurrent() < bfsDeadline {
                 let el = bfsQueue[bfsIndex]
                 bfsIndex += 1
                 var valuesRef: CFArray?
@@ -1619,18 +1625,18 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
 
         let start = CFAbsoluteTimeGetCurrent()
         if let webArea {
-            let webText = walkWindowText(from: webArea, maxChars: maxChars, softDeadline: start + 0.22, hardDeadline: start + 0.32, emptyDeadline: start + 0.60)
+            let webText = walkWindowTextStatic(from: webArea, maxChars: maxChars, softDeadline: start + 0.25, hardDeadline: start + 0.40, emptyDeadline: start + 0.70)
             if webText.count >= 40 {
                 return webText
             }
             let fallbackStart = CFAbsoluteTimeGetCurrent()
-            let fallbackText = walkWindowText(from: window, maxChars: maxChars, softDeadline: fallbackStart + 0.22, hardDeadline: fallbackStart + 0.32, emptyDeadline: fallbackStart + 0.60)
+            let fallbackText = walkWindowTextStatic(from: window, maxChars: maxChars, softDeadline: fallbackStart + 0.22, hardDeadline: fallbackStart + 0.32, emptyDeadline: fallbackStart + 0.60)
             return fallbackText.count > webText.count ? fallbackText : webText
         }
-        return walkWindowText(from: window, maxChars: maxChars, softDeadline: start + 0.22, hardDeadline: start + 0.32, emptyDeadline: start + 0.60)
+        return walkWindowTextStatic(from: window, maxChars: maxChars, softDeadline: start + 0.22, hardDeadline: start + 0.32, emptyDeadline: start + 0.60)
     }
 
-    private func walkWindowText(
+    private static func walkWindowTextStatic(
         from startNode: AXUIElement,
         maxChars: Int,
         softDeadline: CFAbsoluteTime,
