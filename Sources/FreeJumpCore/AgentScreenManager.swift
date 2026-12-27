@@ -4,7 +4,7 @@ import CoreGraphics
 import Foundation
 import ObjectiveC.runtime
 
-/// Preferences for the opt-in virtual Agent Display (Beta, Off by default).
+/// Preferences for the virtual Agent Display (On by default; falls back safely if unavailable).
 public final class AgentScreenPreferences: @unchecked Sendable {
     public static let shared = AgentScreenPreferences()
     public static let enabledKey = "io.github.niko0xdev.freejump.agent-screen.enabled"
@@ -21,6 +21,9 @@ public final class AgentScreenPreferences: @unchecked Sendable {
     public var isEnabled: Bool {
         get {
             lock.lock(); defer { lock.unlock() }
+            if defaults.object(forKey: Self.enabledKey) == nil {
+                return true
+            }
             return defaults.bool(forKey: Self.enabledKey)
         }
         set {

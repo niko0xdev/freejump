@@ -580,6 +580,7 @@ final class ChatWindowModel: ObservableObject {
                 if case .running = st {
                     self.status = "Agent Desktop ready (main screen protected)"
                 } else {
+                    self.agentDesktopEnabled = false
                     self.status = self.agentDesktopStatus
                 }
             } else {

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import FreeJumpCore
 
@@ -65,5 +66,21 @@ struct AgentDesktopIsolationTests {
         let moveRes = driver.moveMouse(x: 500, y: 400)
         #expect(moveRes.isError)
         #expect(moveRes.message.contains("main display is protected"))
+    }
+
+    @Test("AgentScreenPreferences defaults isEnabled to true and respects explicit false")
+    func preferencesDefaultEnabled() {
+        let suiteName = "io.github.niko0xdev.freejump.tests.agent-screen-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs = AgentScreenPreferences(defaults: defaults)
+        #expect(prefs.isEnabled == true)
+
+        prefs.isEnabled = false
+        #expect(prefs.isEnabled == false)
+
+        prefs.isEnabled = true
+        #expect(prefs.isEnabled == true)
     }
 }

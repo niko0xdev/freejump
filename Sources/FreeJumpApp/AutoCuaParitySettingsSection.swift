@@ -297,7 +297,7 @@ struct AutoCuaParitySettingsSection: View {
                         .font(.system(size: 11))
                         .foregroundStyle(FJTheme.textSecondary)
                 }
-                Text("Creates an isolated virtual display via runtime CGVirtualDisplay lookup so FreeJump's apps, clicks, and screenshots stay strictly off your main working screen. Off by default; falls back safely if unavailable.")
+                Text("Creates an isolated virtual display via runtime CGVirtualDisplay lookup so FreeJump's apps, clicks, and screenshots stay strictly off your main working screen. On by default; falls back safely if unavailable.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(FJTheme.textSecondary)
             }
