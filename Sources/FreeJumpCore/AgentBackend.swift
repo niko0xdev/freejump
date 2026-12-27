@@ -331,6 +331,8 @@ public enum AgentEvent: Equatable, Sendable {
     case toolResult(ToolResultEvent)
     case permissionRequest(PermissionRequestEvent)
     case usage(UsageEvent)
+    case contextUsage(ContextUsageSnapshot)
+    case handoffRequested(HandoffRequest)
     case terminal(TerminalEvent)
     case diagnostic(String)
 }

@@ -3,6 +3,23 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.16] - 2026-12-27
+
+Major AutoCua-parity feature release implemented natively in pure Swift (zero Python/Rust/Electron dependencies, keeping FreeJump's lightweight footprint and strict approval/Keychain/privacy invariants). Expands FreeJump to `31` validated MCP tools.
+
+### Added
+- **20×20 window occlusion filtering, Apple Vision OCR fusion & Set-of-Mark annotation (`WindowOcclusionFilter`, `VisionElementFusion`, `SetOfMarkAnnotator`)**: Filters hidden Accessibility elements via a 400-point z-order grid, fuses on-device OCR labels (`AXOCRText`) for canvas/Electron apps with secret redaction, renders crisp `#N` magenta-with-black-rim labels AFTER 1080p downscale, and encodes high-clarity JPEG (`0.85`).
+- **Clipboard concealment & skip-scan optimization (`MacGUIExecutor`, `FastGUIBackend`)**: Tags pasted items with `org.nspasteboard.TransientType` + `org.nspasteboard.ConcealedType` so clipboard managers skip agent pastes/vault fills; skips redundant desktop scans immediately after non-visual digest steps (`web_search`, `recall`, `safari_read`, `browser_read`, `browser_scrape`, `index_read`).
+- **Zero-exposure Keychain Credential Vault (`CredentialVault`, `vault_fill`)**: Stores metadata only in `vault-index.json` (`0600`) and secrets strictly in macOS Keychain (`io.github.niko0xdev.freejump.vault`). Supports password/field fill and PIN keypad digit matching; ALWAYS requires explicit approval even in Auto mode; redacts filled values via `VaultValueRedactor`.
+- **Upgraded raw CDP browser engine & guardrailed scraper (`BrowserScriptGuardrails`, `ChromiumTierDriver`, `chromium_tabs`, `chromium_act`, `chromium_scrape`)**: Blocks Chrome Web Store and `chrome://`, enforces script exfiltration guardrails, adds tab management (`list`/`new`/`switch`/`close`), raw CDP `Accessibility.getFullAXTree` reads (zero `Runtime.enable`), trusted input/dialog actions, and persistent chunked scraping (`ScrapeIndexStore`, `0600`).
+- **Universal HTTPS Web Search (`WebSearchTool`, `web_search`)**: Supports Brave, Tavily, and Serper via Keychain API keys plus zero-key DuckDuckGo Lite + Wikipedia summary fallback with `<untrusted_web_result>` framing.
+- **Mid-run context compression, Fast/Quality mode, Human Handoff Bar & Consent Detection (`MidRunContextCompressor`, `HumanHandoffBar`)**: Generation-fenced in-place compaction with live token ring UI, `AgentQualityMode` (`.fast`/`.quality`), structural macOS TCC dialog detection that pauses safely via a non-activating floating **"Click when done"** bar (never auto-clicks Allow).
+- **Opt-in Agent Virtual Display (Beta) (`AgentScreenManager`)**: Runtime `NSClassFromString("CGVirtualDisplay")` lookup (zero private framework links) with `AgentScreenPointerFence` clamping math; gracefully falls back if unavailable.
+- **Mobile device control (`MobileDeviceDriver`, `mobile_control`)**: Argument-array-only `xcrun simctl` (+ optional WDA loopback) and `adb` control with XML UI tree parsing and strict validation (zero `/bin/sh -c`, zero auto-downloads).
+- **Resumable Saved Chats & redacted audit export (`ChatSessionStore`)**: `0600` redacted local session storage with Resume and versioned JSON export.
+- **Opt-in Telegram Remote Control (`TelegramRemoteBridge`)**: Keychain-only bot token, cryptographic 6-digit one-time pairing, fail-closed owner-only authorization, busy rejection, `/status`/`/stop`/`/unpair`, 2s throttled redacted replies, and visible `"Sent via: Telegram"` pill badge.
+- **Domain-matched app skills & new slash commands (`AppSkills`, `AppSkillPacks`, `SlashCommands`)**: Added longest-suffix `matchDomain(hostOrURL:)` with built-in `google_sheets`, `github`, `gmail_web`, and `notion_web` skills, plus `/fast`, `/quality`, `/export`, `/chats`, `/vault`.
+
 ## [0.7.15] - 2026-12-22
 
 Performance and responsiveness release eliminating 1–2 extra LLM turns on running desktop apps (including `Gemini.app`), disabling extended thinking on normal low-effort Fast GUI steps, and fixing a 40–51% Main-Thread CPU spin while running or after opening Doctor.

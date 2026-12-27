@@ -247,6 +247,11 @@ public enum IrreversibleActionClassifier {
                     reason: "Value contains dangerous shell command: \(reason)."
                 )
             }
+        case .vaultFill(_, let field, _, _, _):
+            return IrreversibleActionClassification(
+                category: .accountOrSecurity,
+                reason: "Filling vault secret field '\(field)' always requires your explicit approval."
+            )
         case .memoryRemember(let scope, _, _, _):
             if scope == "global" {
                 return IrreversibleActionClassification(

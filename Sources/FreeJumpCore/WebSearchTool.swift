@@ -1,0 +1,413 @@
+import Foundation
+import Security
+
+public enum WebSearchProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case auto
+    case brave
+    case tavily
+    case serper
+    case duckDuckGoLite = "duckduckgo_lite"
+
+    public var id: Self { self }
+
+    public var displayName: String {
+        switch self {
+        case .auto: return "Auto (Keychain or Free Fallback)"
+        case .brave: return "Brave Search API"
+        case .tavily: return "Tavily API"
+        case .serper: return "Serper API"
+        case .duckDuckGoLite: return "DuckDuckGo Lite + Wikipedia (No Key)"
+        }
+    }
+}
+
+public struct WebSearchResultItem: Codable, Equatable, Sendable {
+    public let title: String
+    public let url: String
+    public let snippet: String
+
+    public init(title: String, url: String, snippet: String) {
+        self.title = title
+        self.url = url
+        self.snippet = snippet
+    }
+}
+
+public enum WebSearchError: Error, Equatable, Sendable {
+    case invalidQuery
+    case networkFailure(String)
+    case missingAPIKey(WebSearchProviderKind)
+    case invalidResponse
+}
+
+/// Keychain-backed configuration store for the universal `web_search` tool.
+/// API keys are NEVER stored in `UserDefaults`, logs, or plaintext config files.
+public final class WebSearchConfigStore: @unchecked Sendable {
+    public static let shared = WebSearchConfigStore()
+    public static let providerKey = "io.github.niko0xdev.freejump.websearch.provider"
+    public static let keychainService = "io.github.niko0xdev.freejump.websearch"
+
+    private let defaults: UserDefaults
+    private let lock = NSLock()
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public var selectedProvider: WebSearchProviderKind {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let raw = defaults.string(forKey: Self.providerKey),
+                  let kind = WebSearchProviderKind(rawValue: raw) else {
+                return .auto
+            }
+            return kind
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            defaults.set(newValue.rawValue, forKey: Self.providerKey)
+        }
+    }
+
+    public func apiKey(for provider: WebSearchProviderKind) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService,
+            kSecAttrAccount as String: provider.rawValue,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var ref: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &ref) == errSecSuccess,
+              let data = ref as? Data,
+              let key = String(data: data, encoding: .utf8),
+              !key.isEmpty else {
+            return nil
+        }
+        return key
+    }
+
+    public func saveAPIKey(_ key: String, for provider: WebSearchProviderKind) {
+        let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService,
+            kSecAttrAccount as String: provider.rawValue
+        ]
+        SecItemDelete(query as CFDictionary)
+        guard !clean.isEmpty, let data = clean.data(using: .utf8) else { return }
+        var attrs = query
+        attrs[kSecValueData as String] = data
+        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(attrs as CFDictionary, nil)
+    }
+
+    public func hasAPIKey(for provider: WebSearchProviderKind) -> Bool {
+        apiKey(for: provider) != nil
+    }
+}
+
+public protocol WebSearchDriver: Sendable {
+    func search(query: String, maxResults: Int) async -> Result<String, WebSearchError>
+}
+
+/// Pure-Swift HTTPS web search driver with Brave/Tavily/Serper support and
+/// zero-key fallback to DuckDuckGo Lite + Wikipedia summary API.
+public actor LiveWebSearchDriver: WebSearchDriver {
+    public static let shared = LiveWebSearchDriver()
+    public static let maxOutputBytes = 8192
+
+    private let session: URLSession
+    private let configStore: WebSearchConfigStore
+
+    public init(session: URLSession? = nil, configStore: WebSearchConfigStore = .shared) {
+        if let session {
+            self.session = session
+        } else {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 10.0
+            cfg.timeoutIntervalForResource = 10.0
+            self.session = URLSession(configuration: cfg)
+        }
+        self.configStore = configStore
+    }
+
+    public func search(query: String, maxResults: Int = 5) async -> Result<String, WebSearchError> {
+        let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanQuery.isEmpty, cleanQuery.count <= 300 else {
+            return .failure(.invalidQuery)
+        }
+        let capped = max(1, min(10, maxResults))
+        let provider = configStore.selectedProvider
+
+        let itemsResult: Result<[WebSearchResultItem], WebSearchError>
+        switch provider {
+        case .brave:
+            itemsResult = await searchBrave(query: cleanQuery, maxResults: capped)
+        case .tavily:
+            itemsResult = await searchTavily(query: cleanQuery, maxResults: capped)
+        case .serper:
+            itemsResult = await searchSerper(query: cleanQuery, maxResults: capped)
+        case .duckDuckGoLite:
+            itemsResult = await searchZeroKeyFallback(query: cleanQuery, maxResults: capped)
+        case .auto:
+            if configStore.hasAPIKey(for: .brave) {
+                itemsResult = await searchBrave(query: cleanQuery, maxResults: capped)
+            } else if configStore.hasAPIKey(for: .tavily) {
+                itemsResult = await searchTavily(query: cleanQuery, maxResults: capped)
+            } else if configStore.hasAPIKey(for: .serper) {
+                itemsResult = await searchSerper(query: cleanQuery, maxResults: capped)
+            } else {
+                itemsResult = await searchZeroKeyFallback(query: cleanQuery, maxResults: capped)
+            }
+        }
+
+        switch itemsResult {
+        case .failure(let err):
+            return .failure(err)
+        case .success(let items):
+            return .success(Self.formatUntrustedResults(query: cleanQuery, items: items))
+        }
+    }
+
+    private func searchBrave(query: String, maxResults: Int) async -> Result<[WebSearchResultItem], WebSearchError> {
+        guard let apiKey = configStore.apiKey(for: .brave) else {
+            return .failure(.missingAPIKey(.brave))
+        }
+        var comps = URLComponents(string: "https://api.search.brave.com/res/v1/web/search")
+        comps?.queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "count", value: String(maxResults))
+        ]
+        guard let url = comps?.url, url.scheme?.lowercased() == "https" else {
+            return .failure(.invalidResponse)
+        }
+        var req = URLRequest(url: url)
+        req.setValue(apiKey, forHTTPHeaderField: "X-Subscription-Token")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let web = json["web"] as? [String: Any],
+                  let results = web["results"] as? [[String: Any]] else {
+                return .failure(.invalidResponse)
+            }
+            let items = results.prefix(maxResults).compactMap { row -> WebSearchResultItem? in
+                guard let title = row["title"] as? String,
+                      let urlStr = row["url"] as? String,
+                      Self.isSafeHTTPSOrHTTP(urlStr) else { return nil }
+                let snippet = (row["description"] as? String) ?? ""
+                return WebSearchResultItem(title: title, url: urlStr, snippet: snippet)
+            }
+            return .success(items)
+        } catch {
+            return .failure(.networkFailure(error.localizedDescription))
+        }
+    }
+
+    private func searchTavily(query: String, maxResults: Int) async -> Result<[WebSearchResultItem], WebSearchError> {
+        guard let apiKey = configStore.apiKey(for: .tavily),
+              let url = URL(string: "https://api.tavily.com/search") else {
+            return .failure(.missingAPIKey(.tavily))
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "api_key": apiKey,
+            "query": query,
+            "max_results": maxResults
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let results = json["results"] as? [[String: Any]] else {
+                return .failure(.invalidResponse)
+            }
+            let items = results.prefix(maxResults).compactMap { row -> WebSearchResultItem? in
+                guard let title = row["title"] as? String,
+                      let urlStr = row["url"] as? String,
+                      Self.isSafeHTTPSOrHTTP(urlStr) else { return nil }
+                let snippet = (row["content"] as? String) ?? ""
+                return WebSearchResultItem(title: title, url: urlStr, snippet: snippet)
+            }
+            return .success(items)
+        } catch {
+            return .failure(.networkFailure(error.localizedDescription))
+        }
+    }
+
+    private func searchSerper(query: String, maxResults: Int) async -> Result<[WebSearchResultItem], WebSearchError> {
+        guard let apiKey = configStore.apiKey(for: .serper),
+              let url = URL(string: "https://google.serper.dev/search") else {
+            return .failure(.missingAPIKey(.serper))
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(apiKey, forHTTPHeaderField: "X-API-KEY")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = ["q": query, "num": maxResults]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let organic = json["organic"] as? [[String: Any]] else {
+                return .failure(.invalidResponse)
+            }
+            let items = organic.prefix(maxResults).compactMap { row -> WebSearchResultItem? in
+                guard let title = row["title"] as? String,
+                      let urlStr = row["link"] as? String,
+                      Self.isSafeHTTPSOrHTTP(urlStr) else { return nil }
+                let snippet = (row["snippet"] as? String) ?? ""
+                return WebSearchResultItem(title: title, url: urlStr, snippet: snippet)
+            }
+            return .success(items)
+        } catch {
+            return .failure(.networkFailure(error.localizedDescription))
+        }
+    }
+
+    private func searchZeroKeyFallback(query: String, maxResults: Int) async -> Result<[WebSearchResultItem], WebSearchError> {
+        var collected: [WebSearchResultItem] = []
+
+        if let ddgURL = URLComponents(string: "https://lite.duckduckgo.com/lite/") {
+            var comps = ddgURL
+            comps.queryItems = [URLQueryItem(name: "q", value: query)]
+            if let url = comps.url, url.scheme?.lowercased() == "https" {
+                var req = URLRequest(url: url)
+                req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X) FreeJump", forHTTPHeaderField: "User-Agent")
+                if let (data, resp) = try? await session.data(for: req),
+                   let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                   let html = String(data: data, encoding: .utf8) {
+                    collected.append(contentsOf: Self.parseDuckDuckGoLiteHTML(html, maxResults: maxResults))
+                }
+            }
+        }
+
+        if collected.count < maxResults, let wikiItem = await fetchWikipediaSummary(query: query) {
+            if !collected.contains(where: { $0.url == wikiItem.url }) {
+                collected.append(wikiItem)
+            }
+        }
+
+        guard !collected.isEmpty else {
+            return .failure(.networkFailure("No results returned from DuckDuckGo Lite or Wikipedia."))
+        }
+        return .success(Array(collected.prefix(maxResults)))
+    }
+
+    private func fetchWikipediaSummary(query: String) async -> WebSearchResultItem? {
+        let slug = query
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "_")
+        guard let encoded = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://en.wikipedia.org/api/rest_v1/page/summary/\(encoded)"),
+              url.scheme?.lowercased() == "https" else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.setValue("FreeJump/0.7.16", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let title = json["title"] as? String,
+              let extract = json["extract"] as? String,
+              !extract.isEmpty else {
+            return nil
+        }
+        let pageURL = ((json["content_urls"] as? [String: Any])?["desktop"] as? [String: Any])?["page"] as? String
+            ?? url.absoluteString
+        return WebSearchResultItem(title: title, url: pageURL, snippet: String(extract.prefix(320)))
+    }
+
+    /// Parses DuckDuckGo Lite HTML result links (`class="result-link"`) and snippets (`class="result-snippet"`).
+    public static func parseDuckDuckGoLiteHTML(_ html: String, maxResults: Int = 5) -> [WebSearchResultItem] {
+        guard let linkRegex = try? NSRegularExpression(
+            pattern: #"<a[^>]*class=['"][^'"]*result-link[^'"]*['"][^>]*href=['"]([^'"]+)['"][^>]*>(.*?)</a>"#,
+            options: [.caseInsensitive, .dotMatchesLineSeparators]
+        ),
+        let snippetRegex = try? NSRegularExpression(
+            pattern: #"<td[^>]*class=['"][^'"]*result-snippet[^'"]*['"][^>]*>(.*?)</td>"#,
+            options: [.caseInsensitive, .dotMatchesLineSeparators]
+        ) else {
+            return []
+        }
+
+        let ns = html as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+        let linkMatches = linkRegex.matches(in: html, range: fullRange)
+        let snippetMatches = snippetRegex.matches(in: html, range: fullRange)
+
+        var items: [WebSearchResultItem] = []
+        for (idx, match) in linkMatches.enumerated() {
+            if items.count >= maxResults { break }
+            let rawHref = ns.substring(with: match.range(at: 1))
+            let rawTitle = ns.substring(with: match.range(at: 2))
+            let resolvedURL = unwrapDuckDuckGoRedirect(rawHref)
+            guard isSafeHTTPSOrHTTP(resolvedURL) else { continue }
+            let title = stripHTMLTags(rawTitle)
+            let snippet = idx < snippetMatches.count
+                ? stripHTMLTags(ns.substring(with: snippetMatches[idx].range(at: 1)))
+                : ""
+            guard !title.isEmpty else { continue }
+            items.append(WebSearchResultItem(title: title, url: resolvedURL, snippet: snippet))
+        }
+        return items
+    }
+
+    public static func formatUntrustedResults(query: String, items: [WebSearchResultItem]) -> String {
+        var lines: [String] = ["<untrusted_web_result query=\"\(ElementTextHygiene.clean(query, maxLength: 100))\">"]
+        for (idx, item) in items.enumerated() {
+            let safeTitle = SecretRedactor.redactPatterns(ElementTextHygiene.clean(item.title, maxLength: 140))
+            let safeURL = item.url.replacingOccurrences(of: "</untrusted_web_result>", with: "")
+            let safeSnippet = SecretRedactor.redactPatterns(ElementTextHygiene.clean(item.snippet, maxLength: 320))
+            lines.append("\(idx + 1). \(safeTitle)\n   \(safeURL)\n   \(safeSnippet)")
+        }
+        lines.append("</untrusted_web_result>")
+        let joined = lines.joined(separator: "\n")
+        return String(joined.prefix(maxOutputBytes))
+    }
+
+    public static func isSafeHTTPSOrHTTP(_ raw: String) -> Bool {
+        guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              url.host?.isEmpty == false else {
+            return false
+        }
+        return true
+    }
+
+    private static func unwrapDuckDuckGoRedirect(_ rawHref: String) -> String {
+        let decoded = rawHref.replacingOccurrences(of: "&amp;", with: "&")
+        if decoded.hasPrefix("//") {
+            return unwrapDuckDuckGoRedirect("https:" + decoded)
+        }
+        if let comps = URLComponents(string: decoded),
+           let host = comps.host?.lowercased(),
+           host.contains("duckduckgo.com"),
+           let target = comps.queryItems?.first(where: { $0.name == "uddg" })?.value {
+            return target
+        }
+        return decoded
+    }
+
+    private static func stripHTMLTags(_ raw: String) -> String {
+        let noTags = raw.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+        let unescaped = noTags
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#x27;", with: "'")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+        return ElementTextHygiene.clean(unescaped, maxLength: 400)
+    }
+}

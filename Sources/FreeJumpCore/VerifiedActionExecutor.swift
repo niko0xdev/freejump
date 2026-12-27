@@ -55,6 +55,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
     private let discoveryHook: AppDiscoveryHook?
     private let apiTierDriver: any APITierDriver
     private let chromiumTierDriver: any ChromiumTierDriver
+    private let credentialVault: CredentialVault
+    private let webSearchDriver: any WebSearchDriver
+    private let mobileDriver: any MobileDeviceDriver
     private let targetPIDProvider: (@Sendable () -> pid_t?)?
     private let permissionModeProvider: (@Sendable () -> PermissionMode)?
     private let auditLog: ActionAuditLog?
@@ -177,6 +180,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         discoveryHook: AppDiscoveryHook? = nil,
         apiTierDriver: any APITierDriver = LiveAPITierDriver.shared,
         chromiumTierDriver: any ChromiumTierDriver = LiveChromiumTierDriver.shared,
+        credentialVault: CredentialVault = .shared,
+        webSearchDriver: any WebSearchDriver = LiveWebSearchDriver.shared,
+        mobileDriver: any MobileDeviceDriver = LiveMobileDeviceDriver.shared,
         targetPIDProvider: (@Sendable () -> pid_t?)? = nil,
         permissionModeProvider: (@Sendable () -> PermissionMode)? = nil,
         auditLog: ActionAuditLog? = ActionAuditLog.shared
@@ -199,6 +205,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         self.memoryPreferences = memoryPreferences
         self.apiTierDriver = apiTierDriver
         self.chromiumTierDriver = chromiumTierDriver
+        self.credentialVault = credentialVault
+        self.webSearchDriver = webSearchDriver
+        self.mobileDriver = mobileDriver
         self.targetPIDProvider = targetPIDProvider
         self.permissionModeProvider = permissionModeProvider
         self.auditLog = auditLog
@@ -2193,6 +2202,170 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (false, ["status": "verified", "tier": "api", "output": output])
             case .failure(let err):
                 return (true, ["status": "refused", "tier": "api", "error": "chromium_webmcp_failed", "message": "\(err)"])
+            }
+
+        case .vaultFill(let entryID, let field, _, let elementID, let submit):
+            let startGen = await generationProvider()
+            guard let entry = await credentialVault.entry(id: entryID) else {
+                return (true, ["status": "refused", "error": "vault_entry_not_found", "message": "Vault entry '\(entryID)' not found."])
+            }
+            let front = guiDriver.frontmostAppInfo()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: front.appName.isEmpty ? entry.domainOrApp : front.appName,
+                windowTitle: entry.label,
+                operationLabel: "Fill vault field '\(field)' from '\(entry.label)'",
+                exactText: nil,
+                presenceLabel: PresenceLabelSanitiser.label(actionVerb: "Fill vault", title: entry.label),
+                toolKind: MacToolName.vaultFill.rawValue,
+                bundleIdentifier: front.bundleIdentifier
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            guard await generationProvider() == startGen, inputStillAllowed else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            guard let secret = await credentialVault.readSecret(entryID: entryID, field: field), !secret.isEmpty else {
+                return (true, ["status": "refused", "error": "vault_field_not_found", "message": "Field '\(field)' not found in vault entry '\(entry.label)'."])
+            }
+            VaultValueRedactor.shared.record(secret: secret)
+            let outcome: VerifiedActionOutcome
+            if field.lowercased() == "pin" {
+                let snapshot = guiDriver.frontmostElementTable(limit: 80)
+                guard let keys = CredentialVault.findPINKeyElements(for: secret, in: snapshot) else {
+                    return (true, ["status": "refused", "error": "pin_keypad_not_found", "message": "Could not locate all digit keys on the visible PIN keypad."])
+                }
+                var allOK = true
+                for keyEl in keys {
+                    let stepRes = guiDriver.actOnElement(id: keyEl.id, action: .press)
+                    if stepRes.isError { allOK = false; break }
+                }
+                outcome = allOK ? .verified(detail: "PIN entered from vault entry '\(entry.label)'.") : .uncertain(reason: "PIN entry stopped partway.")
+            } else if let elID = elementID {
+                outcome = guiDriver.actOnElement(id: elID, action: .paste(text: secret, submit: submit))
+            } else {
+                outcome = guiDriver.pasteText(secret, submit: submit)
+            }
+            await auditLog?.record(
+                appName: front.appName.isEmpty ? entry.domainOrApp : front.appName,
+                toolName: "vault_fill",
+                actionCategory: "account_or_security",
+                executionPath: "vault",
+                approvalDecision: "approved",
+                outcome: outcome.statusString
+            )
+            // NEVER return or echo the secret value!
+            return (outcome.isError, [
+                "status": outcome.statusString,
+                "message": outcome.isError
+                    ? "Could not fill '\(field)' from vault entry '\(entry.label)'."
+                    : "Filled '\(field)' from vault entry '\(entry.label)'."
+            ])
+
+        case .chromiumTabs(let action, let urlString, let tabID, let port, let host):
+            let startGen = await generationProvider()
+            if action != "list" {
+                let decision = await approveOrAutoApprove(
+                    generation: startGen,
+                    call: call,
+                    appName: "Google Chrome",
+                    windowTitle: "Chromium Tabs",
+                    operationLabel: "Chromium tab \(action)\(urlString.map { " \($0)" } ?? "")",
+                    presenceLabel: PresenceLabelSanitiser.label(actionVerb: "Browser tab", title: action),
+                    toolKind: MacToolName.chromiumTabs.rawValue,
+                    bundleIdentifier: "com.google.Chrome"
+                )
+                guard decision == .approved else {
+                    return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+                }
+            }
+            let parsedURL = urlString.flatMap { URL(string: $0) }
+            let res = await chromiumTierDriver.manageTabs(action: action, url: parsedURL, tabID: tabID, port: port, host: host)
+            switch res {
+            case .success(let output):
+                return (false, ["status": "verified", "tier": "api", "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "chromium_tabs_failed", "message": "\(err)"])
+            }
+
+        case .chromiumAct(let action, let x, let y, let text, let key, let acceptDialog, let port, let host):
+            let startGen = await generationProvider()
+            let decision = await approveOrAutoApprove(
+                generation: startGen,
+                call: call,
+                appName: "Google Chrome",
+                windowTitle: "Chromium Action",
+                operationLabel: "Chromium \(action)",
+                exactText: text,
+                presenceLabel: PresenceLabelSanitiser.label(actionVerb: "Browser", title: action),
+                toolKind: MacToolName.chromiumAct.rawValue,
+                bundleIdentifier: "com.google.Chrome"
+            )
+            guard decision == .approved else {
+                return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+            }
+            let res = await chromiumTierDriver.dispatchAction(
+                action: action, x: x, y: y, text: text, key: key, acceptDialog: acceptDialog, port: port, host: host
+            )
+            switch res {
+            case .success(let output):
+                return (false, ["status": "verified", "tier": "api", "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "chromium_act_failed", "message": "\(err)"])
+            }
+
+        case .chromiumScrape(let mode, let offset, let maxChars, let port, let host):
+            let res = await chromiumTierDriver.scrapeStructured(mode: mode, offset: offset, maxChars: maxChars, port: port, host: host)
+            switch res {
+            case .success(let output):
+                return (false, ["status": "verified", "tier": "api", "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "chromium_scrape_failed", "message": "\(err)"])
+            }
+
+        case .webSearch(let query, let maxResults):
+            let res = await webSearchDriver.search(query: query, maxResults: maxResults)
+            switch res {
+            case .success(let output):
+                return (false, ["status": "verified", "tier": "api", "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "web_search_failed", "message": "\(err)"])
+            }
+
+        case .mobileControl(let platformRaw, let actionRaw, let deviceID, let target, let x, let y, let x2, let y2, let text):
+            guard let platform = MobilePlatform(rawValue: platformRaw),
+                  let action = MobileControlAction(rawValue: actionRaw) else {
+                return (true, ["status": "refused", "error": "invalid_arguments", "message": "Invalid mobile platform or action."])
+            }
+            if action.isMutating {
+                let startGen = await generationProvider()
+                let decision = await approveOrAutoApprove(
+                    generation: startGen,
+                    call: call,
+                    appName: platform == .iosSimulator ? "iOS Simulator" : "Android",
+                    windowTitle: deviceID ?? action.rawValue,
+                    operationLabel: "Mobile \(platform.rawValue): \(action.rawValue)",
+                    exactText: text ?? target,
+                    presenceLabel: PresenceLabelSanitiser.label(actionVerb: "Mobile", title: action.rawValue),
+                    toolKind: MacToolName.mobileControl.rawValue,
+                    bundleIdentifier: nil
+                )
+                guard decision == .approved else {
+                    return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
+                }
+            }
+            let req = MobileDeviceRequest(
+                platform: platform, action: action, deviceID: deviceID,
+                target: target, x: x, y: y, x2: x2, y2: y2, text: text
+            )
+            let res = await mobileDriver.execute(req)
+            switch res {
+            case .success(let output):
+                return (false, ["status": "verified", "tier": "api", "output": output])
+            case .failure(let err):
+                return (true, ["status": "refused", "tier": "api", "error": "mobile_control_failed", "message": "\(err)"])
             }
         }
     }

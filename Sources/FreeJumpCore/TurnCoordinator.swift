@@ -46,6 +46,8 @@ public struct TurnCoordinatorSnapshot: Equatable, Sendable {
     public let needsUserInput: Bool
     public let usage: TaskUsageSnapshot
     public let pendingBudgetPause: UsageBudgetPause?
+    public let contextUsage: ContextUsageSnapshot?
+    public let pendingHandoff: HandoffRequest?
 
     public init(
         sessionID: UUID,
@@ -59,7 +61,9 @@ public struct TurnCoordinatorSnapshot: Equatable, Sendable {
         isStopping: Bool,
         needsUserInput: Bool = false,
         usage: TaskUsageSnapshot = .zero,
-        pendingBudgetPause: UsageBudgetPause? = nil
+        pendingBudgetPause: UsageBudgetPause? = nil,
+        contextUsage: ContextUsageSnapshot? = nil,
+        pendingHandoff: HandoffRequest? = nil
     ) {
         self.sessionID = sessionID
         self.generation = generation
@@ -73,6 +77,8 @@ public struct TurnCoordinatorSnapshot: Equatable, Sendable {
         self.needsUserInput = needsUserInput
         self.usage = usage
         self.pendingBudgetPause = pendingBudgetPause
+        self.contextUsage = contextUsage
+        self.pendingHandoff = pendingHandoff
     }
 }
 
@@ -122,6 +128,8 @@ public actor TurnCoordinator {
     private var presenceSink: (any AgentPresenceSink)?
     private let usageTracker: UsageTracker
     private var latestUsage: TaskUsageSnapshot = .zero
+    private var latestContextUsage: ContextUsageSnapshot? = nil
+    public private(set) var pendingHandoff: HandoffRequest? = nil
     public private(set) var pendingBudgetPause: UsageBudgetPause?
     private var lastSubmittedPrompt: String = ""
 
@@ -195,7 +203,9 @@ public actor TurnCoordinator {
             isStopping: isStopping,
             needsUserInput: needsUserInput,
             usage: latestUsage,
-            pendingBudgetPause: pendingBudgetPause
+            pendingBudgetPause: pendingBudgetPause,
+            contextUsage: latestContextUsage,
+            pendingHandoff: pendingHandoff
         )
     }
 
@@ -608,6 +618,16 @@ public actor TurnCoordinator {
                 await self?.recordUsageAsync(usageEvent, model: modelName, generation: eventGeneration)
             }
 
+        case .contextUsage(let ctx):
+            latestContextUsage = ctx
+            notify()
+
+        case .handoffRequested(let req):
+            pendingHandoff = req
+            statusText = req.appName.map { "Waiting for you in \($0)" } ?? "Waiting for you..."
+            emitPresence(phase: .awaitingApproval, label: "Waiting for you", toolKind: "handoff", generation: eventGeneration)
+            notify()
+
         case .diagnostic(let message):
             transcript.append(TranscriptItem(turnID: turnID, kind: .diagnostic(message)))
             notify()
@@ -618,6 +638,7 @@ public actor TurnCoordinator {
             terminalSeenForTurn.insert(turnID)
             lastTerminal = terminal
             pendingPermission = nil
+            pendingHandoff = nil
 
             switch terminal.outcome {
             case .success(let finalText):

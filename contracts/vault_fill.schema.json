@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "vault_fill",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["entry_id", "field"],
+  "properties": {
+    "entry_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "field": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "element_ref": { "type": "string", "pattern": "^el_[a-zA-Z0-9_-]{8,64}$", "maxLength": 72 },
+    "element_id": { "type": "integer", "minimum": 1, "maximum": 500 },
+    "submit": { "type": "boolean" }
+  }
+}

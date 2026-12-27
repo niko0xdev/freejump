@@ -104,6 +104,8 @@ public protocol MacGUIDriver: AnyObject, Sendable {
     func backgroundPressKey(pid: pid_t, combo: String) -> VerifiedActionOutcome?
     func backgroundScroll(pid: pid_t, windowTitleHint: String?, dx: Int, dy: Int) -> VerifiedActionOutcome?
     func runningAppPID(bundleIdentifiers: [String], appName: String) -> pid_t?
+    func detectBlockingConsentDialog() -> (ownerApp: String, dialogTitle: String)?
+    func fuseOCRAndAnnotate(capture: ScreenCaptureResult, elements: [ActionableElement]) -> (jpegBase64: String, fusedElements: [ActionableElement])?
 }
 
 public extension MacGUIDriver {
@@ -156,6 +158,8 @@ public extension MacGUIDriver {
     func backgroundPressKey(pid: pid_t, combo: String) -> VerifiedActionOutcome? { nil }
     func backgroundScroll(pid: pid_t, windowTitleHint: String?, dx: Int, dy: Int) -> VerifiedActionOutcome? { nil }
     func runningAppPID(bundleIdentifiers: [String], appName: String) -> pid_t? { nil }
+    func detectBlockingConsentDialog() -> (ownerApp: String, dialogTitle: String)? { nil }
+    func fuseOCRAndAnnotate(capture: ScreenCaptureResult, elements: [ActionableElement]) -> (jpegBase64: String, fusedElements: [ActionableElement])? { nil }
 }
 
 /// Native macOS GUI driver using NSWorkspace, ScreenCaptureKit, and CGEvent.
@@ -842,9 +846,8 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                     mode: privacyMode,
                     targetWindowRectNorm: nil
                 )
-                let cgImage = privacyResult.image
-                let rep = NSBitmapImageRep(cgImage: cgImage)
-                guard let jpegData = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.62]) else {
+                let cgImage = SetOfMarkAnnotator.downscaleTo1080pIfNeeded(privacyResult.image)
+                guard let jpegData = SetOfMarkAnnotator.encodeHighClarityJPEG(cgImage: cgImage, quality: SetOfMarkAnnotator.defaultJPEGQuality) else {
                     return .failure(.captureFailed)
                 }
 
@@ -1624,8 +1627,14 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         guard liveInputFence.allows(permit), isCurrentKeyboardTarget(target) else {
             return .refused(reason: "Input stopped or the target changed before paste.")
         }
+        // Tag pasteboard item with nspasteboard.org Concealed/Transient markers so clipboard-history
+        // apps (Maccy, Raycast, Alfred, Paste) skip agent pastes and vault fills.
         pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        let transientItem = NSPasteboardItem()
+        transientItem.setString(text, forType: .string)
+        transientItem.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        transientItem.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        pasteboard.writeObjects([transientItem])
         let ourChangeCount = pasteboard.changeCount
         defer {
             // Restore previous clipboard only if nothing else modified it in the meantime.
@@ -2001,6 +2010,9 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             clearElementCache()
             return ActionableElementSnapshot(appName: appName, windowTitle: "", elements: [], truncated: false)
         }
+        if Self.shouldSearchForWebArea(bundleIdentifier: bundleID) {
+            waitForBrowserWebAreaIfNeeded(root: root, window: window, bundleID: bundleID)
+        }
         var titleRef: CFTypeRef?
         let windowTitle = ElementTextHygiene.clean(
             AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &titleRef) == .success ? (titleRef as? String) : nil,
@@ -2178,8 +2190,47 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             truncated = true
         }
 
-        // Renumber with overlay-layer items first (#1, #2, ...) followed by background window controls.
-        let orderedPairs = overlayElements + baseElements
+        // Renumber with overlay-layer items first (#1, #2, ...) followed by occlusion-filtered background controls.
+        let windowFrame: CGRect? = {
+            var posRef: CFTypeRef?
+            var sizeRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posRef) == .success,
+                  AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeRef) == .success,
+                  let p = posRef, let s = sizeRef else { return nil }
+            return extractRect(posObj: p, sizeObj: s)
+        }()
+        let filteredBasePairs: [(element: AXUIElement, snapshot: ActionableElement, visibilityPercent: Int)]
+        if let windowFrame {
+            let stack = WindowOcclusionFilter.liveWindowStack()
+            let baseSnapshots = baseElements.map(\.snapshot)
+            let visible = WindowOcclusionFilter.filter(
+                elements: baseSnapshots,
+                owningWindowFrame: windowFrame,
+                owningPID: app.processIdentifier,
+                windowStack: stack
+            )
+            // Preserve matching AXUIElement references by object geometry/label signature.
+            var remaining = baseElements
+            var matched: [(element: AXUIElement, snapshot: ActionableElement, visibilityPercent: Int)] = []
+            matched.reserveCapacity(visible.count)
+            for item in visible {
+                if let idx = remaining.firstIndex(where: {
+                    $0.snapshot.role == item.element.role
+                        && $0.snapshot.label == item.element.label
+                        && $0.snapshot.centerX == item.element.centerX
+                        && $0.snapshot.centerY == item.element.centerY
+                }) {
+                    let pair = remaining.remove(at: idx)
+                    matched.append((element: pair.element, snapshot: pair.snapshot, visibilityPercent: item.visibilityPercent))
+                }
+            }
+            filteredBasePairs = matched
+        } else {
+            filteredBasePairs = baseElements.map { ($0.element, $0.snapshot, 100) }
+        }
+
+        let orderedPairs: [(element: AXUIElement, snapshot: ActionableElement, visibilityPercent: Int)] =
+            overlayElements.map { ($0.element, $0.snapshot, 100) } + filteredBasePairs
         var numberedItems: [ActionableElement] = []
         var nextCache: [Int: (element: AXUIElement, snapshot: ActionableElement, appName: String, bundleID: String?)] = [:]
         numberedItems.reserveCapacity(orderedPairs.count)
@@ -2201,7 +2252,8 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 help: s.help,
                 dialogContext: s.dialogContext,
                 isFocused: s.isFocused,
-                secondaryActions: s.secondaryActions
+                secondaryActions: s.secondaryActions,
+                visibilityPercent: pair.visibilityPercent < 100 ? pair.visibilityPercent : nil
             )
             numberedItems.append(numbered)
             nextCache[newID] = (element: pair.element, snapshot: numbered, appName: appName, bundleID: bundleID)
@@ -2352,6 +2404,133 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 return nil
             }
             return jpeg.base64EncodedString()
+        }
+    }
+
+    /// Bounded poll for `AXWebArea` readiness on Chromium/Safari/Firefox windows (max 1.5s, 20ms step).
+    /// Returns immediately if the window already has content or is a non-web utility window.
+    private func waitForBrowserWebAreaIfNeeded(root: AXUIElement, window: AXUIElement, bundleID: String?) {
+        guard Self.shouldSearchForWebArea(bundleIdentifier: bundleID) else { return }
+        if Self.containsAXWebArea(in: window, depth: 0, maxDepth: 6) {
+            return
+        }
+        let deadline = CFAbsoluteTimeGetCurrent() + 1.5
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            usleep(20_000)
+            if Self.containsAXWebArea(in: window, depth: 0, maxDepth: 6) {
+                return
+            }
+        }
+    }
+
+    private static func containsAXWebArea(in element: AXUIElement, depth: Int, maxDepth: Int) -> Bool {
+        var roleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success,
+           let role = roleRef as? String,
+           role == "AXWebArea" {
+            return true
+        }
+        guard depth < maxDepth,
+              let children = copyArrayAttribute(element, attribute: kAXChildrenAttribute as CFString) else {
+            return false
+        }
+        for child in children.prefix(24) {
+            if containsAXWebArea(in: child, depth: depth + 1, maxDepth: maxDepth) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Structurally detects macOS permission/consent dialogs carrying negative buttons like
+    /// "Don't Allow", "Deny", or "Không cho phép". NEVER auto-clicks Allow — returns metadata
+    /// so the agent can pause and hand control to the human via HumanHandoffBar.
+    public func detectBlockingConsentDialog() -> (ownerApp: String, dialogTitle: String)? {
+        guard isAccessibilityTrusted else { return nil }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let denyTokens = ["don't allow", "dont allow", "deny", "không cho phép", "từ chối"]
+        let candidatePIDs = NSWorkspace.shared.runningApplications.filter { app in
+            guard !app.isTerminated, app.processIdentifier != ownPID else { return false }
+            let bid = (app.bundleIdentifier ?? "").lowercased()
+            let name = (app.localizedName ?? "").lowercased()
+            return bid.contains("user.notification")
+                || bid.contains("coreServicesuiagent".lowercased())
+                || bid.contains("securityagent")
+                || bid.contains("tcc")
+                || name.contains("usernotification")
+                || app.isActive
+        }
+        for app in candidatePIDs {
+            let root = AXUIElementCreateApplication(app.processIdentifier)
+            _ = AXUIElementSetMessagingTimeout(root, 0.15)
+            guard let windows = Self.copyArrayAttribute(root, attribute: kAXWindowsAttribute as CFString) else {
+                continue
+            }
+            for win in windows.prefix(6) {
+                var subRef: CFTypeRef?
+                var roleRef: CFTypeRef?
+                _ = AXUIElementCopyAttributeValue(win, kAXSubroleAttribute as CFString, &subRef)
+                _ = AXUIElementCopyAttributeValue(win, kAXRoleAttribute as CFString, &roleRef)
+                let sub = (subRef as? String) ?? ""
+                let role = (roleRef as? String) ?? ""
+                guard sub == "AXDialog" || sub == "AXSystemDialog" || role == "AXSheet" else { continue }
+                if Self.windowContainsButton(matching: denyTokens, in: win, depth: 0, maxDepth: 4) {
+                    var titleRef: CFTypeRef?
+                    _ = AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleRef)
+                    let title = ElementTextHygiene.clean(titleRef as? String, maxLength: 100)
+                    let owner = app.localizedName ?? app.bundleIdentifier ?? "macOS"
+                    return (ownerApp: owner, dialogTitle: title.isEmpty ? "Permission dialog" : title)
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func windowContainsButton(matching tokens: [String], in root: AXUIElement, depth: Int, maxDepth: Int) -> Bool {
+        var roleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &roleRef) == .success,
+           let role = roleRef as? String,
+           role == "AXButton" {
+            var titleRef: CFTypeRef?
+            var descRef: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(root, kAXTitleAttribute as CFString, &titleRef)
+            _ = AXUIElementCopyAttributeValue(root, kAXDescriptionAttribute as CFString, &descRef)
+            let label = ((titleRef as? String) ?? (descRef as? String) ?? "").lowercased()
+            if tokens.contains(where: { label.contains($0) }) {
+                return true
+            }
+        }
+        guard depth < maxDepth,
+              let children = copyArrayAttribute(root, attribute: kAXChildrenAttribute as CFString) else {
+            return false
+        }
+        for child in children.prefix(30) {
+            if windowContainsButton(matching: tokens, in: child, depth: depth + 1, maxDepth: maxDepth) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Fuses Apple Vision OCR regions into `elements` and draws crisp Set-of-Mark `#N` labels
+    /// onto a 1080p-bounded high-clarity JPEG (quality 0.85).
+    public func fuseOCRAndAnnotate(
+        capture: ScreenCaptureResult,
+        elements: [ActionableElement]
+    ) -> (jpegBase64: String, fusedElements: [ActionableElement])? {
+        return autoreleasepool {
+            guard let data = Data(base64Encoded: capture.jpegBase64),
+                  let nsImage = NSImage(data: data),
+                  let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                return nil
+            }
+            let regions = VisionElementFusion.recognizeRegions(in: cgImage, mapping: capture.mapping)
+            let fused = VisionElementFusion.fuse(ocrRegions: regions, into: elements)
+            let annotated = SetOfMarkAnnotator.annotate(cgImage: cgImage, elements: fused, mapping: capture.mapping)
+            guard let jpeg = SetOfMarkAnnotator.encodeHighClarityJPEG(cgImage: annotated, quality: SetOfMarkAnnotator.defaultJPEGQuality) else {
+                return nil
+            }
+            return (jpegBase64: jpeg.base64EncodedString(), fusedElements: fused)
         }
     }
 
