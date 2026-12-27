@@ -456,20 +456,29 @@ public actor AgentScreenManager {
         let safeW = max(800, min(width, 2560))
         let safeH = max(600, min(height, 1600))
 
-        let descriptor = descClass.init()
-        descriptor.setValue("FreeJump Agent Screen", forKey: "name")
-        descriptor.setValue(NSNumber(value: safeW), forKey: "maxPixelsWide")
-        descriptor.setValue(NSNumber(value: safeH), forKey: "maxPixelsHigh")
-        descriptor.setValue(NSValue(size: NSSize(width: 320, height: 200)), forKey: "sizeInMillimeters")
-        descriptor.setValue(NSNumber(value: UInt32(0xF00D)), forKey: "vendorID")
-        descriptor.setValue(NSNumber(value: UInt32(0x0001)), forKey: "productID")
-        descriptor.setValue(NSNumber(value: UInt32(0x0001)), forKey: "serialNum")
-        descriptor.setValue(DispatchQueue.main, forKey: "queue")
-
         let initSel = NSSelectorFromString("initWithDescriptor:")
-        guard let allocated = (displayClass as AnyObject).perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() as? NSObject,
-              allocated.responds(to: initSel),
-              let displayObj = allocated.perform(initSel, with: descriptor)?.takeRetainedValue() as? NSObject else {
+        let baseSerial = UInt32(truncatingIfNeeded: ProcessInfo.processInfo.processIdentifier)
+        var resolvedDisplay: NSObject?
+        for attempt: UInt32 in 0..<8 {
+            let serial = max(1, baseSerial &+ attempt)
+            let descriptor = descClass.init()
+            descriptor.setValue("FreeJump Agent Screen", forKey: "name")
+            descriptor.setValue(NSNumber(value: safeW), forKey: "maxPixelsWide")
+            descriptor.setValue(NSNumber(value: safeH), forKey: "maxPixelsHigh")
+            descriptor.setValue(NSValue(size: NSSize(width: 320, height: 200)), forKey: "sizeInMillimeters")
+            descriptor.setValue(NSNumber(value: UInt32(0xF00D)), forKey: "vendorID")
+            descriptor.setValue(NSNumber(value: UInt32(0x0001)), forKey: "productID")
+            descriptor.setValue(NSNumber(value: serial), forKey: "serialNum")
+            descriptor.setValue(DispatchQueue.main, forKey: "queue")
+
+            if let allocated = (displayClass as AnyObject).perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() as? NSObject,
+               allocated.responds(to: initSel),
+               let disp = allocated.perform(initSel, with: descriptor)?.takeRetainedValue() as? NSObject {
+                resolvedDisplay = disp
+                break
+            }
+        }
+        guard let displayObj = resolvedDisplay else {
             return .unavailable(reason: "Failed to initialize CGVirtualDisplay.")
         }
 
@@ -569,15 +578,26 @@ public actor AgentScreenManager {
         return moved
     }
 
-    /// Returns true if `pid` already owns at least one AX window whose center lies on the Agent Display.
+    /// Returns true if `pid` already owns at least one standard AX window whose center lies on the Agent Display.
+    /// Ignores Finder/desktop background canvases so `open_app("Finder")` never raises the user's main-display Finder.
     public nonisolated func raiseExistingWindowOnAgentScreen(pid: pid_t) -> Bool {
         guard let bounds = virtualBounds() else { return false }
+        let isFinder = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder"
         let root = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(root, 0.2)
         guard let wins = Self.axWindows(for: root) else { return false }
         for win in wins {
+            var subroleRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(win, kAXSubroleAttribute as CFString, &subroleRef) == .success,
+               let subrole = subroleRef as? String,
+               subrole != "AXStandardWindow" {
+                continue
+            }
             guard let origin = Self.windowOrigin(win) else { continue }
             let size = Self.windowSize(win) ?? CGSize(width: 100, height: 100)
+            if isFinder && size.width >= bounds.width * 0.98 && size.height >= bounds.height * 0.98 {
+                continue
+            }
             let center = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
             if bounds.contains(center) {
                 var minRef: CFTypeRef?

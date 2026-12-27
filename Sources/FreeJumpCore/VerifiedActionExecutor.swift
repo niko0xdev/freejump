@@ -2386,7 +2386,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     call: call,
                     appName: target.info.appName,
                     windowTitle: target.info.title,
-                    elementLabel: pathLabel,
+                    elementLabel: menuPath.last ?? pathLabel,
                     operationLabel: "Invoke menu \(pathLabel) in \(target.info.appName)",
                     presenceLabel: PresenceLabelSanitiser.label(actionVerb: "Menu", title: menuPath.last),
                     toolKind: MacToolName.invokeMenu.rawValue,

@@ -3,6 +3,17 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.19] - 2026-12-27
+
+Bug fixes uncovered by the 100-case non-intrusive full E2E test suite.
+
+### Fixed
+- **Multi-process `CGVirtualDisplay` collision (`AgentScreenManager`)**: Replaced hardcoded `serialNum = 0x0001` with PID-derived `serialNum` + 8-attempt retry so a second FreeJump instance or E2E harness can create its own isolated virtual display cleanly.
+- **Zero-LLM `WebIntentPreFetcher` payload key (`FastGUIBackend`)**: Read `fetched.payload["output"]` (matching `VerifiedActionExecutor`'s `web_search` response contract) so live price/weather/news pre-fetch results actually inject into Step 1 for 1-turn answers.
+- **False-positive approval on `"Format"` menu bar category (`VerifiedActionExecutor`)**: Pass leaf item `menuPath.last` as `elementLabel` for `invoke_menu` so benign actions like `Format → Make Plain Text` don't trigger disk-format confirmation while destructive leaf items (`Delete...`, `Format Disk`, `Quit`) remain strictly gated.
+- **Unchanged `read_window(changes_only: true)` invalidated live `element_ref` handles (`WindowScope`)**: Re-key the fresh snapshot's live driver handles under the prior snapshot's `element_ref` strings when a diff check reports `unchanged`, so callers can act directly on existing refs without re-reading.
+- **Finder desktop canvas raised on Agent Desktop (`AgentScreenManager`)**: Ignore non-standard/full-display Finder desktop windows in `raiseExistingWindowOnAgentScreen(pid:)` so `open_app("Finder")` never steals focus from the user's main display.
+
 ## [0.7.18] - 2026-12-27
 
 Everyday-work latency optimization release focused on faster web lookups, Slack/Mail/Notes checks, and Isolated Agent Desktop responsiveness — zero safety or approval compromises.

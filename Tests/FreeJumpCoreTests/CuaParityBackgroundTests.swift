@@ -59,10 +59,13 @@ struct CuaParityBackgroundTests {
         #expect(qRead.totalNodes == 2)
 
         // Second read with no change reports unchanged.
+        let baselineRef = try scope.readWindowFiltered(windowRef: ref, query: nil, changesOnly: false).snapshot.nodes[0].elementRef
         let sameRead = try scope.readWindowFiltered(windowRef: ref, query: nil, changesOnly: true)
         #expect(sameRead.unchanged == true)
         #expect(sameRead.snapshot.nodes.isEmpty)
         #expect(sameRead.sinceSnapshotID != nil)
+        // Prior element_ref MUST remain valid after an unchanged diff check!
+        #expect((try? scope.resolveElement(elementRef: baselineRef, requireNonSecure: false)) != nil)
 
         // Modify node value -> diff returns only changed node.
         driver.nodes = [
@@ -83,6 +86,12 @@ struct CuaParityBackgroundTests {
         #expect(IrreversibleActionClassifier.classify(call: quitCall)?.category == .delete)
         let saveCall = ValidatedMacToolCall.invokeMenu(windowRef: "win_abcd1234efgh", menuPath: ["File", "Save"])
         #expect(IrreversibleActionClassifier.classify(call: saveCall) == nil)
+        let formatPlainCall = ValidatedMacToolCall.invokeMenu(windowRef: "win_abcd1234efgh", menuPath: ["Format", "Make Plain Text"])
+        #expect(IrreversibleActionClassifier.classify(call: formatPlainCall, elementLabel: "Make Plain Text") == nil)
+        let formatDiskCall = ValidatedMacToolCall.invokeMenu(windowRef: "win_abcd1234efgh", menuPath: ["Format", "Format Disk"])
+        #expect(IrreversibleActionClassifier.classify(call: formatDiskCall, elementLabel: "Format Disk") != nil)
+        let deleteMenuCall = ValidatedMacToolCall.invokeMenu(windowRef: "win_abcd1234efgh", menuPath: ["File", "Delete..."])
+        #expect(IrreversibleActionClassifier.classify(call: deleteMenuCall, elementLabel: "Delete...")?.category == .delete)
 
         #expect(throws: MacToolContractError.invalidArguments) {
             _ = try MacToolContractValidator.validate(toolName: "invoke_menu", arguments: ["window_ref": "win_abcd1234efgh", "menu_path": ["File"]])

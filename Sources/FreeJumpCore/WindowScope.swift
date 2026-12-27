@@ -551,9 +551,9 @@ public final class WindowScopeManager: @unchecked Sendable {
         query: String? = nil,
         changesOnly: Bool = false
     ) throws -> FilteredWindowRead {
-        let prevEntry: (snapshotID: String, signatures: Set<String>)? = {
+        let (prevEntry, priorRecord): ((snapshotID: String, signatures: Set<String>)?, SnapshotRecord?) = {
             lock.lock(); defer { lock.unlock() }
-            return previousNodeSignatures[windowRef]
+            return (previousNodeSignatures[windowRef], latestSnapshots[windowRef])
         }()
 
         let full = try readWindow(windowRef: windowRef)
@@ -579,8 +579,55 @@ public final class WindowScopeManager: @unchecked Sendable {
             let addedOrChanged = queryFiltered.filter { !prev.signatures.contains(Self.nodeSignature($0)) }
             let removedCount = prev.signatures.subtracting(currentSignatures).count
             let isUnchanged = addedOrChanged.isEmpty && removedCount == 0
+            // When nothing changed, re-key the FRESH snapshot's live driver handles under the
+            // prior snapshot's element_refs so callers can keep acting on refs from before the diff check.
+            if isUnchanged, let priorRecord, priorRecord.expiry > nowProvider() {
+                lock.lock()
+                if let freshRecord = latestSnapshots[windowRef] {
+                    var priorBySig: [String: [String]] = [:]
+                    for (oldRef, entry) in priorRecord.elementsByRef {
+                        let sig = Self.nodeSignature(entry.node)
+                        priorBySig[sig, default: []].append(oldRef)
+                    }
+                    var remapped: [String: (handle: UUID, node: AXSnapshotNode, originalLabel: String, originalValue: String?)] = [:]
+                    for (freshRef, entry) in freshRecord.elementsByRef {
+                        let sig = Self.nodeSignature(entry.node)
+                        refToSnapshot.removeValue(forKey: freshRef)
+                        if var list = priorBySig[sig], !list.isEmpty {
+                            let reusedRef = list.removeFirst()
+                            priorBySig[sig] = list
+                            let updatedNode = AXSnapshotNode(
+                                elementRef: reusedRef,
+                                role: entry.node.role,
+                                subrole: entry.node.subrole,
+                                label: entry.node.label,
+                                value: entry.node.value,
+                                isEnabled: entry.node.isEnabled,
+                                isSecure: entry.node.isSecure,
+                                isSettable: entry.node.isSettable,
+                                actions: entry.node.actions,
+                                depth: entry.node.depth,
+                                frame: entry.node.frame
+                            )
+                            remapped[reusedRef] = (handle: entry.handle, node: updatedNode, originalLabel: entry.originalLabel, originalValue: entry.originalValue)
+                            refToSnapshot[reusedRef] = windowRef
+                        } else {
+                            remapped[freshRef] = entry
+                            refToSnapshot[freshRef] = windowRef
+                        }
+                    }
+                    latestSnapshots[windowRef] = SnapshotRecord(
+                        id: priorRecord.id,
+                        windowRef: windowRef,
+                        expiry: freshRecord.expiry,
+                        elementsByRef: remapped
+                    )
+                    previousNodeSignatures[windowRef] = (snapshotID: priorRecord.id, signatures: prev.signatures)
+                }
+                lock.unlock()
+            }
             let diffSnap = WindowSnapshot(
-                snapshotID: full.snapshotID,
+                snapshotID: isUnchanged ? (priorRecord?.id ?? full.snapshotID) : full.snapshotID,
                 windowRef: full.windowRef,
                 appName: full.appName,
                 title: full.title,

@@ -84,4 +84,38 @@ struct SpeedOptimizationTests {
         #expect(filtered.count == 1)
         #expect(filtered[0].visibilityPercent == 100)
     }
+
+    @Test("VerifiedActionExecutor web_search returns output payload key matching FastGUIBackend pre-fetch")
+    func webSearchPayloadContract() async {
+        struct StubWebSearch: WebSearchDriver {
+            func search(query: String, maxResults: Int) async -> Result<String, WebSearchError> {
+                .success("<untrusted_web_result query=\"\(query)\">1. BTC $50,000</untrusted_web_result>")
+            }
+        }
+        let executor = VerifiedActionExecutor(
+            scope: WindowScopeManager(),
+            approvalGate: ApprovalGate(timeoutSeconds: 1),
+            guiDriver: CuaParityFakeGUIDriverForSpeed(),
+            generationProvider: { 1 },
+            autoApproveSafeActionsProvider: { true },
+            webSearchDriver: StubWebSearch()
+        )
+        let res = await executor.executeTool(name: "web_search", arguments: ["query": "BTC price USD", "max_results": 3])
+        #expect(!res.isError)
+        let output = res.payload["output"] as? String
+        #expect(output?.contains("BTC $50,000") == true)
+    }
+}
+
+private final class CuaParityFakeGUIDriverForSpeed: MacGUIDriver, @unchecked Sendable {
+    var isAccessibilityTrusted: Bool { true }
+    var isScreenCaptureGranted: Bool { false }
+    func frontmostAppInfo() -> (appName: String, bundleIdentifier: String?, windowTitle: String) { ("", nil, "") }
+    func openApp(name: String) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func openURL(_ url: URL, appName: String?) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func captureScreen(windowPID: pid_t?, maxWidth: Int) async -> Result<ScreenCaptureResult, MacGUIError> { .failure(.screenRecordingDenied) }
+    func click(x: Double, y: Double, button: String, clicks: Int) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func typeText(_ text: String, submit: Bool) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func pressKey(combo: String) -> VerifiedActionOutcome { .verified(detail: "ok") }
+    func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome { .verified(detail: "ok") }
 }

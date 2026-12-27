@@ -808,7 +808,11 @@ public actor FastGUIBackend: AgentBackend {
                 group.cancelAll()
                 return first
             }
-            if let fetched, !fetched.isError, let text = fetched.payload["results"] as? String ?? fetched.payload["message"] as? String, !text.isEmpty {
+            if let fetched, !fetched.isError,
+               let text = (fetched.payload["output"] as? String)
+                   ?? (fetched.payload["results"] as? String)
+                   ?? (fetched.payload["message"] as? String),
+               !text.isEmpty {
                 prefetchedWebQuery = webQuery
                 prefetchedWebResult = text
                 continuation.yield(.toolResult(ToolResultEvent(callID: callID, name: "web_search", outputSummary: "Fetched live results for \(webQuery)", isError: false)))
@@ -956,7 +960,7 @@ public actor FastGUIBackend: AgentBackend {
                 userSections.append("Notes:\n" + notes.suffix(6).map { "- \($0)" }.joined(separator: "\n"))
             }
             if step == 1, let prefetchedWebQuery, let prefetchedWebResult {
-                userSections.append("Pre-fetched live web search results for \"\(prefetchedWebQuery)\" (answer directly with done \"...\" if these already answer the user's question):\n\(prefetchedWebResult)")
+                userSections.append("Pre-fetched live web search results for \"\(prefetchedWebQuery)\" — DO NOT call web_search again unless a critical detail is missing. Answer directly with done \"...\" citing the figures and sources below:\n\(prefetchedWebResult)")
             }
             if step == 1 {
                 userSections.append("User request: \(turn.prompt)")
@@ -2788,7 +2792,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.18", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.19", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:
