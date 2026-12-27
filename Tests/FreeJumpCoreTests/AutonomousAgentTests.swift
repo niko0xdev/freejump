@@ -861,6 +861,14 @@ struct AutonomousAgentTests {
         #expect(FastGUICommandParser.containsLeakedToolMarkup(#"<tool_call>{}</tool_call>"#))
         #expect(FastGUICommandParser.containsLeakedToolMarkup(#"<rfl:parameter name="command">click 370 100 right</rfl:parameter>"#))
         #expect(!FastGUICommandParser.containsLeakedToolMarkup(#"done "Bitcoin is $90k""#))
+        #expect(FastGUICommandParser.looksLikeMalformedCommand(#"press #8 "AXPick""#))
+        #expect(!FastGUICommandParser.looksLikeMalformedCommand("Đã hoàn tất kiểm tra."))
+        var p = FastGUICommandParser()
+        let axCmds = p.consume("press #8 \"AXPick\"\npress #9 \"AXDelete\"\n")
+        #expect(axCmds == [
+            .elementAction(id: 8, actionName: "AXPick"),
+            .elementAction(id: 9, actionName: "AXDelete")
+        ])
     }
 
     @Test("FastGUIBackend retries leaked DSML markup and empty fastTextModel responses on primary model")

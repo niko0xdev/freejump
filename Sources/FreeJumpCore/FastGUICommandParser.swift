@@ -122,6 +122,21 @@ public struct FastGUICommandParser: Sendable {
         return markers.contains { text.contains($0) }
     }
 
+    public static func looksLikeMalformedCommand(_ text: String) -> Bool {
+        let lines = text
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return false }
+        let prefixes = [
+            "press #", "click #", "action #", "type #", "paste #", "focus #", "scroll #",
+            "press_ref ", "press_at ", "read_window ", "set_value ", "applescript "
+        ]
+        return lines.allSatisfy { line in
+            prefixes.contains { line.hasPrefix($0) }
+        }
+    }
+
     public init() {}
 
     public mutating func consume(_ chunk: String) -> [FastGUICommand] {
@@ -375,6 +390,11 @@ public struct FastGUICommandParser: Sendable {
         case "press", "key", "hotkey":
             if let elID = parseElementID(rest) {
                 return .elementPress(id: elID)
+            }
+            if let elID = parseLeadingElementID(rest),
+               let quoted = parseQuotedStrings(rest).first?.trimmingCharacters(in: .whitespacesAndNewlines),
+               quoted.hasPrefix("AX") {
+                return .elementAction(id: elID, actionName: quoted)
             }
             let rawCombo = parseQuotedStrings(rest).first ?? rest
             let combo = rawCombo.trimmingCharacters(in: .whitespacesAndNewlines)

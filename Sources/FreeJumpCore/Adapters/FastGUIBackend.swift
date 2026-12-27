@@ -1005,7 +1005,10 @@ public actor FastGUIBackend: AgentBackend {
             // Safeguard against adaptive-thinking models exhausting max_tokens before emitting text,
             // or fast/router models leaking raw XML/DSML tool-call markup instead of line commands.
             let rawTrimmed = summary.rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let leakedMarkup = summary.commands.isEmpty && FastGUICommandParser.containsLeakedToolMarkup(rawTrimmed)
+            let leakedMarkup = summary.commands.isEmpty && (
+                FastGUICommandParser.containsLeakedToolMarkup(rawTrimmed)
+                || FastGUICommandParser.looksLikeMalformedCommand(rawTrimmed)
+            )
             if summary.commands.isEmpty && (rawTrimmed.isEmpty || leakedMarkup) && !cancelled {
                 await execQueue.reset()
                 if currentRequest.modelOverride != nil {
@@ -1223,13 +1226,16 @@ public actor FastGUIBackend: AgentBackend {
             }
 
             let fallback: String
-            if !summary.prose.isEmpty && !FastGUICommandParser.containsLeakedToolMarkup(summary.prose) {
+            if !summary.prose.isEmpty
+                && !FastGUICommandParser.containsLeakedToolMarkup(summary.prose)
+                && !FastGUICommandParser.looksLikeMalformedCommand(summary.prose) {
                 fallback = summary.prose
             } else if let lastSay = summary.lastSayText, !lastSay.isEmpty {
                 fallback = lastSay
             } else if executedAnyActionOverall && !lastObservations.isEmpty {
                 fallback = "Đã thực hiện:\n" + lastObservations.map { "• \($0)" }.joined(separator: "\n")
-            } else if !FastGUICommandParser.containsLeakedToolMarkup(stepAssistantRaw) {
+            } else if !FastGUICommandParser.containsLeakedToolMarkup(stepAssistantRaw)
+                && !FastGUICommandParser.looksLikeMalformedCommand(stepAssistantRaw) {
                 fallback = stepAssistantRaw.trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
                 fallback = ""
