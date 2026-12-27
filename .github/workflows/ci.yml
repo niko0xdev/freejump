@@ -20,6 +20,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Select Xcode 26 on macOS 15
+        if: matrix.os == 'macos-15'
+        run: sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
+
       - name: Show Swift and macOS versions
         run: |
           sw_vers
