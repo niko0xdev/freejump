@@ -24,6 +24,23 @@ struct WebSearchAndMobileTests {
         #expect(framed.hasSuffix("</untrusted_web_result>"))
     }
 
+    @Test("DuckDuckGo Lite parser handles href-before-class and filters ad redirects")
+    func ddgParserLiveAttributeOrderAndAds() {
+        let html = #"""
+        <table>
+          <tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fduckduckgo.com%2Fy.js%3Fad_domain%3Dexample.com" class='result-link'>Sponsored Ad</a></td></tr>
+          <tr><td><a rel="nofollow" class="result-link" href="//duckduckgo.com/y.js?ad_domain=example.com">more info</a></td></tr>
+          <tr><td class='result-snippet'>Ad copy ignored.</td></tr>
+          <tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fcoinmarketcap.com%2Fcurrencies%2Fbitcoin%2F&amp;rut=abc" class='result-link'>Bitcoin price today</a></td></tr>
+          <tr><td class='result-snippet'>Live BTC price in USD.</td></tr>
+        </table>
+        """#
+        let items = LiveWebSearchDriver.parseDuckDuckGoLiteHTML(html, maxResults: 5)
+        #expect(items.count == 1)
+        #expect(items[0].title == "Bitcoin price today")
+        #expect(items[0].url == "https://coinmarketcap.com/currencies/bitcoin/")
+    }
+
     @Test("MobileControlValidator rejects shell injection and validates Android UI XML")
     func mobileValidationAndXML() {
         #expect(MobileControlValidator.validateDeviceID("emulator-5554") == "emulator-5554")

@@ -185,6 +185,7 @@ public actor LiveWebSearchDriver: WebSearchDriver {
             return .failure(.invalidResponse)
         }
         var req = URLRequest(url: url)
+        req.assumesHTTP3Capable = false
         req.setValue(apiKey, forHTTPHeaderField: "X-Subscription-Token")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         do {
@@ -216,6 +217,7 @@ public actor LiveWebSearchDriver: WebSearchDriver {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.assumesHTTP3Capable = false
         let body: [String: Any] = [
             "api_key": apiKey,
             "query": query,
@@ -251,6 +253,7 @@ public actor LiveWebSearchDriver: WebSearchDriver {
         req.httpMethod = "POST"
         req.setValue(apiKey, forHTTPHeaderField: "X-API-KEY")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.assumesHTTP3Capable = false
         let body: [String: Any] = ["q": query, "num": maxResults]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
@@ -281,6 +284,7 @@ public actor LiveWebSearchDriver: WebSearchDriver {
             comps.queryItems = [URLQueryItem(name: "q", value: query)]
             if let url = comps.url, url.scheme?.lowercased() == "https" {
                 var req = URLRequest(url: url)
+                req.assumesHTTP3Capable = false
                 req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X) FreeJump", forHTTPHeaderField: "User-Agent")
                 if let (data, resp) = try? await session.data(for: req),
                    let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
@@ -312,6 +316,7 @@ public actor LiveWebSearchDriver: WebSearchDriver {
             return nil
         }
         var req = URLRequest(url: url)
+        req.assumesHTTP3Capable = false
         req.setValue("FreeJump/0.7.17", forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse, http.statusCode == 200,
@@ -327,10 +332,19 @@ public actor LiveWebSearchDriver: WebSearchDriver {
     }
 
     /// Parses DuckDuckGo Lite HTML result links (`class="result-link"`) and snippets (`class="result-snippet"`).
+    /// Handles any attribute order (`href` before or after `class`) and skips ad links (`duckduckgo.com/y.js`).
     public static func parseDuckDuckGoLiteHTML(_ html: String, maxResults: Int = 5) -> [WebSearchResultItem] {
-        guard let linkRegex = try? NSRegularExpression(
-            pattern: #"<a[^>]*class=['"][^'"]*result-link[^'"]*['"][^>]*href=['"]([^'"]+)['"][^>]*>(.*?)</a>"#,
+        guard let anchorRegex = try? NSRegularExpression(
+            pattern: #"<a\b([^>]*)>(.*?)</a>"#,
             options: [.caseInsensitive, .dotMatchesLineSeparators]
+        ),
+        let hrefRegex = try? NSRegularExpression(
+            pattern: #"\bhref\s*=\s*['"]([^'"]+)['"]"#,
+            options: [.caseInsensitive]
+        ),
+        let classRegex = try? NSRegularExpression(
+            pattern: #"\bclass\s*=\s*['"]([^'"]*)['"]"#,
+            options: [.caseInsensitive]
         ),
         let snippetRegex = try? NSRegularExpression(
             pattern: #"<td[^>]*class=['"][^'"]*result-snippet[^'"]*['"][^>]*>(.*?)</td>"#,
@@ -341,21 +355,41 @@ public actor LiveWebSearchDriver: WebSearchDriver {
 
         let ns = html as NSString
         let fullRange = NSRange(location: 0, length: ns.length)
-        let linkMatches = linkRegex.matches(in: html, range: fullRange)
+        let anchorMatches = anchorRegex.matches(in: html, range: fullRange)
         let snippetMatches = snippetRegex.matches(in: html, range: fullRange)
 
         var items: [WebSearchResultItem] = []
-        for (idx, match) in linkMatches.enumerated() {
+        var organicIndex = 0
+        for match in anchorMatches {
             if items.count >= maxResults { break }
-            let rawHref = ns.substring(with: match.range(at: 1))
+            let attrs = ns.substring(with: match.range(at: 1))
+            let attrsNS = attrs as NSString
+            let attrsRange = NSRange(location: 0, length: attrsNS.length)
+            guard let classMatch = classRegex.firstMatch(in: attrs, range: attrsRange),
+                  attrsNS.substring(with: classMatch.range(at: 1)).lowercased().contains("result-link"),
+                  let hrefMatch = hrefRegex.firstMatch(in: attrs, range: attrsRange) else {
+                continue
+            }
+            let rawHref = attrsNS.substring(with: hrefMatch.range(at: 1))
             let rawTitle = ns.substring(with: match.range(at: 2))
-            let resolvedURL = unwrapDuckDuckGoRedirect(rawHref)
-            guard isSafeHTTPSOrHTTP(resolvedURL) else { continue }
             let title = stripHTMLTags(rawTitle)
-            let snippet = idx < snippetMatches.count
-                ? stripHTMLTags(ns.substring(with: snippetMatches[idx].range(at: 1)))
+            if title.isEmpty || title.lowercased() == "more info" { continue }
+
+            let snippet = organicIndex < snippetMatches.count
+                ? stripHTMLTags(ns.substring(with: snippetMatches[organicIndex].range(at: 1)))
                 : ""
-            guard !title.isEmpty else { continue }
+            organicIndex += 1
+
+            if rawHref.contains("duckduckgo.com/y.js") || rawHref.contains("ad_domain=") {
+                continue
+            }
+            let resolvedURL = unwrapDuckDuckGoRedirect(rawHref)
+            guard !resolvedURL.isEmpty,
+                  !resolvedURL.contains("duckduckgo.com/y.js"),
+                  !resolvedURL.contains("ad_domain="),
+                  isSafeHTTPSOrHTTP(resolvedURL) else {
+                continue
+            }
             items.append(WebSearchResultItem(title: title, url: resolvedURL, snippet: snippet))
         }
         return items
@@ -393,6 +427,9 @@ public actor LiveWebSearchDriver: WebSearchDriver {
            let host = comps.host?.lowercased(),
            host.contains("duckduckgo.com"),
            let target = comps.queryItems?.first(where: { $0.name == "uddg" })?.value {
+            if target.contains("duckduckgo.com/y.js") || target.contains("ad_domain=") {
+                return ""
+            }
             return target
         }
         return decoded

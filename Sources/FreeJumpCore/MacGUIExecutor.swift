@@ -1073,7 +1073,10 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                     targetWindowRectNorm: nil
                 )
                 let cgImage = SetOfMarkAnnotator.downscaleTo1080pIfNeeded(privacyResult.image)
-                guard let jpegData = SetOfMarkAnnotator.encodeHighClarityJPEG(cgImage: cgImage, quality: SetOfMarkAnnotator.defaultJPEGQuality) else {
+                let jpegQuality: CGFloat = UserDefaultsAgentQualityPreferences.shared.mode.enablesSetOfMarkOCR
+                    ? SetOfMarkAnnotator.defaultJPEGQuality
+                    : 0.60
+                guard let jpegData = SetOfMarkAnnotator.encodeHighClarityJPEG(cgImage: cgImage, quality: jpegQuality) else {
                     return .failure(.captureFailed)
                 }
 

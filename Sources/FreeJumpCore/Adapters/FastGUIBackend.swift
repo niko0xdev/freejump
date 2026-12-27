@@ -274,6 +274,10 @@ public actor FastGUIBackend: AgentBackend {
     safari_nav "https://..."
     browser_read [port]               (read active Chromium tab via loopback CDP when available)
     browser_nav "https://..." [port]  (navigate active Chromium tab via loopback CDP)
+    web_search "query"                (fast HTTPS web search in background for live prices, news, or facts — no browser needed)
+    invoke_menu "win_..." "Menu" "Item" (invoke an app menu bar item in background via AX)
+    verify_state "win_..." ["text"]   (verify a window's AX state/text in background)
+    handoff "reason" ["app"]          (pause for user login/2FA/CAPTCHA and resume when done)
     recall "query" ["app"]            (search saved user memory and preferences)
     click #N | press #N               (preferred: act on numbered element #N from the table)
     focus #N                          (focus element #N)
@@ -304,7 +308,8 @@ public actor FastGUIBackend: AgentBackend {
     Autonomous loop rules:
     - Speed first: for simple 1–2 step tasks (checking, reading, summarizing, opening a URL, or a single search/click), SKIP plan and finish with done "..." immediately in 1 step whenever visible text/elements already answer the request. Never endlessly paginate or scroll through many pages.
     - For genuinely multi-step tasks (3+ steps or cross-app), emit plan "step 1 | step 2 | ..." TOGETHER with your first concrete action on the SAME turn (never spend a separate turn only writing plan), update with step_done N as you go, and follow through until EVERY part of the goal is done and verified.
-    - Prefer fast structured tools when applicable (open_url, applescript, safari_read, browser_read, recall, windows/read_window) and element commands (#N) over blind pixel clicks.
+    - Prefer fast structured tools when applicable (web_search, open_url, applescript, safari_read, browser_read, recall, windows/read_window) and element commands (#N) over blind pixel clicks.
+    - Prefer web_search "query" for live web facts, prices, weather, or news instead of opening a browser.
     - Controls marked (in open menu), (in open popover), (in open sheet), or (in open dialog) are on top and listed first — prefer them over controls behind them.
     - Emit up to 6 confident commands per turn, and stop after actions that change the screen (open, open_url, focus_window, submit, dialog) so you can observe the new state.
     - If a step fails, nothing changes, a popup blocks you, or a page is still loading: adapt immediately! Try wait, press escape, a keyboard shortcut, scrolling, windows/read_window, open_url, another element, or look to inspect the screen. Do not give up after a single attempt.
@@ -361,6 +366,10 @@ public actor FastGUIBackend: AgentBackend {
     safari_nav "https://..."
     browser_read [port]               (read active Chromium tab via loopback CDP when available)
     browser_nav "https://..." [port]  (navigate active Chromium tab via loopback CDP)
+    web_search "query"                (fast HTTPS web search in background for live prices, news, or facts — no browser needed)
+    invoke_menu "win_..." "Menu" "Item" (invoke an app menu bar item in background via AX)
+    verify_state "win_..." ["text"]   (verify a window's AX state/text in background)
+    handoff "reason" ["app"]          (pause for user login/2FA/CAPTCHA and resume when done)
     recall "query" ["app"]            (search saved user memory and preferences)
     click #N | press #N               (act on numbered element #N from the table)
     focus #N                          (focus element #N)
@@ -383,7 +392,8 @@ public actor FastGUIBackend: AgentBackend {
     Autonomous loop rules:
     - Speed first: for simple 1–2 step tasks (checking, reading, summarizing, opening a URL, or a single search/click), SKIP plan and finish with done "..." immediately in 1 step whenever visible text/elements already answer the request. Never endlessly paginate or scroll through many pages.
     - For genuinely multi-step tasks (3+ steps or cross-app), emit plan "step 1 | step 2 | ..." TOGETHER with your first concrete action on the SAME turn (never spend a separate turn only writing plan), update with step_done N as you go, and follow through until EVERY part of the goal is done and verified.
-    - Prefer fast structured tools when applicable (open_url, applescript, safari_read, browser_read, recall, windows/read_window) and element commands (#N).
+    - Prefer fast structured tools when applicable (web_search, open_url, applescript, safari_read, browser_read, recall, windows/read_window) and element commands (#N).
+    - Prefer web_search "query" for live web facts, prices, weather, or news instead of opening a browser.
     - Controls marked (in open menu), (in open popover), (in open sheet), or (in open dialog) are on top and listed first — prefer them over controls behind them.
     - Emit up to 6 confident commands per turn, and stop after actions that change the screen (open, open_url, focus_window, submit, dialog) so you can observe the new state.
     - If a step fails, nothing changes, a popup blocks you, or a page is still loading: adapt immediately! Try wait, press escape, a keyboard shortcut, scrolling, windows/read_window, open_url, or another element. Do not give up after a single attempt.
@@ -758,7 +768,7 @@ public actor FastGUIBackend: AgentBackend {
             }
             userSections.append("Step \(step)/\(maxSteps)")
             if let agentScreen = AgentScreenManager.shared.activeSnapshot() {
-                userSections.append("[ISOLATED AGENT DESKTOP ACTIVE — \(agentScreen.width)×\(agentScreen.height)] You are operating strictly inside a dedicated virtual Agent Desktop. The user's main display is protected and off-limits. Prefer background AX (windows, read_window, set_value, press_element, invoke_menu) and chromium_*; open_app, look, click, and typing apply only to windows inside the Agent Desktop.")
+                userSections.append("[ISOLATED AGENT DESKTOP ACTIVE — \(agentScreen.width)×\(agentScreen.height)] You are operating strictly inside a dedicated virtual Agent Desktop. The user's main display is protected and off-limits. For live facts/prices/news, use web_search \"query\" (instant, no browser needed). For already-open apps (Slack, Notes, Mail), use windows and read_window in background without stealing focus. Prefer background AX (windows, read_window, set_value, press_element, invoke_menu) and chromium_*; open_app, look, click, and typing apply only to windows inside the Agent Desktop.")
             }
             if backgroundOnly {
                 userSections.append(backgroundReadOnly
@@ -2331,6 +2341,7 @@ public actor FastGUIBackend: AgentBackend {
         let elements: ActionableElementSnapshot
         let capturePID: pid_t?
         let activeTarget = ephemeralTargetWindow
+        var isEmptyAgentDesktop = false
 
         if let target = activeTarget {
             let info = driver.windowAppInfo(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle)
@@ -2351,6 +2362,7 @@ public actor FastGUIBackend: AgentBackend {
                 windowText = driver.windowText(pid: topWin.pid, windowTitleHint: titleHint, maxChars: isAXOnly ? 3600 : 2400)
                 elements = driver.windowElementTable(pid: topWin.pid, windowTitleHint: titleHint, limit: isAXOnly ? 75 : 55)
             } else {
+                isEmptyAgentDesktop = true
                 front = ("Agent Desktop", nil, "Empty")
                 frontCGFrame = agentScreen.bounds
                 windowText = "Agent Desktop is currently empty. Use open_app, open_url, or chromium_* to open apps inside the isolated Agent Desktop."
@@ -2393,7 +2405,7 @@ public actor FastGUIBackend: AgentBackend {
         self.latestElementTable = elements
         self.previousElementTable = elements
 
-        let shouldCapture = !isAXOnly && driver.isScreenCaptureGranted && (needScreenshot || windowText.count < 120)
+        let shouldCapture = !isAXOnly && driver.isScreenCaptureGranted && (needScreenshot || (!isEmptyAgentDesktop && windowText.count < 120))
         var jpeg: String? = nil
         var screenHeader: String
         let capture: Result<ScreenCaptureResult, MacGUIError>
@@ -2430,6 +2442,8 @@ public actor FastGUIBackend: AgentBackend {
             let note: String
             if isAXOnly {
                 note = "AX Only mode"
+            } else if isEmptyAgentDesktop {
+                note = "Agent Desktop is empty — no screenshot needed; use web_search, windows/read_window, open, or open_url"
             } else if driver.isScreenCaptureGranted {
                 note = "AX-first text mode; emit 'look' if screenshot needed"
             } else {
@@ -2519,6 +2533,15 @@ public actor FastGUIBackend: AgentBackend {
         cfg.connectionProxyDictionary = [:]
         cfg.timeoutIntervalForRequest = 60
         cfg.timeoutIntervalForResource = 120
+        return URLSession(configuration: cfg)
+    }()
+
+    private static let remoteSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.waitsForConnectivity = false
+        cfg.timeoutIntervalForRequest = 45
+        cfg.timeoutIntervalForResource = 180
+        cfg.httpMaximumConnectionsPerHost = 4
         return URLSession(configuration: cfg)
     }()
 
@@ -2715,10 +2738,11 @@ public actor FastGUIBackend: AgentBackend {
         }
 
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.assumesHTTP3Capable = false
 
         let session: URLSession = (url.host.map(RouterProfileV2.isLoopbackHost) == true)
             ? Self.loopbackSession
-            : URLSession.shared
+            : Self.remoteSession
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw FastGUIStreamError.transport("No HTTP response.")
