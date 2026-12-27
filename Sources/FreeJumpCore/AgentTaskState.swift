@@ -155,10 +155,20 @@ public enum AgentTurnMemoryCompactor {
 
         var summaryParts: [String] = []
         let compactActions = actions
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+            .compactMap { raw -> String? in
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, trimmed.lowercased() != "done." else { return nil }
+                if let firstLine = trimmed.split(whereSeparator: \.isNewline).first {
+                    var line = String(firstLine).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if line.contains("<untrusted_web_result") {
+                        line = line.replacingOccurrences(of: #"<untrusted_web_result[^>]*>"#, with: "web_search result", options: .regularExpression)
+                    }
+                    return line.count > 70 ? String(line.prefix(70)) + "…" : line
+                }
+                return nil
+            }
         if !compactActions.isEmpty {
-            let tail = compactActions.suffix(8).joined(separator: "; ")
+            let tail = compactActions.suffix(6).joined(separator: "; ")
             summaryParts.append("Actions taken: \(tail)")
         }
         let compactNotes = notes
@@ -169,8 +179,8 @@ public enum AgentTurnMemoryCompactor {
             summaryParts.append("Notes: \(tail)")
         }
         let cleanOutcome = outcome.trimmingCharacters(in: .whitespacesAndNewlines)
-        let boundedOutcome = cleanOutcome.count > 800
-            ? String(cleanOutcome.prefix(800)) + "…"
+        let boundedOutcome = cleanOutcome.count > 1400
+            ? String(cleanOutcome.prefix(1400)) + "…"
             : cleanOutcome
         if wasQuestion {
             summaryParts.append("Asked user: \(boundedOutcome)")
@@ -188,7 +198,36 @@ public enum AgentTurnMemoryCompactor {
         ]
     }
 
-    public static func trimHistory(_ messages: [FastGUIMessage], maxMessages: Int = 12) -> [FastGUIMessage] {
+    /// Ensures strict `user → assistant` alternation ending on an `assistant` turn
+    /// so restored or multi-turn histories never trigger HTTP 400 role errors.
+    public static func sanitizeAlternatingHistory(_ messages: [FastGUIMessage]) -> [FastGUIMessage] {
+        var cleaned: [FastGUIMessage] = []
+        for msg in messages {
+            let text = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let role = (msg.role == "assistant") ? "assistant" : "user"
+            if cleaned.isEmpty {
+                if role == "user" {
+                    cleaned.append(FastGUIMessage(role: "user", text: text))
+                }
+                continue
+            }
+            if cleaned[cleaned.count - 1].role == role {
+                cleaned[cleaned.count - 1] = FastGUIMessage(
+                    role: role,
+                    text: cleaned[cleaned.count - 1].text + "\n" + text
+                )
+            } else {
+                cleaned.append(FastGUIMessage(role: role, text: text))
+            }
+        }
+        while let last = cleaned.last, last.role == "user" {
+            cleaned.removeLast()
+        }
+        return cleaned
+    }
+
+    public static func trimHistory(_ messages: [FastGUIMessage], maxMessages: Int = 24) -> [FastGUIMessage] {
         guard maxMessages > 0, messages.count > maxMessages else { return messages }
         var startIndex = messages.count - maxMessages
         // Keep history aligned on a user-message boundary whenever possible.

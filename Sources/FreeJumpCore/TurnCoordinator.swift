@@ -115,6 +115,7 @@ public actor TurnCoordinator {
     private var activeSessionConfig: AgentSessionConfig?
     private var activeEventTask: Task<Void, Never>?
     private var activePumpID: UUID?
+    private var activePumpBackendID: ObjectIdentifier?
     private var activeTurnID: UUID?
     private var activeAssistantItemID: UUID?
     private var terminalSeenForTurn: Set<UUID> = []
@@ -483,6 +484,23 @@ public actor TurnCoordinator {
         try? await backend.respondToPermission(requestID: requestID, allow: allow)
     }
 
+    /// Restores the single persistent personal-bot transcript when idle without starting a new agent turn.
+    public func restoreTranscript(_ items: [TranscriptItem]) {
+        guard state == .idle else { return }
+        transcript = items
+        statusText = "Ready"
+        notify()
+    }
+
+    /// Appends a zero-latency local/memory command exchange directly to the live session transcript
+    /// so subsequent follow-up turns and relaunches preserve it.
+    public func appendSyntheticTurn(turnID: UUID = UUID(), prompt: String, response: String, isError: Bool = false) {
+        transcript.append(TranscriptItem(turnID: turnID, kind: .user(prompt)))
+        transcript.append(TranscriptItem(turnID: turnID, kind: .assistant(text: response, thinking: "", isIncomplete: isError, receipt: nil)))
+        statusText = isError ? response : "Completed."
+        notify()
+    }
+
     public func stop(clearTranscript: Bool = false) async {
         await fenceAndReset(clearTranscript: clearTranscript, reason: clearTranscript ? "New session" : "Stopped")
     }
@@ -517,10 +535,6 @@ public actor TurnCoordinator {
 
         statusText = "Stopping..."
         notify()
-
-        activeEventTask?.cancel()
-        activeEventTask = nil
-        activePumpID = nil
 
         for hook in cancelHooks.values {
             await hook()
@@ -558,9 +572,14 @@ public actor TurnCoordinator {
     }
 
     private func startEventPump(for backend: any AgentBackend, generation pumpGeneration: UInt64) {
+        let backendID = ObjectIdentifier(backend as AnyObject)
+        if activeEventTask != nil, activePumpBackendID == backendID {
+            return
+        }
         activeEventTask?.cancel()
         let pumpID = UUID()
         activePumpID = pumpID
+        activePumpBackendID = backendID
         let stream = backend.events
         activeEventTask = Task { [weak self] in
             for await event in stream {

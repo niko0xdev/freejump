@@ -255,8 +255,9 @@ final class ChatWindowModel: ObservableObject {
     @Published var activeRemoteSource: String? = nil
     @Published var savedChatSummaries: [ChatSessionSummary] = []
     @Published var showSavedChatsSheet = false
-    @Published var currentChatID = UUID()
+    @Published var currentChatID = ChatSessionStore.primaryPersonalSessionID
     @Published var pendingBudgetPause: UsageBudgetPause? = nil
+    private var pendingRestoredHistory: [SavedHistoryPair] = []
 
     @Published var scopePickerSurface: ChatSurface?
     @Published var dismissedLastResult = false
@@ -455,6 +456,7 @@ final class ChatWindowModel: ObservableObject {
 
         Task {
             await attachObservers()
+            await restorePrimaryPersonalSessionOnLaunch()
             await refreshAgents()
             await prewarmActiveAgentIfNeeded()
         }
@@ -682,34 +684,67 @@ final class ChatWindowModel: ObservableObject {
         status = "Mode: \(mode.displayName)"
     }
 
+    private func restorePrimaryPersonalSessionOnLaunch() async {
+        guard ChatSessionPreferences.shared.isEnabled,
+              let session = await ChatSessionStore.shared.loadPrimaryPersonalSession() else {
+            return
+        }
+        let restoredItems: [TranscriptItem] = session.messages.suffix(100).map { msg in
+            let turnID = UUID()
+            if msg.role == "user" {
+                return TranscriptItem(turnID: turnID, kind: .user(msg.text))
+            } else {
+                return TranscriptItem(turnID: turnID, kind: .assistant(text: msg.text, thinking: "", isIncomplete: false, receipt: nil))
+            }
+        }
+        let seed = session.compactedHistory.isEmpty
+            ? ChatSessionStore.buildCompactedHistory(from: session.messages, maxMessages: 24)
+            : session.compactedHistory
+        await coordinator.restoreTranscript(restoredItems)
+        await fastGUIBackend?.restoreCompactedHistory(seed)
+        await MainActor.run {
+            self.currentChatID = ChatSessionStore.primaryPersonalSessionID
+            self.pendingRestoredHistory = seed
+            self.dismissedLastResult = true
+        }
+    }
+
     func saveCurrentChatIfEnabled() {
         guard ChatSessionPreferences.shared.isEnabled, !transcript.isEmpty else { return }
-        let msgs: [SavedChatMessage] = transcript.compactMap { item in
+        let msgs: [SavedChatMessage] = Array(transcript.compactMap { item in
             switch item.kind {
             case .user(let text): return SavedChatMessage(role: "user", text: text)
             case .assistant(let text, _, _, _): return SavedChatMessage(role: "assistant", text: text)
             default: return nil
             }
-        }
+        }.suffix(100))
         guard !msgs.isEmpty else { return }
-        let title = msgs.first(where: { $0.role == "user" })?.text ?? "Chat"
-        let id = currentChatID
+        let title = msgs.first(where: { $0.role == "user" })?.text ?? "Personal Session"
+        let id = ChatSessionStore.primaryPersonalSessionID
         let qMode = agentQualityMode
         let totalTokens = usage.sessionInputTokens + usage.sessionOutputTokens
         let backend = fastGUIBackend
+        let fallbackHistory = pendingRestoredHistory
         Task {
-            let compacted = await backend?.exportCompactedHistory() ?? []
+            let exported = await backend?.exportCompactedHistory() ?? []
+            let effectiveHistory = exported.isEmpty
+                ? (fallbackHistory.isEmpty ? ChatSessionStore.buildCompactedHistory(from: msgs, maxMessages: 24) : fallbackHistory)
+                : exported
             let session = SavedChatSession(
                 id: id,
                 title: String(title.prefix(60)),
                 messages: msgs,
-                compactedHistory: compacted,
+                compactedHistory: effectiveHistory,
                 qualityMode: qMode,
                 totalTokens: totalTokens
             )
             _ = try? await ChatSessionStore.shared.save(session)
             let summaries = await ChatSessionStore.shared.listSummaries()
-            await MainActor.run { self.savedChatSummaries = summaries }
+            await MainActor.run {
+                self.currentChatID = id
+                self.pendingRestoredHistory = effectiveHistory
+                self.savedChatSummaries = summaries
+            }
         }
     }
 
@@ -742,7 +777,7 @@ final class ChatWindowModel: ObservableObject {
     func resumeSavedChat(id: UUID) {
         Task {
             guard let session = await ChatSessionStore.shared.load(id: id) else { return }
-            let restoredItems: [TranscriptItem] = session.messages.map { msg in
+            let restoredItems: [TranscriptItem] = session.messages.suffix(100).map { msg in
                 let turnID = UUID()
                 if msg.role == "user" {
                     return TranscriptItem(turnID: turnID, kind: .user(msg.text))
@@ -750,13 +785,18 @@ final class ChatWindowModel: ObservableObject {
                     return TranscriptItem(turnID: turnID, kind: .assistant(text: msg.text, thinking: "", isIncomplete: false, receipt: nil))
                 }
             }
-            await fastGUIBackend?.restoreCompactedHistory(session.compactedHistory)
+            let seed = session.compactedHistory.isEmpty
+                ? ChatSessionStore.buildCompactedHistory(from: session.messages, maxMessages: 24)
+                : session.compactedHistory
+            await coordinator.restoreTranscript(restoredItems)
+            await fastGUIBackend?.restoreCompactedHistory(seed)
             await MainActor.run {
-                self.currentChatID = session.id
-                self.transcript = restoredItems
+                self.currentChatID = ChatSessionStore.primaryPersonalSessionID
+                self.pendingRestoredHistory = seed
                 self.agentQualityMode = session.qualityMode
                 self.showSavedChatsSheet = false
                 self.status = "Resumed chat: \(session.title)"
+                self.saveCurrentChatIfEnabled()
             }
         }
     }
@@ -921,7 +961,7 @@ final class ChatWindowModel: ObservableObject {
             }
         }
         let snapshot = ReadinessSnapshot(
-            version: "0.7.22",
+            version: "0.7.23",
             activeBackend: useFastGUIEngine ? "fast-gui" : selectedAgentKind.rawValue,
             permissionMode: defaultPermissionMode.rawValue,
             summonShortcut: SummonShortcutPreferences.shared.shortcut.displayString,
@@ -1223,18 +1263,29 @@ final class ChatWindowModel: ObservableObject {
                         ? Localizer.string("memory.scope_global")
                         : (entry.appName ?? entry.scopeKey)
                     let msg = Localizer.format("memory.status.saved_entry", scopeLabel, entry.text)
-                    let item = TranscriptItem(turnID: turnID, kind: .memoryConfirmation(entryID: entry.id, message: msg, isError: false, undone: false))
-                    transcript.append(item)
-                    lastMemoryConfirmation = (itemID: item.id, entryID: entry.id)
+                    await coordinator.appendSyntheticTurn(turnID: turnID, prompt: prompt, response: msg, isError: false)
+                    await fastGUIBackend?.appendExternalTurn(prompt: prompt, outcome: msg)
+                    pendingRestoredHistory.append(contentsOf: [
+                        SavedHistoryPair(role: "user", text: "Previous request: \(prompt)"),
+                        SavedHistoryPair(role: "assistant", text: "Result: \(msg)")
+                    ])
+                    lastMemoryConfirmation = (itemID: turnID, entryID: entry.id)
                     status = Localizer.string("status.completed")
+                    saveCurrentChatIfEnabled()
                 case .duplicate(let entry):
                     let msg = Localizer.format("memory.status.duplicate_entry", entry.text)
-                    transcript.append(TranscriptItem(turnID: turnID, kind: .memoryConfirmation(entryID: nil, message: msg, isError: false, undone: false)))
+                    await coordinator.appendSyntheticTurn(turnID: turnID, prompt: prompt, response: msg, isError: false)
+                    await fastGUIBackend?.appendExternalTurn(prompt: prompt, outcome: msg)
+                    pendingRestoredHistory.append(contentsOf: [
+                        SavedHistoryPair(role: "user", text: "Previous request: \(prompt)"),
+                        SavedHistoryPair(role: "assistant", text: "Result: \(msg)")
+                    ])
                     lastMemoryConfirmation = nil
                     status = Localizer.string("status.completed")
+                    saveCurrentChatIfEnabled()
                 case .rejected(let reason):
                     let msg = Localizer.format("memory.reject_reason", reason.rawValue)
-                    transcript.append(TranscriptItem(turnID: turnID, kind: .memoryConfirmation(entryID: nil, message: msg, isError: true, undone: false)))
+                    await coordinator.appendSyntheticTurn(turnID: turnID, prompt: prompt, response: msg, isError: true)
                     lastMemoryConfirmation = nil
                     status = msg
                 }
@@ -1243,9 +1294,21 @@ final class ChatWindowModel: ObservableObject {
     }
 
     private func appendInstantResult(turnID: UUID, prompt: String, text: String, isError: Bool, statusMessage: String) {
-        transcript.append(TranscriptItem(turnID: turnID, kind: .user(prompt)))
-        transcript.append(TranscriptItem(turnID: turnID, kind: .assistant(text: text, thinking: "", isIncomplete: isError, receipt: nil)))
-        status = isError ? statusMessage : Localizer.string("status.completed")
+        let finalStatus = isError ? statusMessage : Localizer.string("status.completed")
+        status = finalStatus
+        let backend = fastGUIBackend
+        let coord = coordinator
+        pendingRestoredHistory.append(contentsOf: [
+            SavedHistoryPair(role: "user", text: "Previous request: \(prompt)"),
+            SavedHistoryPair(role: "assistant", text: "Result: \(text)")
+        ])
+        Task {
+            await coord.appendSyntheticTurn(turnID: turnID, prompt: prompt, response: text, isError: isError)
+            await backend?.appendExternalTurn(prompt: prompt, outcome: text)
+            await MainActor.run {
+                self.saveCurrentChatIfEnabled()
+            }
+        }
     }
 
     func submit(from surface: ChatSurface, onMissingAgent: (() -> Void)? = nil) {
@@ -1440,6 +1503,8 @@ final class ChatWindowModel: ObservableObject {
                     fastGUIBackend = created
                     backend = created
                 }
+                let liveHistory = await fastGUIBackend?.exportCompactedHistory() ?? []
+                let preservedHistory = liveHistory.isEmpty ? pendingRestoredHistory : liveHistory
                 if let attachedImageBase64 {
                     await backend.setNextAttachedImageBase64JPEG(attachedImageBase64)
                 }
@@ -1451,6 +1516,9 @@ final class ChatWindowModel: ObservableObject {
                     workspaceURL: ws,
                     mcpServer: nil
                 )
+                if !preservedHistory.isEmpty {
+                    await backend.restoreCompactedHistory(preservedHistory)
+                }
                 do {
                     _ = try await coordinator.send(prompt: prompt)
                 } catch {
@@ -1700,12 +1768,24 @@ final class ChatWindowModel: ObservableObject {
         let stopEpoch = fence.suspend()
         guiDriver.releaseAllHeldInput()
         TargetOverlayController.shared.clearImmediately()
+        let backend = fastGUIBackend
         if clear {
             lastSubmittedPrompt = ""
             lastMemoryConfirmation = nil
-            Task { await discoveryHook.resetSession() }
+            pendingRestoredHistory = []
+            currentChatID = ChatSessionStore.primaryPersonalSessionID
+            Task {
+                await discoveryHook.resetSession()
+                await backend?.clearSessionHistory()
+                await ChatSessionStore.shared.clearPrimaryPersonalSession()
+            }
         }
         Task {
+            if !clear, let exported = await backend?.exportCompactedHistory(), !exported.isEmpty {
+                await MainActor.run {
+                    self.pendingRestoredHistory = exported
+                }
+            }
             await orchestrator.stopAll(clearTranscript: clear)
             fence.resume(after: stopEpoch)
         }
@@ -2198,14 +2278,16 @@ struct ChatWindow: View {
                 memoryFirstRunNoticeCard(compact: true)
                     .frame(width: 360)
                     .transition(FJMotion.popIn)
-            } else if !model.busy && !model.stopping && !model.dismissedLastResult && model.draft.isEmpty && !model.latestCompletedMarkdown.isEmpty {
+            } else if !model.busy && !model.stopping && !model.dismissedLastResult && !model.latestCompletedMarkdown.isEmpty {
                 CompletedWhisperCard(
                     markdown: model.latestCompletedMarkdown,
                     needsInput: model.needsUserInput,
+                    turnCount: model.userPromptsInSession.count,
                     undoAction: model.lastMemoryConfirmation.map { pair in
                         { model.undoMemoryEntry(itemID: pair.itemID, entryID: pair.entryID) }
                     },
                     onExpand: onExpand,
+                    onReset: { model.stop(clear: true) },
                     onDismiss: { model.dismissedLastResult = true }
                 )
                 .transition(FJMotion.popIn)
@@ -2221,11 +2303,6 @@ struct ChatWindow: View {
         .animation(FJMotion.snappy, value: model.isRecordingWorkflow)
         .animation(FJMotion.snappy, value: model.lockedAppTarget)
         .animation(FJMotion.snappy, value: voice.phase)
-        .onChange(of: model.draft) { _, newValue in
-            if !newValue.isEmpty {
-                model.dismissedLastResult = true
-            }
-        }
         .background(
             GeometryReader { geo in
                 Color.clear.preference(key: PanelSizeKey.self, value: geo.size)
@@ -3057,8 +3134,10 @@ private struct MacScopePickerSheet: View {
 private struct CompletedWhisperCard: View {
     let markdown: String
     var needsInput: Bool = false
+    var turnCount: Int = 0
     var undoAction: (() -> Void)? = nil
     let onExpand: (() -> Void)?
+    var onReset: (() -> Void)? = nil
     let onDismiss: () -> Void
 
     @State private var isHovered = false
@@ -3068,8 +3147,15 @@ private struct CompletedWhisperCard: View {
         HStack(alignment: .top, spacing: 8) {
             GlideMascotView(pose: needsInput ? .waiting : .done, size: 24)
             VStack(alignment: .leading, spacing: 6) {
-                if needsInput {
-                    FJStatusBadge(text: Localizer.string("status.needs_reply"), tone: .warning)
+                HStack(spacing: 6) {
+                    if needsInput {
+                        FJStatusBadge(text: Localizer.string("status.needs_reply"), tone: .warning)
+                    }
+                    if turnCount > 0 {
+                        Text("Follow-up · \(turnCount) lượt")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(FJTheme.textTertiary)
+                    }
                 }
                 ScrollView {
                     MarkdownText(
@@ -3100,6 +3186,18 @@ private struct CompletedWhisperCard: View {
                 .buttonStyle(.plain)
                 .help(Localizer.string("action.expand"))
                 .accessibilityLabel(Localizer.string("action.expand"))
+
+                if let onReset {
+                    Button(action: onReset) {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(FJTheme.textTertiary)
+                            .fjHoverCircle(size: 22)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Reset context (/clear)")
+                    .accessibilityLabel("Reset context")
+                }
 
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")

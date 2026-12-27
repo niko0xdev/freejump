@@ -3,6 +3,15 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.23] - 2026-12-28
+
+### Changed
+- **Single Continuous Personal-Bot Session & Follow-Up Continuity (`FastGUIBackend`, `AgentTurnMemoryCompactor`, `ChatSessionStore`, `TurnCoordinator`, `FreeJumpApp`)**:
+  - Persists one primary personal session (`ChatSessionStore.primaryPersonalSessionID`) with automatic restoration on app relaunch and seamless fallback migration from the most recent legacy chat.
+  - Preserves restored/prior conversation history across `FastGUIBackend.start(session:)` (fixing the wipe on mode switch / relaunch / workspace change), retains 24 alternating messages (`12` turns), strips raw `<untrusted_web_result>` noise from compacted history, raises outcome retention to `1400` chars, and enforces strict `user → assistant` alternation.
+  - Keeps 0ms instant commands and explicit memory commands inside the live session transcript and follow-up history (`TurnCoordinator.appendSyntheticTurn`, `FastGUIBackend.appendExternalTurn`).
+  - Keeps the previous reply card (`CompletedWhisperCard`) visible while typing a follow-up in the floating pill, adds a turn counter badge (`Follow-up · N lượt`), and exposes a 1-click Reset Context button (`/clear`).
+
 ## [0.7.22] - 2026-12-28
 
 ### Added

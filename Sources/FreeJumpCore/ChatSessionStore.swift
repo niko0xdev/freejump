@@ -111,6 +111,7 @@ public final class ChatSessionPreferences: @unchecked Sendable {
 /// Every save scrubs secrets via `SecretRedactor.redactPatterns` and `VaultValueRedactor.shared.redact`.
 public actor ChatSessionStore {
     public static let shared = ChatSessionStore()
+    public static let primaryPersonalSessionID = UUID(uuidString: "00000000-0000-0000-0000-00000000F001")!
     public static let exportSchemaVersion = 1
 
     private let directoryURL: URL
@@ -205,6 +206,31 @@ public actor ChatSessionStore {
 
     public func delete(id: UUID) {
         try? FileManager.default.removeItem(at: fileURL(for: id))
+    }
+
+    /// Loads the single persistent personal-bot session.
+    /// Falls back to the most recently updated legacy chat if migrating from multi-chat mode.
+    public func loadPrimaryPersonalSession() -> SavedChatSession? {
+        if let primary = load(id: Self.primaryPersonalSessionID) {
+            return primary
+        }
+        guard let latest = listSummaries(limit: 1).first else { return nil }
+        return load(id: latest.id)
+    }
+
+    public func clearPrimaryPersonalSession() {
+        delete(id: Self.primaryPersonalSessionID)
+    }
+
+    /// Builds clean alternating compacted history pairs from saved transcript messages
+    /// when a persisted session lacks explicit `compactedHistory`.
+    public static func buildCompactedHistory(from messages: [SavedChatMessage], maxMessages: Int = 24) -> [SavedHistoryPair] {
+        let converted = messages.map { FastGUIMessage(role: $0.role, text: $0.text) }
+        let sanitized = AgentTurnMemoryCompactor.trimHistory(
+            AgentTurnMemoryCompactor.sanitizeAlternatingHistory(converted),
+            maxMessages: maxMessages
+        )
+        return sanitized.map { SavedHistoryPair(role: $0.role, text: $0.text) }
     }
 
     public func deleteAll() {
