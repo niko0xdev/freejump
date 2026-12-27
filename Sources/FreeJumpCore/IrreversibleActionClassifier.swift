@@ -66,11 +66,25 @@ public enum IrreversibleActionClassifier {
         "trash", "deleted", "archive", "thùng rác", "đã gửi", "bài đăng", "đơn hàng"
     ]
 
+    private static let messagingAppNames: Set<String> = [
+        "slack", "messages", "telegram", "discord", "whatsapp", "zalo", "mail", "messenger"
+    ]
+
+    private static let editableTextRoles: Set<String> = [
+        "axtextfield", "axtextarea", "axsearchfield", "axcombobox", "axwebarea"
+    ]
+
+    private static let searchOrNavigationKeywords: [String] = [
+        "search", "find", "filter", "tìm", "quick switcher", "jump to", "address", "url", "location", "omnibox"
+    ]
+
     private static let categorizedRules: [(category: IrreversibleActionCategory, keywords: [String], reason: String)] = [
         (
             .delete,
             [
                 "empty trash", "delete permanently", "permanently delete", "delete all",
+                "move to trash", "move to recently deleted", "chuyển vào thùng rác",
+                "xóa ghi chú", "xoá ghi chú",
                 "delete", "remove", "erase", "format", "reset",
                 "xóa vĩnh viễn", "xoá vĩnh viễn", "dọn thùng rác", "làm sạch thùng rác",
                 "xóa tất cả", "xoá tất cả", "xóa", "xoá"
@@ -139,8 +153,24 @@ public enum IrreversibleActionClassifier {
         call: ValidatedMacToolCall,
         elementRole: String? = nil,
         elementLabel: String? = nil,
-        dialogTitle: String? = nil
+        dialogTitle: String? = nil,
+        appName: String? = nil,
+        focusedRole: String? = nil,
+        focusedLabel: String? = nil,
+        secondaryActionName: String? = nil
     ) -> IrreversibleActionClassification? {
+        if let secondary = secondaryActionName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !secondary.isEmpty {
+            let loweredAction = secondary.lowercased()
+            if loweredAction.contains("delete") || loweredAction.contains("remove")
+                || loweredAction.contains("trash") || loweredAction.contains("erase") {
+                return IrreversibleActionClassification(
+                    category: .delete,
+                    reason: "Element action '\(secondary)' may delete or remove an item."
+                )
+            }
+        }
+
         switch call {
         case .pressKey(let combo):
             let normalized = normalizeCombo(combo)
@@ -150,7 +180,29 @@ public enum IrreversibleActionClassifier {
                     reason: "Key combination '\(normalized)' may close windows, quit apps, or delete items."
                 )
             }
-        case .typeText(let text, let submit), .pasteText(let text, let submit):
+            if normalized == "delete" || normalized == "backspace" || normalized == "forwarddelete" {
+                let effectiveRole = (focusedRole ?? elementRole ?? "").lowercased()
+                if !editableTextRoles.contains(effectiveRole) {
+                    return IrreversibleActionClassification(
+                        category: .delete,
+                        reason: "Pressing '\(normalized)' outside a text input may delete the selected item."
+                    )
+                }
+            }
+            if let appLower = appName?.lowercased(), messagingAppNames.contains(appLower),
+               (normalized == "return" || normalized == "cmd+return" || normalized == "shift+cmd+d") {
+                let effectiveRole = (focusedRole ?? elementRole ?? "").lowercased()
+                let effectiveLabel = ElementTextHygiene.clean(focusedLabel ?? elementLabel, maxLength: 160).lowercased()
+                let isSearchOrNav = effectiveRole == "axsearchfield"
+                    || searchOrNavigationKeywords.contains(where: { effectiveLabel.contains($0) })
+                if !isSearchOrNav {
+                    return IrreversibleActionClassification(
+                        category: .send,
+                        reason: "Pressing '\(normalized)' in \(appName ?? "messaging app") may immediately send a message or email."
+                    )
+                }
+            }
+        case .typeText(let text, let submit):
             if let reason = MacToolContractValidator.containsDangerousShellText(text) {
                 return IrreversibleActionClassification(
                     category: .shellOrShortcut,
@@ -163,7 +215,32 @@ public enum IrreversibleActionClassifier {
                     reason: "Multi-line text with submit enabled may immediately execute or send."
                 )
             }
-        case .setValue(_, let text):
+        case .pasteText(let text, let submit):
+            if let reason = MacToolContractValidator.containsDangerousShellText(text) {
+                return IrreversibleActionClassification(
+                    category: .shellOrShortcut,
+                    reason: "Text contains dangerous shell command: \(reason)."
+                )
+            }
+            if submit && text.contains("\n") {
+                return IrreversibleActionClassification(
+                    category: .send,
+                    reason: "Multi-line text with submit enabled may immediately execute or send."
+                )
+            }
+            if submit, let appLower = appName?.lowercased(), messagingAppNames.contains(appLower) {
+                let effectiveRole = (elementRole ?? focusedRole ?? "").lowercased()
+                let effectiveLabel = ElementTextHygiene.clean(elementLabel ?? focusedLabel, maxLength: 160).lowercased()
+                let isSearchOrNav = effectiveRole == "axsearchfield"
+                    || searchOrNavigationKeywords.contains(where: { effectiveLabel.contains($0) })
+                if !isSearchOrNav {
+                    return IrreversibleActionClassification(
+                        category: .send,
+                        reason: "Pasting with submit in \(appName ?? "messaging app") may immediately send a message."
+                    )
+                }
+            }
+        case .setValue(_, let text, _):
             if let reason = MacToolContractValidator.containsDangerousShellText(text) {
                 return IrreversibleActionClassification(
                     category: .shellOrShortcut,

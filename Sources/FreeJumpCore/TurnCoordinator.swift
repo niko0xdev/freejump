@@ -43,6 +43,7 @@ public struct TurnCoordinatorSnapshot: Equatable, Sendable {
     public let lastTerminal: TerminalEvent?
     public let isBusy: Bool
     public let isStopping: Bool
+    public let needsUserInput: Bool
     public let usage: TaskUsageSnapshot
     public let pendingBudgetPause: UsageBudgetPause?
 
@@ -56,6 +57,7 @@ public struct TurnCoordinatorSnapshot: Equatable, Sendable {
         lastTerminal: TerminalEvent?,
         isBusy: Bool,
         isStopping: Bool,
+        needsUserInput: Bool = false,
         usage: TaskUsageSnapshot = .zero,
         pendingBudgetPause: UsageBudgetPause? = nil
     ) {
@@ -68,6 +70,7 @@ public struct TurnCoordinatorSnapshot: Equatable, Sendable {
         self.lastTerminal = lastTerminal
         self.isBusy = isBusy
         self.isStopping = isStopping
+        self.needsUserInput = needsUserInput
         self.usage = usage
         self.pendingBudgetPause = pendingBudgetPause
     }
@@ -100,6 +103,7 @@ public actor TurnCoordinator {
     public private(set) var statusText = "Ready"
     public private(set) var pendingPermission: PermissionRequestEvent?
     public private(set) var lastTerminal: TerminalEvent?
+    public private(set) var needsUserInput: Bool = false
 
     private var activeBackend: (any AgentBackend)?
     private var activeSessionConfig: AgentSessionConfig?
@@ -189,6 +193,7 @@ public actor TurnCoordinator {
             lastTerminal: lastTerminal,
             isBusy: isBusy,
             isStopping: isStopping,
+            needsUserInput: needsUserInput,
             usage: latestUsage,
             pendingBudgetPause: pendingBudgetPause
         )
@@ -297,6 +302,7 @@ public actor TurnCoordinator {
         turnHasEmittedDelta = false
         lastSubmittedPrompt = prompt
         pendingBudgetPause = nil
+        needsUserInput = false
         await usageTracker.beginTask(model: config.profile.model)
         latestUsage = await usageTracker.snapshot()
         state = .running(turnID: turnID, generation: turnGeneration)
@@ -386,6 +392,7 @@ public actor TurnCoordinator {
         let restartGen = generation
         sessionStarted = false
         pendingPermission = nil
+        needsUserInput = false
         terminalSeenForTurn.insert(activeID)
         await backend.cancel()
         guard generation == restartGen else {
@@ -476,6 +483,7 @@ public actor TurnCoordinator {
         generation &+= 1
         state = .stopping(generation: generation)
         pendingPermission = nil
+        needsUserInput = false
         activeTurnID = nil
         activeAssistantItemID = nil
         sessionStarted = false
@@ -619,21 +627,31 @@ public actor TurnCoordinator {
                         return (resolved, thinking, false, nil)
                     }
                 }
-                statusText = "Completed."
-                emitPresence(phase: .done, label: "Done", toolKind: "turn", generation: eventGeneration)
+                if terminal.needsInput {
+                    needsUserInput = true
+                    statusText = "Needs your reply"
+                    emitPresence(phase: .awaitingApproval, label: "Waiting for your reply", toolKind: "ask", generation: eventGeneration)
+                } else {
+                    needsUserInput = false
+                    statusText = "Completed."
+                    emitPresence(phase: .done, label: "Done", toolKind: "turn", generation: eventGeneration)
+                }
             case .failure(_, let message):
+                needsUserInput = false
                 updateActiveAssistant { text, thinking, _, _ in
                     (text, thinking, true, "Incomplete: \(message)")
                 }
                 statusText = message
                 emitPresence(phase: .failed, label: "Failed", toolKind: "turn", generation: eventGeneration)
             case .cancelled:
+                needsUserInput = false
                 updateActiveAssistant { text, thinking, _, _ in
                     (text, thinking, true, "Stopped before completion.")
                 }
                 statusText = "Stopped."
                 emitPresence(phase: .failed, label: "Stopped", toolKind: "turn", generation: eventGeneration)
             case .uncertain(let message):
+                needsUserInput = false
                 updateActiveAssistant { text, thinking, _, _ in
                     (text, thinking, true, "Uncertain: \(message)")
                 }

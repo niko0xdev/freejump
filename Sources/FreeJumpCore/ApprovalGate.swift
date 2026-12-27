@@ -179,6 +179,7 @@ public actor ApprovalGate {
         irreversibleCategory: IrreversibleActionCategory? = nil,
         countdownSeconds: TimeInterval = 0
     ) async -> MacApprovalDecision {
+        guard !Task.isCancelled else { return .invalidated }
         // Legacy single-agent callers (no workerID) replace an existing unowned active prompt
         // to preserve original single-session behaviour; worker-attributed calls queue FIFO.
         if workerID == nil, let existing = active, existing.workerID == nil {
@@ -191,28 +192,46 @@ public actor ApprovalGate {
 
         let effectiveReadOnly = isReadOnly && !call.name.isMutating && call.name.resourceClass != .foreground
         let requestID = UUID()
-        return await withCheckedContinuation { continuation in
-            let entry = PendingEntry(
-                id: requestID,
-                generation: generation,
-                call: call,
-                appName: appName,
-                windowTitle: windowTitle,
-                elementRole: elementRole,
-                elementLabel: elementLabel,
-                operationLabel: operationLabel,
-                exactText: exactText,
-                workerID: workerID,
-                workerName: workerName,
-                isReadOnly: effectiveReadOnly,
-                irreversibleCategory: irreversibleCategory,
-                countdownSeconds: max(0, countdownSeconds),
-                continuation: continuation
-            )
-            queue.append(entry)
-            activateNextIfNeeded()
-            notify()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let entry = PendingEntry(
+                    id: requestID,
+                    generation: generation,
+                    call: call,
+                    appName: appName,
+                    windowTitle: windowTitle,
+                    elementRole: elementRole,
+                    elementLabel: elementLabel,
+                    operationLabel: operationLabel,
+                    exactText: exactText,
+                    workerID: workerID,
+                    workerName: workerName,
+                    isReadOnly: effectiveReadOnly,
+                    irreversibleCategory: irreversibleCategory,
+                    countdownSeconds: max(0, countdownSeconds),
+                    continuation: continuation
+                )
+                queue.append(entry)
+                activateNextIfNeeded()
+                notify()
+            }
+        } onCancel: {
+            Task { await self.invalidateRequest(requestID) }
         }
+    }
+
+    private func invalidateRequest(_ requestID: UUID) {
+        if let entry = active, entry.id == requestID {
+            entry.timeoutTask?.cancel()
+            active = nil
+            entry.continuation.resume(returning: .invalidated)
+            activateNextIfNeeded()
+        } else if let index = queue.firstIndex(where: { $0.id == requestID }) {
+            queue.remove(at: index).continuation.resume(returning: .invalidated)
+        } else {
+            return
+        }
+        notify()
     }
 
     /// Call only from the explicit native confirmation/deny UI button.

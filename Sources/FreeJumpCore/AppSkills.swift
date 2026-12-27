@@ -407,12 +407,25 @@ public enum AppIntentPreRouter {
         "send", "gửi", "reply", "trả lời", "nhắn cho", "nhắn tin cho",
         "nhắn slack", "nhắn telegram", "nhắn discord", "nhắn zalo",
         "nhắn whatsapp", "nhắn imess", "nhắn messages",
-        "viết", "write", "type", "gõ", "click", "bấm", "nhấn", "delete", "xóa", "xoá",
+        "viết", "write", "type", "gõ", "click", "press", "bấm", "nhấn", "delete", "xóa", "xoá",
         "close", "đóng", "create", "tạo", "edit", "sửa", "open url", "mở link", "mở trang"
     ]
 
     /// True when the prompt looks like a read-only inspection/summary request
     /// that can safely read an already-running app in the background without stealing focus.
+    static func isExplicitBackgroundIntent(_ prompt: String) -> Bool {
+        let folded = prompt.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        return ["in the background", "without stealing focus", "without changing focus",
+                "chay nen", "trong nen", "khong giat focus"].contains { containsPhrase(folded, phrase: $0) }
+    }
+
+    public static func hasExplicitOpenIntent(_ prompt: String) -> Bool {
+        let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        let openPhrases = ["open", "launch", "mở", "bật", "chuyển sang", "chuyển qua"]
+        return openPhrases.contains { containsPhrase(lower, phrase: $0) }
+    }
+
     public static func isReadOnlyCheckIntent(_ prompt: String) -> Bool {
         let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return false }

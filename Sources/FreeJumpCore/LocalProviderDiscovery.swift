@@ -322,6 +322,7 @@ public enum LocalProviderDiscovery {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = timeout
         cfg.timeoutIntervalForResource = timeout
+        cfg.connectionProxyDictionary = [:]
         let session = URLSession(configuration: cfg)
 
         // 1. Ollama (http://127.0.0.1:11434/api/tags)

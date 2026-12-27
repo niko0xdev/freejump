@@ -54,6 +54,12 @@ private final class PresenceFakeGUIDriver: MacGUIDriver, @unchecked Sendable {
         if failNext { return .failure(.captureFailed) }
         return .success(ScreenCaptureResult(jpegBase64: "AA==", width: 800, height: 600, screenWidth: 1440, screenHeight: 900, frontmostApp: "Slack", frontmostTitle: "General", imagePath: "/tmp/x.jpg"))
     }
+    func captureWindow(_ target: WindowScopeManager.ResolvedWindowTarget, maxWidth: Int) async -> Result<ScreenCaptureResult, MacGUIError> {
+        if failNext { return .failure(.captureFailed) }
+        return .success(ScreenCaptureResult(jpegBase64: "AA==", width: 800, height: 600,
+            screenWidth: 800, screenHeight: 600, frontmostApp: target.info.appName,
+            frontmostTitle: target.info.title, imagePath: ""))
+    }
     func click(x: Double, y: Double, button: String, clicks: Int) -> VerifiedActionOutcome { failNext ? .refused(reason: "err") : .verified(detail: "clicked") }
     func typeText(_ text: String, submit: Bool) -> VerifiedActionOutcome { .verified(detail: "typed") }
     func pasteText(_ text: String, submit: Bool) -> VerifiedActionOutcome { .verified(detail: "pasted") }

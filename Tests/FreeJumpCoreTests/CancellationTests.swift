@@ -39,6 +39,45 @@ struct CancellationTests {
         #expect(driver.pressCalls == 0)
     }
 
+    @Test("Stop fences a scoped action after approval and rejects queued input until teardown")
+    func stopAfterApproval() async throws {
+        struct StopOnActing: AgentPresenceSink {
+            let fence: InputDispatchFence
+            func emit(_ event: AgentPresenceEvent) {
+                if event.phase == .acting { fence.invalidate() }
+            }
+        }
+        let ax = MockWindowScopeDriver()
+        let token = UUID()
+        ax.windows = [(token, NativeWindowIdentity(pid: 88, launchDate: Date(), appName: "Fixture", title: "Cancel"))]
+        ax.validTokens = [token]
+        ax.nodesByToken[token] = [RawAXElementEntry(role: "AXButton", label: "Go", value: nil, actions: ["AXPress"])]
+        let scope = WindowScopeManager(driver: ax)
+        let ref = try #require(scope.ensureAutoScopeIfEmpty().first).windowRef
+        let element = try #require(scope.readWindow(windowRef: ref).nodes.first).elementRef
+        let gui = LiveMacGUIDriver()
+        let fence = gui.liveInputFence
+        let initial = try #require(fence.permit())
+        let executor = VerifiedActionExecutor(scope: scope, approvalGate: ApprovalGate(), guiDriver: gui,
+            generationProvider: { 1 }, autoApproveSafeActionsProvider: { true }, presenceSink: StopOnActing(fence: fence))
+
+        let result = await executor.executeTool(name: "press", arguments: ["element_ref": element])
+        #expect(result.isError)
+        #expect(ax.pressCalls == 0)
+        #expect(!fence.allows(initial))
+
+        let firstStop = fence.suspend()
+        let secondStop = fence.suspend()
+        fence.invalidate()
+        fence.resume(after: secondStop)
+        let queued = await executor.executeTool(name: "press", arguments: ["element_ref": element])
+        #expect(queued.payload["error"] as? String == "input_stopped")
+        fence.resume(after: firstStop)
+        let resumed = try #require(fence.permit())
+        #expect(fence.allows(resumed))
+        #expect(!fence.allows(initial))
+    }
+
     @Test("OwnedProcessGroup terminates parent and child shell subprocesses")
     func processGroupTerminationLeavesNoOrphans() throws {
         let dir = try IsolatedTempDirectory(prefix: "freejump-pg-test")

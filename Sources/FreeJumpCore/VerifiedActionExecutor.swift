@@ -58,6 +58,102 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
     private let targetPIDProvider: (@Sendable () -> pid_t?)?
     private let permissionModeProvider: (@Sendable () -> PermissionMode)?
     private let auditLog: ActionAuditLog?
+    private let safetyStateLock = NSLock()
+    private var recentSubmittedGen: UInt64 = 0
+    private var recentSubmittedKeys: Set<String> = []
+    private var lastMutatedAppName: String? = nil
+
+    public var lastMutatedApp: String? {
+        safetyStateLock.lock()
+        defer { safetyStateLock.unlock() }
+        return lastMutatedAppName
+    }
+
+    private func recordMutatedApp(_ appName: String) {
+        let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let ignored: Set<String> = ["screen", "freejump", "shortcuts", "applescript", "focused app", "focused field"]
+        guard !ignored.contains(trimmed.lowercased()) else { return }
+        safetyStateLock.lock()
+        lastMutatedAppName = trimmed
+        safetyStateLock.unlock()
+    }
+
+    private func checkDuplicateSubmission(
+        generation: UInt64,
+        appName: String,
+        text: String,
+        submit: Bool
+    ) -> IrreversibleActionClassification? {
+        guard submit else { return nil }
+        let norm = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !norm.isEmpty else { return nil }
+        let key = "\(appName.lowercased())::\(norm)"
+        safetyStateLock.lock()
+        defer { safetyStateLock.unlock() }
+        if generation != recentSubmittedGen {
+            recentSubmittedKeys.removeAll()
+            recentSubmittedGen = generation
+        }
+        if recentSubmittedKeys.contains(key) {
+            return IrreversibleActionClassification(
+                category: .send,
+                reason: "Prevented duplicate submission of the exact same text to \(appName)."
+            )
+        }
+        return nil
+    }
+
+    private func recordSubmission(
+        generation: UInt64,
+        appName: String,
+        text: String,
+        submit: Bool
+    ) {
+        guard submit else { return }
+        let norm = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !norm.isEmpty else { return }
+        let key = "\(appName.lowercased())::\(norm)"
+        safetyStateLock.lock()
+        defer { safetyStateLock.unlock() }
+        if generation != recentSubmittedGen {
+            recentSubmittedKeys.removeAll()
+            recentSubmittedGen = generation
+        }
+        recentSubmittedKeys.insert(key)
+    }
+
+    private static func parseFocusedSummary(_ summary: String?) -> (role: String?, label: String?) {
+        guard let raw = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return (nil, nil)
+        }
+        if raw == "secure_field" {
+            return ("AXSecureTextField", nil)
+        }
+        if let quoteRange = raw.range(of: " \""), raw.hasSuffix("\"") {
+            let role = String(raw[..<quoteRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let labelStart = quoteRange.upperBound
+            let labelEnd = raw.index(before: raw.endIndex)
+            let label = labelStart <= labelEnd ? String(raw[labelStart..<labelEnd]) : ""
+            return (role.isEmpty ? nil : role, label.isEmpty ? nil : label)
+        }
+        return (raw, nil)
+    }
+
+    /// Focuses the last mutated app (if different from frontmost) and sends `cmd+z`.
+    public func executeSmartUndo() async -> (isError: Bool, payload: [String: Any]) {
+        if let targetApp = lastMutatedApp {
+            let front = guiDriver.frontmostAppInfo().appName
+            if !front.isEmpty && front.lowercased() != targetApp.lowercased() {
+                let focusRes = await executeTool(name: "open_app", arguments: ["app_name": targetApp])
+                if focusRes.isError {
+                    return focusRes
+                }
+                try? await Task.sleep(nanoseconds: 120_000_000)
+            }
+        }
+        return await executeTool(name: "press_key", arguments: ["combo": "cmd+z"])
+    }
 
     public init(
         scope: WindowScopeManager,
@@ -184,7 +280,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         if delayNS > 0 {
             try? await Task.sleep(nanoseconds: delayNS)
         }
-        return await generationProvider() == generation
+        return await generationProvider() == generation && inputStillAllowed
     }
 
     private func attachDiscoveryHintIfNeeded(
@@ -209,6 +305,10 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         elementRole: String? = nil,
         elementLabel: String? = nil,
         dialogContext: String? = nil,
+        focusedRole: String? = nil,
+        focusedLabel: String? = nil,
+        secondaryActionName: String? = nil,
+        forcedClassification: IrreversibleActionClassification? = nil,
         operationLabel: String,
         exactText: String? = nil,
         presencePoint: AgentPresencePoint? = nil,
@@ -218,6 +318,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         bundleIdentifier: String? = nil,
         isSecureField: Bool = false
     ) async -> MacApprovalDecision {
+        guard inputStillAllowed else { return .invalidated }
         // Compute classification and effective mode once (avoids duplicate AppTrust/classifier work).
         let defaultAuto = await autoApproveSafeActionsProvider()
         let baseMode = permissionModeProvider?() ?? (defaultAuto ? .auto : .ask)
@@ -259,15 +360,19 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             return .denied(reason: "App '\(appName)' is blocked by App Trust Policy.")
         }
 
-        let classification = IrreversibleActionClassifier.classify(
+        let classification = forcedClassification ?? IrreversibleActionClassifier.classify(
             call: call,
             elementRole: elementRole,
             elementLabel: elementLabel,
-            dialogTitle: dialogContext
+            dialogTitle: dialogContext,
+            appName: appName,
+            focusedRole: focusedRole,
+            focusedLabel: focusedLabel,
+            secondaryActionName: secondaryActionName
         )
         let autoAllowed = (effectiveMode == .auto) && (classification == nil)
         if autoAllowed {
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return .invalidated
             }
             if effectiveMode == .auto && baseMode != .auto {
@@ -333,7 +438,105 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         return decision
     }
 
+    private static let backgroundInputMessage = "Background keyboard input could not be safely delivered. Use a scoped element action or request foreground control separately."
+
+    private static var backgroundInputUnavailable: (isError: Bool, payload: [String: Any]) {
+        (true, ["status": "refused", "error": "background_unavailable", "message": backgroundInputMessage])
+    }
+
+    var allowsForegroundTools: Bool { allowedResourceClasses?.contains(.foreground) != false }
+
+    func restrictToAssignedWindow(_ windowRef: String) -> Bool {
+        scope.restrictToAssignedWindow(windowRef)
+    }
+
+    func captureScopedWindow(windowRef: String, maxWidth: Int) async -> Result<ScreenCaptureResult, MacGUIError> {
+        let fence = guiDriver.inputDispatchFence
+        let permit = fence?.currentPermit()
+        guard fence?.allows(permit) != false, allowedResourceClasses?.contains(.backgroundRead) != false,
+              let target = try? scope.resolveWindow(windowRef: windowRef) else {
+            return .failure(.windowCaptureUnproven)
+        }
+        let generation = await generationProvider()
+        let result = await guiDriver.captureWindow(target, maxWidth: maxWidth)
+        guard case .success(let capture) = result else { return result }
+        guard !Task.isCancelled, await generationProvider() == generation, fence?.allows(permit) != false,
+              let current = try? scope.resolveWindow(windowRef: windowRef),
+              current.token == target.token, current.identity == target.identity,
+              current.windowFrame == target.windowFrame else {
+            try? FileManager.default.removeItem(atPath: capture.imagePath)
+            return .failure(.windowCaptureUnproven)
+        }
+        return result
+    }
+
+    func pressScopedPoint(windowRef: String, capture: ScreenCaptureResult, x: Int, y: Int, expectedText: String? = nil) async -> (isError: Bool, payload: [String: Any]) {
+        let fence = guiDriver.inputDispatchFence
+        let permit = fence?.currentPermit()
+        guard fence?.allows(permit) != false else {
+            return (true, ["status": "refused", "error": "input_stopped", "message": "Input has stopped."])
+        }
+        let mapping = capture.mapping
+        guard x >= 0, y >= 0, x < mapping.shotWidth, y < mapping.shotHeight,
+              mapping.displayWidthPt > 0, mapping.displayHeightPt > 0 else {
+            return (true, ["status": "refused", "message": "Point is outside the scoped screenshot."])
+        }
+        guard let snapshot = try? scope.readWindow(windowRef: windowRef), !snapshot.truncated else {
+            return (true, ["status": "refused", "message": "Cannot prove the button from the scoped Accessibility tree."])
+        }
+        let global = mapping.toGlobal(shotX: Double(x), shotY: Double(y))
+        let point = AgentPresencePoint(x: global.x, y: global.y)
+        let candidates = snapshot.nodes.filter { node in
+            node.role == "AXButton" && node.isEnabled && !node.isSecure &&
+                node.actions.contains("AXPress") && node.frame?.contains(point) == true
+        }
+        guard candidates.count == 1, let button = candidates.first else {
+            return (true, ["status": "refused", "message": "The point does not identify exactly one enabled Accessibility button."])
+        }
+        return await InputDispatchFence.$actionPermit.withValue(permit) {
+            await executeTool(name: "press", arguments: ["element_ref": button.elementRef], observePressEffect: true, expectedPressText: expectedText) {
+                guard case .success(let current) = await self.captureScopedWindow(windowRef: windowRef, maxWidth: 960) else {
+                    return false
+                }
+                defer { try? FileManager.default.removeItem(atPath: current.imagePath) }
+                return current.mapping == mapping && current.frameHash == capture.frameHash
+            }
+        }
+    }
+
+    func pressScopedElement(elementRef: String, expectedText: String? = nil) async -> (isError: Bool, payload: [String: Any]) {
+        await executeTool(name: "press", arguments: ["element_ref": elementRef],
+                          observePressEffect: true, expectedPressText: expectedText, verifyPressView: nil)
+    }
+
     public func executeTool(name: String, arguments: [String: Any]) async -> (isError: Bool, payload: [String: Any]) {
+        await executeTool(name: name, arguments: arguments, verifyPressView: nil)
+    }
+
+    private var inputStillAllowed: Bool {
+        guard !Task.isCancelled else { return false }
+        return guiDriver.inputDispatchFence.map { $0.allows($0.currentPermit()) } ?? true
+    }
+
+    private func executeTool(
+        name: String, arguments: [String: Any], observePressEffect: Bool = false, expectedPressText: String? = nil, verifyPressView: (() async -> Bool)?
+    ) async -> (isError: Bool, payload: [String: Any]) {
+        let permit = guiDriver.inputDispatchFence?.currentPermit()
+        if guiDriver.inputDispatchFence != nil && permit == nil {
+            return (true, ["status": "refused", "error": "input_stopped", "message": "Input has stopped."])
+        }
+        return await InputDispatchFence.$actionPermit.withValue(permit) {
+            guard inputStillAllowed else {
+                return (true, ["status": "refused", "error": "input_stopped", "message": "Input has stopped."])
+            }
+            return await dispatchTool(name: name, arguments: arguments, observePressEffect: observePressEffect,
+                                      expectedPressText: expectedPressText, verifyPressView: verifyPressView)
+        }
+    }
+
+    private func dispatchTool(
+        name: String, arguments: [String: Any], observePressEffect: Bool = false, expectedPressText: String? = nil, verifyPressView: (() async -> Bool)?
+    ) async -> (isError: Bool, payload: [String: Any]) {
         let call: ValidatedMacToolCall
         do {
             call = try MacToolContractValidator.validate(toolName: name, arguments: arguments)
@@ -506,7 +709,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             guard let finalTarget = try? scope.resolveWindow(windowRef: windowRef) else {
@@ -546,6 +749,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             )
 
         case .press(let elementRef):
+            let expectedText = expectedPressText?.trimmingCharacters(in: .whitespacesAndNewlines)
+                .precomposedStringWithCanonicalMapping
+            if let expectedText, expectedText.isEmpty || expectedText.count > 512 {
+                return (true, ["status": "refused", "error": "invalid_expectation",
+                               "message": "Expected result text must contain 1 to 512 characters."])
+            }
             let startGen = await generationProvider()
             let initialTarget: WindowScopeManager.ResolvedElementTarget
             do {
@@ -596,7 +805,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             guard let finalTarget = try? scope.resolveElement(elementRef: elementRef, requireNonSecure: true) else {
@@ -621,7 +830,50 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 bundleIdentifier: finalTarget.window.identity.bundleIdentifier,
                 isSecureField: finalTarget.node.isSecure
             )
-            let outcome = scope.executePress(target: finalTarget)
+            let before = observePressEffect ? scope.observePressState(target: finalTarget.window) : nil
+            if let expectedText, before?.containsResultText(expectedText) != false {
+                let present = before != nil
+                await emitPresence(generation: startGen, phase: .failed, label: "Result baseline unavailable",
+                                   toolKind: MacToolName.press.rawValue)
+                return (true, ["status": "refused",
+                               "error": present ? "expectation_already_present" : "expectation_unobservable",
+                               "message": present ? "Expected result text is already present. Read the window before choosing an action."
+                                                  : "Cannot establish a baseline for the expected result."])
+            }
+            if let verifyPressView, !(await verifyPressView()) {
+                await emitPresence(generation: startGen, phase: .failed, label: "Window image changed",
+                                   toolKind: MacToolName.press.rawValue)
+                return (true, ["status": "refused", "error": "stale_view",
+                               "message": "The scoped image changed after observation. Use look_window again."])
+            }
+            guard await generationProvider() == startGen, inputStillAllowed else {
+                return (true, ["status": "refused", "error": "stale_generation",
+                               "message": "Session changed or stopped before dispatch."])
+            }
+            var outcome = scope.executePress(target: finalTarget)
+            var matchedExpectation = false
+            if observePressEffect, !outcome.isError {
+                outcome = .uncertain(reason: expectedText == nil
+                    ? "The button acknowledged the press. No change was verified in the scoped window. Inspect the result before repeating the action."
+                    : "The expected new result text did not appear in the scoped window. Inspect the result before repeating the action.")
+                if let before {
+                    for delay in expectedText == nil ? [0, 80, 160] : [0, 100, 250, 400] {
+                        if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+                        guard await generationProvider() == startGen, inputStillAllowed else { break }
+                        guard let after = scope.observePressState(target: finalTarget.window) else { continue }
+                        if let expectedText {
+                            guard after.containsResultText(expectedText) else { continue }
+                            matchedExpectation = true
+                            outcome = .verified(detail: "The expected new result text appeared in the scoped window.")
+                            break
+                        }
+                        if after != before {
+                            outcome = .verified(detail: "The button acknowledged the press and the scoped window changed. Read the window to confirm the requested result.")
+                            break
+                        }
+                    }
+                }
+            }
             await emitPresence(
                 generation: startGen,
                 phase: outcome.isError ? .failed : .done,
@@ -633,13 +885,18 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 bundleIdentifier: finalTarget.window.identity.bundleIdentifier,
                 isSecureField: finalTarget.node.isSecure
             )
-            return (outcome.isError, [
+            var payload: [String: Any] = [
                 "status": outcome.statusString,
                 "message": outcome.message,
                 "execution_path": ActionExecutionPath.backgroundAX.rawValue
-            ])
+            ]
+            if observePressEffect, !outcome.isError {
+                payload["effect"] = matchedExpectation ? "expectation_met" : "window_changed"
+                payload["window_ref"] = finalTarget.window.windowRef
+            }
+            return (outcome.isError, payload)
 
-        case .setValue(let elementRef, let text):
+        case .setValue(let elementRef, let text, let insert):
             if let danger = MacToolContractValidator.containsDangerousShellText(text) {
                 return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
             }
@@ -683,7 +940,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 windowTitle: initialTarget.window.info.title,
                 elementRole: initialTarget.node.role,
                 elementLabel: initialTarget.node.label,
-                operationLabel: "Set value",
+                operationLabel: insert ? "Insert at selection" : "Set value",
                 exactText: text,
                 presencePoint: initialTarget.node.frame?.center,
                 presenceRect: initialTarget.node.frame,
@@ -695,7 +952,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             guard let finalTarget = try? scope.resolveElement(elementRef: elementRef, requireNonSecure: true) else {
@@ -720,7 +977,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 bundleIdentifier: finalTarget.window.identity.bundleIdentifier,
                 isSecureField: finalTarget.node.isSecure
             )
-            let outcome = scope.executeSetValue(target: finalTarget, text: text)
+            guard await generationProvider() == startGen, inputStillAllowed else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            let outcome = scope.executeSetValue(target: finalTarget, text: text, insertAtSelection: insert)
+            if !outcome.isError {
+                recordMutatedApp(finalTarget.window.info.appName)
+            }
             await emitPresence(
                 generation: startGen,
                 phase: outcome.isError ? .failed : .done,
@@ -764,7 +1027,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             await emitPresence(
@@ -823,7 +1086,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             await emitPresence(
@@ -848,13 +1111,16 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             return (outcome.isError, ["status": outcome.statusString, "message": outcome.message])
 
         case .captureScreen(let windowRef, let maxWidth, let previousFrameHash):
+            guard workerID == nil || windowRef != nil else {
+                return (true, ["status": "refused", "error": "window_ref_required",
+                               "message": "Worker capture requires a scoped window reference."])
+            }
             let startGen = await generationProvider()
-            var targetPID: pid_t? = nil
             var targetRect: AgentPresenceRect? = nil
             var resolvedAppName: String? = nil
             var resolvedBundle: String? = nil
             if let windowRef {
-                guard let pid = scope.pidForScopedWindow(windowRef) else {
+                guard let resolved = try? scope.resolveWindow(windowRef: windowRef) else {
                     await emitPresence(
                         generation: startGen,
                         phase: .failed,
@@ -863,12 +1129,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     )
                     return (true, ["status": "refused", "error": "window_not_in_scope", "message": "Window is not in scope."])
                 }
-                targetPID = pid
-                targetRect = scope.windowFrame(windowRef: windowRef)
-                if let resolved = try? scope.resolveWindow(windowRef: windowRef) {
-                    resolvedAppName = resolved.info.appName
-                    resolvedBundle = resolved.identity.bundleIdentifier
-                }
+                targetRect = resolved.windowFrame
+                resolvedAppName = resolved.info.appName
+                resolvedBundle = resolved.identity.bundleIdentifier
             } else {
                 let front = guiDriver.frontmostAppInfo()
                 resolvedAppName = front.appName.isEmpty ? nil : front.appName
@@ -889,20 +1152,26 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 appName: resolvedAppName,
                 bundleIdentifier: resolvedBundle
             )
-            switch await guiDriver.captureScreen(windowPID: targetPID, maxWidth: maxWidth) {
+            let result: Result<ScreenCaptureResult, MacGUIError>
+            if let windowRef {
+                result = await captureScopedWindow(windowRef: windowRef, maxWidth: maxWidth)
+            } else {
+                result = await guiDriver.captureScreen(windowPID: nil, maxWidth: maxWidth)
+            }
+            switch result {
             case .success(let cap):
-                let front = guiDriver.frontmostAppInfo()
                 let changed = previousFrameHash.map { $0.lowercased() != cap.frameHash.lowercased() } ?? true
                 await emitPresence(
                     generation: startGen,
                     phase: .done,
                     targetRect: targetRect,
-                    label: PresenceLabelSanitiser.label(actionVerb: changed ? "Viewed" : "Unchanged", appName: cap.frontmostApp, bundleIdentifier: front.bundleIdentifier),
+                    label: PresenceLabelSanitiser.label(actionVerb: changed ? "Viewed" : "Unchanged", appName: cap.frontmostApp, bundleIdentifier: resolvedBundle),
                     toolKind: MacToolName.captureScreen.rawValue,
                     appName: cap.frontmostApp,
-                    bundleIdentifier: front.bundleIdentifier
+                    bundleIdentifier: resolvedBundle
                 )
                 if !changed {
+                    try? FileManager.default.removeItem(atPath: cap.imagePath)
                     return (false, [
                         "status": "unchanged",
                         "changed": false,
@@ -928,7 +1197,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                         "_image_mime_type": "image/jpeg"
                     ]),
                     appName: cap.frontmostApp,
-                    bundleIdentifier: front.bundleIdentifier
+                    bundleIdentifier: resolvedBundle
                 )
             case .failure(let err):
                 await emitPresence(
@@ -946,10 +1215,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         case .click(let x, let y, let button, let clicks):
             let startGen = await generationProvider()
             let front = guiDriver.frontmostAppInfo()
+            let hitElement = guiDriver.elementSummaryAt(x: x, y: y)
             let pt = AgentPresencePoint(x: x, y: y)
             let clickVerb = clicks == 2 ? "Double click" : (button == "right" ? "Right click" : "Click")
             let actionLabel = PresenceLabelSanitiser.label(
                 actionVerb: clickVerb,
+                role: hitElement?.role,
+                title: hitElement?.label,
                 appName: front.appName.isEmpty ? nil : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
@@ -958,6 +1230,8 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 call: call,
                 appName: front.appName.isEmpty ? "Screen" : front.appName,
                 windowTitle: front.windowTitle,
+                elementRole: hitElement?.role,
+                elementLabel: hitElement?.label,
                 operationLabel: "Click \(button) (\(Int(x)), \(Int(y)))",
                 presencePoint: pt,
                 presenceLabel: actionLabel,
@@ -967,7 +1241,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             await emitPresence(
@@ -983,6 +1257,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let outcome = guiDriver.click(x: x, y: y, button: button, clicks: clicks)
+            if !outcome.isError {
+                recordMutatedApp(front.appName)
+            }
             await emitPresence(
                 generation: startGen,
                 phase: outcome.isError ? .failed : .done,
@@ -1002,7 +1279,18 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             if let danger = MacToolContractValidator.containsDangerousShellText(text) {
                 return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
             }
-            let front = guiDriver.frontmostAppInfo()
+            let targetPID = targetPIDProvider?()
+            if targetPIDProvider != nil && targetPID == nil {
+                return Self.backgroundInputUnavailable
+            }
+            let foregroundDriver = targetPID == nil ? guiDriver as? LiveMacGUIDriver : nil
+            let keyboardTarget = foregroundDriver?.foregroundKeyboardTarget()
+            if foregroundDriver != nil && keyboardTarget == nil {
+                return (true, ["status": "refused", "error": "keyboard_target_unavailable",
+                               "message": "The foreground keyboard target is unavailable."])
+            }
+            let front = targetPID.map { guiDriver.windowAppInfo(pid: $0, windowTitleHint: nil) }
+                ?? guiDriver.frontmostAppInfo()
             let startGen = await generationProvider()
             if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
                 await emitPresence(
@@ -1015,18 +1303,24 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 )
                 return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to type into blocked app."])
             }
-            let winRect = frontmostPresenceRect()
+            let winRect = targetPID == nil ? frontmostPresenceRect() : nil
             // NEVER include `text` in presence labels.
             let actionLabel = PresenceLabelSanitiser.label(
                 actionVerb: "Typing in",
                 appName: front.appName.isEmpty ? "field" : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
+            let effectiveAppName = front.appName.isEmpty ? "Focused Field" : front.appName
+            let focused = Self.parseFocusedSummary(targetPID == nil ? guiDriver.focusedElementSummary() : nil)
+            let dupClass = checkDuplicateSubmission(generation: startGen, appName: effectiveAppName, text: text, submit: submit)
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
-                appName: front.appName.isEmpty ? "Focused Field" : front.appName,
+                appName: effectiveAppName,
                 windowTitle: front.windowTitle,
+                focusedRole: focused.role,
+                focusedLabel: focused.label,
+                forcedClassification: dupClass,
                 operationLabel: submit ? "Type text and press Return" : "Type text",
                 exactText: text,
                 presenceRect: winRect,
@@ -1037,7 +1331,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             await emitPresence(
@@ -1049,18 +1343,25 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 appName: front.appName.isEmpty ? nil : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
+            guard await generationProvider() == startGen, inputStillAllowed else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
             let outcome: VerifiedActionOutcome
-            let execPath: ActionExecutionPath
-            let fallbackReason: String?
-            if let pid = targetPIDProvider?(),
-               let bgOutcome = guiDriver.backgroundTypeText(pid: pid, text: text, submit: submit) {
-                outcome = bgOutcome
-                execPath = .backgroundPIDEvent
-                fallbackReason = nil
+            let execPath: ActionExecutionPath?
+            if let pid = targetPID {
+                let delivery = targetPIDProvider?() == pid
+                    ? guiDriver.backgroundTypeText(pid: pid, text: text, submit: submit) : nil
+                execPath = delivery == nil ? nil : .backgroundPIDEvent
+                outcome = delivery ?? .refused(reason: Self.backgroundInputMessage)
             } else {
-                outcome = guiDriver.typeText(text, submit: submit)
+                outcome = LiveMacGUIDriver.$approvedKeyboardTarget.withValue(keyboardTarget) {
+                    guiDriver.typeText(text, submit: submit)
+                }
                 execPath = .foreground
-                fallbackReason = targetPIDProvider?() == nil ? "No background target PID available." : "Background PID event delivery unavailable for target."
+            }
+            if !outcome.isError {
+                recordMutatedApp(front.appName)
+                recordSubmission(generation: startGen, appName: effectiveAppName, text: text, submit: submit)
             }
             await emitPresence(
                 generation: startGen,
@@ -1073,11 +1374,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             )
             var payload: [String: Any] = [
                 "status": outcome.statusString,
-                "message": outcome.message,
-                "execution_path": execPath.rawValue
+                "message": outcome.message
             ]
-            if let fallbackReason {
-                payload["fallback_reason"] = fallbackReason
+            if let execPath {
+                payload["execution_path"] = execPath.rawValue
+            } else {
+                payload["error"] = "background_unavailable"
             }
             return await attachDiscoveryHintIfNeeded(
                 to: (outcome.isError, payload),
@@ -1088,6 +1390,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         case .pasteText(let text, let submit):
             if let danger = MacToolContractValidator.containsDangerousShellText(text) {
                 return (true, ["status": "refused", "error": "dangerous_text_denied", "message": "Refused dangerous text (\(danger))."])
+            }
+            let foregroundDriver = guiDriver as? LiveMacGUIDriver
+            let keyboardTarget = foregroundDriver?.foregroundKeyboardTarget()
+            if foregroundDriver != nil && keyboardTarget == nil {
+                return (true, ["status": "refused", "error": "keyboard_target_unavailable",
+                               "message": "The foreground keyboard target is unavailable."])
             }
             let front = guiDriver.frontmostAppInfo()
             let startGen = await generationProvider()
@@ -1109,11 +1417,17 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 appName: front.appName.isEmpty ? "field" : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
+            let effectiveAppName = front.appName.isEmpty ? "Focused Field" : front.appName
+            let focused = Self.parseFocusedSummary(guiDriver.focusedElementSummary())
+            let dupClass = checkDuplicateSubmission(generation: startGen, appName: effectiveAppName, text: text, submit: submit)
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
-                appName: front.appName.isEmpty ? "Focused Field" : front.appName,
+                appName: effectiveAppName,
                 windowTitle: front.windowTitle,
+                focusedRole: focused.role,
+                focusedLabel: focused.label,
+                forcedClassification: dupClass,
                 operationLabel: submit ? "Paste text and press Return" : "Paste text",
                 exactText: text,
                 presenceRect: winRect,
@@ -1124,7 +1438,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             await emitPresence(
@@ -1136,7 +1450,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 appName: front.appName.isEmpty ? nil : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
-            let outcome = guiDriver.pasteText(text, submit: submit)
+            let outcome = LiveMacGUIDriver.$approvedKeyboardTarget.withValue(keyboardTarget) {
+                guiDriver.pasteText(text, submit: submit)
+            }
+            if !outcome.isError {
+                recordMutatedApp(front.appName)
+                recordSubmission(generation: startGen, appName: effectiveAppName, text: text, submit: submit)
+            }
             await emitPresence(
                 generation: startGen,
                 phase: outcome.isError ? .failed : .done,
@@ -1153,7 +1473,18 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             )
 
         case .pressKey(let combo):
-            let front = guiDriver.frontmostAppInfo()
+            let targetPID = targetPIDProvider?()
+            if targetPIDProvider != nil && targetPID == nil {
+                return Self.backgroundInputUnavailable
+            }
+            let foregroundDriver = targetPID == nil ? guiDriver as? LiveMacGUIDriver : nil
+            let keyboardTarget = foregroundDriver?.foregroundKeyboardTarget()
+            if foregroundDriver != nil && keyboardTarget == nil {
+                return (true, ["status": "refused", "error": "keyboard_target_unavailable",
+                               "message": "The foreground keyboard target is unavailable."])
+            }
+            let front = targetPID.map { guiDriver.windowAppInfo(pid: $0, windowTitleHint: nil) }
+                ?? guiDriver.frontmostAppInfo()
             let startGen = await generationProvider()
             if WindowScopeManager.isBlockedApp(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
                 await emitPresence(
@@ -1166,18 +1497,21 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 )
                 return (true, ["status": "refused", "error": "blocked_app", "message": "Refused to send key combo to blocked app."])
             }
-            let winRect = frontmostPresenceRect()
+            let winRect = targetPID == nil ? frontmostPresenceRect() : nil
             let actionLabel = PresenceLabelSanitiser.label(
                 actionVerb: "Pressing",
                 title: combo,
                 appName: front.appName.isEmpty ? nil : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
+            let focused = Self.parseFocusedSummary(targetPID == nil ? guiDriver.focusedElementSummary() : nil)
             let decision = await approveOrAutoApprove(
                 generation: startGen,
                 call: call,
                 appName: front.appName.isEmpty ? "Focused App" : front.appName,
                 windowTitle: front.windowTitle,
+                focusedRole: focused.role,
+                focusedLabel: focused.label,
                 operationLabel: "Press key \(combo)",
                 presenceRect: winRect,
                 presenceLabel: actionLabel,
@@ -1187,7 +1521,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             await emitPresence(
@@ -1199,18 +1533,24 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 appName: front.appName.isEmpty ? nil : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
+            guard await generationProvider() == startGen, inputStillAllowed else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
             let outcome: VerifiedActionOutcome
-            let execPath: ActionExecutionPath
-            let fallbackReason: String?
-            if let pid = targetPIDProvider?(),
-               let bgOutcome = guiDriver.backgroundPressKey(pid: pid, combo: combo) {
-                outcome = bgOutcome
-                execPath = .backgroundPIDEvent
-                fallbackReason = nil
+            let execPath: ActionExecutionPath?
+            if let pid = targetPID {
+                let delivery = targetPIDProvider?() == pid
+                    ? guiDriver.backgroundPressKey(pid: pid, combo: combo) : nil
+                execPath = delivery == nil ? nil : .backgroundPIDEvent
+                outcome = delivery ?? .refused(reason: Self.backgroundInputMessage)
             } else {
-                outcome = guiDriver.pressKey(combo: combo)
+                outcome = LiveMacGUIDriver.$approvedKeyboardTarget.withValue(keyboardTarget) {
+                    guiDriver.pressKey(combo: combo)
+                }
                 execPath = .foreground
-                fallbackReason = targetPIDProvider?() == nil ? "No background target PID available." : "Background PID event delivery unavailable for target."
+            }
+            if !outcome.isError {
+                recordMutatedApp(front.appName)
             }
             await emitPresence(
                 generation: startGen,
@@ -1223,11 +1563,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             )
             var payload: [String: Any] = [
                 "status": outcome.statusString,
-                "message": outcome.message,
-                "execution_path": execPath.rawValue
+                "message": outcome.message
             ]
-            if let fallbackReason {
-                payload["fallback_reason"] = fallbackReason
+            if let execPath {
+                payload["execution_path"] = execPath.rawValue
+            } else {
+                payload["error"] = "background_unavailable"
             }
             return await attachDiscoveryHintIfNeeded(
                 to: (outcome.isError, payload),
@@ -1236,8 +1577,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             )
 
         case .scroll(let x, let y, let dx, let dy):
+            let targetPID = targetPIDProvider?()
+            if targetPIDProvider != nil && targetPID == nil {
+                return Self.backgroundInputUnavailable
+            }
             let startGen = await generationProvider()
-            let front = guiDriver.frontmostAppInfo()
+            let front = targetPID.map { guiDriver.windowAppInfo(pid: $0, windowTitleHint: nil) }
+                ?? guiDriver.frontmostAppInfo()
             let pt = AgentPresencePoint(x: x, y: y)
             let actionLabel = PresenceLabelSanitiser.label(
                 actionVerb: "Scrolling",
@@ -1258,7 +1604,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             await emitPresence(
@@ -1270,10 +1616,16 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 appName: front.appName.isEmpty ? nil : front.appName,
                 bundleIdentifier: front.bundleIdentifier
             )
-            guard await leadBeforePointerActionIfNeeded(generation: startGen, isPointerTool: true) else {
-                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            let outcome: VerifiedActionOutcome
+            if let pid = targetPID {
+                outcome = guiDriver.backgroundScroll(pid: pid, windowTitleHint: nil, dx: dx, dy: dy)
+                    ?? .refused(reason: "Background scrolling unavailable for this window.")
+            } else {
+                guard await leadBeforePointerActionIfNeeded(generation: startGen, isPointerTool: true) else {
+                    return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+                }
+                outcome = guiDriver.scroll(x: x, y: y, dx: dx, dy: dy)
             }
-            let outcome = guiDriver.scroll(x: x, y: y, dx: dx, dy: dy)
             await emitPresence(
                 generation: startGen,
                 phase: outcome.isError ? .failed : .done,
@@ -1313,7 +1665,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             await emitPresence(
@@ -1329,6 +1681,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let outcome = guiDriver.drag(x1: x1, y1: y1, x2: x2, y2: y2)
+            if !outcome.isError {
+                recordMutatedApp(front.appName)
+            }
             await emitPresence(
                 generation: startGen,
                 phase: outcome.isError ? .failed : .done,
@@ -1367,7 +1722,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             await emitPresence(
@@ -1531,7 +1886,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
                 }
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before saving memory."])
             }
 
@@ -1595,6 +1950,17 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             )
             do {
                 let plan = try SubtaskPlanValidator.parseAndValidate(json: planJSON)
+                for subtask in plan.subtasks {
+                    if let ref = subtask.assignedWindowRef {
+                        guard let app = subtask.assignedApps.first, scope.isValidAssignment(windowRef: ref, app: app) else {
+                            throw SubtaskPlanValidationError.invalidAssignedWindow
+                        }
+                    }
+                }
+                guard await generationProvider() == startGen, inputStillAllowed else {
+                    return (true, ["status": "refused", "error": "stale_generation",
+                                   "message": "Session changed or stopped before proposing the plan."])
+                }
                 if let onPlanProposed {
                     await onPlanProposed(plan)
                 }
@@ -1652,7 +2018,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let res = await apiTierDriver.runShortcut(name: shortcutName, input: input)
@@ -1681,7 +2047,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             let res = await apiTierDriver.runAppleScript(template: template, path: path)
@@ -1728,7 +2094,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             var args: [String: Any] = [:]
@@ -1783,7 +2149,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             guard decision == .approved else {
                 return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
             }
-            guard await generationProvider() == startGen else {
+            guard await generationProvider() == startGen, inputStillAllowed else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
             }
             guard let url = URL(string: urlString) else {
@@ -1816,7 +2182,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 guard decision == .approved else {
                     return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
                 }
-                guard await generationProvider() == startGen else {
+                guard await generationProvider() == startGen, inputStillAllowed else {
                     return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
                 }
             }
@@ -1834,6 +2200,20 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
     /// Executes a numbered actionable element command (`click #N`, `press #N`, `focus #N`, `type #N "text"`)
     /// through the same Smart Auto-Approval / one-use ApprovalGate and typed presence pipeline.
     public func executeElementAction(
+        id: Int,
+        action: ElementActionKind,
+        element: ActionableElement?
+    ) async -> (isError: Bool, payload: [String: Any]) {
+        let permit = guiDriver.inputDispatchFence?.currentPermit()
+        if guiDriver.inputDispatchFence != nil && permit == nil {
+            return (true, ["status": "refused", "error": "input_stopped", "message": "Input has stopped."])
+        }
+        return await InputDispatchFence.$actionPermit.withValue(permit) {
+            await dispatchElementAction(id: id, action: action, element: element)
+        }
+    }
+
+    private func dispatchElementAction(
         id: Int,
         action: ElementActionKind,
         element: ActionableElement?
@@ -1905,14 +2285,31 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             isSecureField: isSecure
         )
 
+        let effectiveAppName = front.appName.isEmpty ? "Screen" : front.appName
+        let secondaryActionName: String?
+        if case .secondaryAction(let name) = action {
+            secondaryActionName = name
+        } else {
+            secondaryActionName = nil
+        }
+        let submittedFlag: Bool
+        switch action {
+        case .type(_, let submit), .paste(_, let submit): submittedFlag = submit
+        default: submittedFlag = false
+        }
+        let dupClass = exactText.flatMap {
+            checkDuplicateSubmission(generation: startGen, appName: effectiveAppName, text: $0, submit: submittedFlag)
+        }
         let decision = await approveOrAutoApprove(
             generation: startGen,
             call: syntheticCall,
-            appName: front.appName.isEmpty ? "Screen" : front.appName,
+            appName: effectiveAppName,
             windowTitle: front.windowTitle,
             elementRole: element.role,
             elementLabel: element.label,
             dialogContext: element.dialogContext,
+            secondaryActionName: secondaryActionName,
+            forcedClassification: dupClass,
             operationLabel: opLabel,
             exactText: exactText,
             presencePoint: pt,
@@ -1925,7 +2322,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         guard decision == .approved else {
             return (true, ["status": "refused", "error": "approval_denied", "message": Self.decisionMessage(decision)])
         }
-        guard await generationProvider() == startGen else {
+        guard await generationProvider() == startGen, inputStillAllowed else {
             return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
         }
         await emitPresence(
@@ -1944,6 +2341,12 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
         }
         let outcome = guiDriver.actOnElement(id: id, action: action)
+        if !outcome.isError {
+            recordMutatedApp(front.appName)
+            if let exactText {
+                recordSubmission(generation: startGen, appName: effectiveAppName, text: exactText, submit: submittedFlag)
+            }
+        }
         await emitPresence(
             generation: startGen,
             phase: outcome.isError ? .failed : .done,

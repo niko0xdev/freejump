@@ -315,10 +315,12 @@ public enum AgentErrorCode: String, Codable, Equatable, Sendable {
 public struct TerminalEvent: Equatable, Sendable {
     public let turnID: UUID
     public let outcome: TerminalOutcome
+    public let needsInput: Bool
 
-    public init(turnID: UUID, outcome: TerminalOutcome) {
+    public init(turnID: UUID, outcome: TerminalOutcome, needsInput: Bool = false) {
         self.turnID = turnID
         self.outcome = outcome
+        self.needsInput = needsInput
     }
 }
 

@@ -130,6 +130,7 @@ public actor ResourceBroker {
     // MARK: - Worker Slot & Memory Guard
 
     public func acquireWorkerSlot(workerID: String) async throws {
+        guard !Task.isCancelled else { throw ResourceBrokerError.cancelled }
         let freeMB = freeMemoryMBProvider()
         if minFreeMemoryMB > 0 && freeMB < minFreeMemoryMB {
             record(workerID: workerID, resource: .workerSlot, event: "refused")
@@ -165,6 +166,7 @@ public actor ResourceBroker {
     // MARK: - CLI Process Cap
 
     public func acquireCLISlot(workerID: String) async throws {
+        guard !Task.isCancelled else { throw ResourceBrokerError.cancelled }
         if activeCLIWorkers.contains(workerID) { return }
         if activeCLIWorkers.count < maxCLIProcesses && cliWaiters.isEmpty {
             activeCLIWorkers.insert(workerID)
@@ -191,6 +193,7 @@ public actor ResourceBroker {
     // MARK: - Exclusive Foreground Lease
 
     public func acquireForeground(workerID: String) async throws {
+        guard !Task.isCancelled else { throw ResourceBrokerError.cancelled }
         if foregroundHolder == workerID { return }
         if foregroundHolder == nil && foregroundQueue.isEmpty {
             foregroundHolder = workerID
@@ -218,6 +221,7 @@ public actor ResourceBroker {
     // MARK: - Per-Window Read/Write Leases (FIFO, shared readers, exclusive writers)
 
     public func acquireWindowRead(windowKey: String, workerID: String) async throws {
+        guard !Task.isCancelled else { throw ResourceBrokerError.cancelled }
         var st = windows[windowKey] ?? WindowState()
         if st.readers.contains(workerID) || st.writer == workerID { return }
         if st.writer == nil && st.queue.isEmpty {
@@ -234,6 +238,7 @@ public actor ResourceBroker {
     }
 
     public func acquireWindowWrite(windowKey: String, workerID: String) async throws {
+        guard !Task.isCancelled else { throw ResourceBrokerError.cancelled }
         var st = windows[windowKey] ?? WindowState()
         if st.writer == workerID { return }
         if st.writer == nil && st.readers.isEmpty && st.queue.isEmpty {
@@ -251,6 +256,7 @@ public actor ResourceBroker {
 
     /// Deadlock-free combined acquisition: always acquires `foreground` BEFORE per-window lease.
     public func acquireForegroundAndWindow(windowKey: String, workerID: String, exclusiveWrite: Bool) async throws {
+        guard !Task.isCancelled else { throw ResourceBrokerError.cancelled }
         try await acquireForeground(workerID: workerID)
         do {
             if exclusiveWrite {
@@ -312,6 +318,7 @@ public actor ResourceBroker {
     }
 
     public func acquireProviderSlot(providerKey: String, workerID: String) async throws {
+        guard !Task.isCancelled else { throw ResourceBrokerError.cancelled }
         if let until = providerBackoffUntil[providerKey] {
             let remaining = until.timeIntervalSinceNow
             if remaining > 0 {
@@ -350,8 +357,7 @@ public actor ResourceBroker {
 
     // MARK: - Cleanup & Cancellation
 
-    public func releaseAll(forWorker workerID: String) {
-        // Cancel any queued waiters belonging to this worker.
+    func cancelPendingAcquisitions(forWorker workerID: String) {
         cancelWaiters(&workerWaiters, workerID: workerID, resource: .workerSlot)
         cancelWaiters(&cliWaiters, workerID: workerID, resource: .cliProcess)
         cancelWaiters(&foregroundQueue, workerID: workerID, resource: .foreground)
@@ -368,12 +374,18 @@ public actor ResourceBroker {
             }
             st.queue = kept
             windows[key] = st
-            releaseWindow(windowKey: key, workerID: workerID)
         }
         for key in Array(providerQueues.keys) {
             var q = providerQueues[key] ?? []
             cancelWaiters(&q, workerID: workerID, resource: .providerSlot, key: key)
             if q.isEmpty { providerQueues.removeValue(forKey: key) } else { providerQueues[key] = q }
+        }
+    }
+
+    public func releaseAll(forWorker workerID: String) {
+        cancelPendingAcquisitions(forWorker: workerID)
+        for key in Array(windows.keys) {
+            releaseWindow(windowKey: key, workerID: workerID)
         }
         releaseForeground(workerID: workerID)
         releaseCLISlot(workerID: workerID)

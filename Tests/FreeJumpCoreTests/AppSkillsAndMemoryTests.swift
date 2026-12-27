@@ -180,7 +180,7 @@ struct AppSkillsAndMemoryTests {
             secret: "",
             workspaceURL: URL(fileURLWithPath: "/tmp")
         ))
-        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "summary slack message trong hôm nay"))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "send a summary in Slack"))
         var terminal: TerminalEvent?
         for await ev in backend.events {
             if case .terminal(let t) = ev { terminal = t; break }

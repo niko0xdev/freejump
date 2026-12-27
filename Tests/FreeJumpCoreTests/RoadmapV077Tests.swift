@@ -376,10 +376,10 @@ final class TestBGDriver: MacGUIDriver, @unchecked Sendable {
     func pressKey(combo: String) -> VerifiedActionOutcome { .verified(detail: "FG key") }
     func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome { .verified(detail: "Scrolled") }
     func backgroundTypeText(pid: pid_t, text: String, submit: Bool) -> VerifiedActionOutcome? {
-        .verified(detail: "BG typed to \(pid)")
+        pid == 1 ? nil : .verified(detail: "BG typed to \(pid)")
     }
     func backgroundPressKey(pid: pid_t, combo: String) -> VerifiedActionOutcome? {
-        .verified(detail: "BG key to \(pid)")
+        pid == 1 ? nil : .verified(detail: "BG key to \(pid)")
     }
 }
 
@@ -401,7 +401,7 @@ private actor PromptRecorder {
 
 @Suite("BackgroundGUIAction & Backend Steering & CustomInstruction Adapter (#83, #85, #89)")
 struct RoadmapIntegrationTests {
-    @Test func backgroundExecutionPathAndForegroundFallbackReportedHonestly() async {
+    @Test func backgroundKeyboardNeverFallsThroughToForeground() async {
         let scope = WindowScopeManager(driver: DummyWindowDriver())
         let gate = ApprovalGate(timeoutSeconds: 1)
         let driver = TestBGDriver()
@@ -419,7 +419,7 @@ struct RoadmapIntegrationTests {
         #expect((bgRes.payload["execution_path"] as? String) == "background_pid_event")
         #expect(bgRes.payload["fallback_reason"] == nil)
 
-        let fgExec = VerifiedActionExecutor(
+        let missingTarget = VerifiedActionExecutor(
             scope: scope,
             approvalGate: gate,
             guiDriver: driver,
@@ -427,10 +427,26 @@ struct RoadmapIntegrationTests {
             autoApproveSafeActionsProvider: { true },
             targetPIDProvider: { nil }
         )
-        let fgRes = await fgExec.executeTool(name: "type_text", arguments: ["text": "hello", "submit": false])
-        #expect(!fgRes.isError)
-        #expect((fgRes.payload["execution_path"] as? String) == "foreground")
-        #expect(((fgRes.payload["fallback_reason"] as? String) ?? "").isEmpty == false)
+        let unsupported = VerifiedActionExecutor(
+            scope: scope,
+            approvalGate: gate,
+            guiDriver: driver,
+            generationProvider: { 1 },
+            autoApproveSafeActionsProvider: { true },
+            targetPIDProvider: { 1 }
+        )
+        for executor in [missingTarget, unsupported] {
+            let typed = await executor.executeTool(name: "type_text", arguments: ["text": "hello", "submit": false])
+            let key = await executor.executeTool(name: "press_key", arguments: ["combo": "a"])
+            #expect(typed.isError && typed.payload["error"] as? String == "background_unavailable")
+            #expect(key.isError && key.payload["error"] as? String == "background_unavailable")
+        }
+        let foreground = VerifiedActionExecutor(
+            scope: scope, approvalGate: gate, guiDriver: driver,
+            generationProvider: { 1 }, autoApproveSafeActionsProvider: { true }
+        )
+        let result = await foreground.executeTool(name: "type_text", arguments: ["text": "hello", "submit": false])
+        #expect(!result.isError && result.payload["execution_path"] as? String == "foreground")
     }
 
     @Test func fastGUISteeringPlacesUpdateFirstInNextStepPrompt() async throws {

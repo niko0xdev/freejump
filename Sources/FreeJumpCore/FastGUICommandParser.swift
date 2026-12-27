@@ -29,6 +29,10 @@ public enum FastGUICommand: Equatable, Sendable {
     case listWindows
     case focusWindow(ref: String)
     case readWindow(ref: String)
+    case lookWindow(ref: String)
+    case pressWindowPoint(view: String, x: Int, y: Int, expectedText: String? = nil)
+    case pressScopedElement(ref: String, expectedText: String? = nil)
+    case setScopedValue(elementRef: String, text: String, insertAtSelection: Bool = false)
     case runAppleScript(templateID: String, path: String?)
     case safariRead(action: String, tabHandle: String?)
     case safariNavigate(url: String)
@@ -53,10 +57,10 @@ public enum FastGUICommand: Equatable, Sendable {
         case .openApp, .openURL, .move, .click, .drag, .typeText, .paste,
              .pressKey, .holdKey, .releaseKey, .scroll, .scrollWindow,
              .elementPress, .elementFocus, .elementType, .elementPaste, .elementScroll, .elementAction,
-             .focusWindow, .runAppleScript, .safariNavigate, .browserNavigate:
+             .focusWindow, .setScopedValue, .pressWindowPoint, .pressScopedElement, .runAppleScript, .safariNavigate, .browserNavigate:
             return true
         case .inspect, .look, .note, .remember, .plan, .stepDone, .ask,
-             .listWindows, .readWindow, .safariRead, .browserRead, .recall,
+             .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .recall,
              .delegate, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
              .wait, .say, .done:
             return false
@@ -66,7 +70,7 @@ public enum FastGUICommand: Equatable, Sendable {
     public func continuesAutonomousLoop(isAXOnly: Bool) -> Bool {
         if isMutating { return true }
         switch self {
-        case .wait, .listWindows, .readWindow, .safariRead, .browserRead, .recall, .delegate:
+        case .wait, .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .recall, .delegate:
             return true
         case .look, .inspect:
             return !isAXOnly
@@ -108,6 +112,15 @@ public struct FastGUICommandParser: Sendable {
     private var buffer = ""
     private var proseLines: [String] = []
     private var inCodeFence = false
+    private var inThinkBlock = false
+
+    public static func containsLeakedToolMarkup(_ text: String) -> Bool {
+        let markers = [
+            "<｜DSML｜", "<|DSML|", "<function_calls>", "<invoke ", "</invoke>",
+            "<tool_call>", "<rfl:", "</rfl:", "<parameter ", "</parameter>", "<antml:"
+        ]
+        return markers.contains { text.contains($0) }
+    }
 
     public init() {}
 
@@ -176,7 +189,24 @@ public struct FastGUICommandParser: Sendable {
     }
 
     public mutating func parseLine(_ rawLine: String) -> FastGUICommand? {
-        var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        var workingLine = rawLine
+        if inThinkBlock {
+            guard let closeRange = workingLine.range(of: "</think>", options: .caseInsensitive) else {
+                return nil
+            }
+            inThinkBlock = false
+            workingLine = String(workingLine[closeRange.upperBound...])
+        }
+        while let openRange = workingLine.range(of: "<think>", options: .caseInsensitive) {
+            if let closeRange = workingLine.range(of: "</think>", options: .caseInsensitive, range: openRange.upperBound..<workingLine.endIndex) {
+                workingLine.removeSubrange(openRange.lowerBound..<closeRange.upperBound)
+            } else {
+                workingLine = String(workingLine[..<openRange.lowerBound])
+                inThinkBlock = true
+                break
+            }
+        }
+        var line = workingLine.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return nil }
         if line.hasPrefix("```") {
             inCodeFence.toggle()
@@ -468,10 +498,35 @@ public struct FastGUICommandParser: Sendable {
             let cleaned = ref.trimmingCharacters(in: .whitespacesAndNewlines)
             return cleaned.isEmpty ? nil : .focusWindow(ref: cleaned)
 
+        case "press_ref":
+            let pattern = #"^"el_[a-zA-Z0-9_-]{8,64}"(?:\s+"(?:[^"\\]|\\.)*")?$"#
+            guard rest.range(of: pattern, options: .regularExpression) != nil else { return nil }
+            let args = parseQuotedStrings(rest)
+            guard let ref = args.first else { return nil }
+            return .pressScopedElement(ref: ref, expectedText: args.dropFirst().first)
+
+        case "press_at":
+            let pattern = #"^view_[a-zA-Z0-9_-]+\s+\d+\s+\d+(?:\s+"(?:[^"\\]|\\.)*")?$"#
+            guard rest.range(of: pattern, options: .regularExpression) != nil else { return nil }
+            let parts = rest.split(whereSeparator: { $0.isWhitespace })
+            guard let x = Int(parts[1]), let y = Int(parts[2]) else { return nil }
+            return .pressWindowPoint(view: String(parts[0]), x: x, y: y, expectedText: parseQuotedStrings(rest).first)
+
+        case "look_window":
+            let ref = parseQuotedStrings(rest).first ?? ""
+            return ref.isEmpty ? nil : .lookWindow(ref: ref)
+
         case "read_window", "readwindow":
             let ref = parseQuotedStrings(rest).first ?? rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
             let cleaned = ref.trimmingCharacters(in: .whitespacesAndNewlines)
             return cleaned.isEmpty ? nil : .readWindow(ref: cleaned)
+
+        case "set_value", "insert_text":
+            let pattern = #"^"el_[a-zA-Z0-9_-]{8,64}"\s+"(?:[^"\\]|\\.)*"$"#
+            guard rest.range(of: pattern, options: .regularExpression) != nil else { return nil }
+            let args = parseQuotedStrings(rest)
+            guard args.count == 2 else { return nil }
+            return .setScopedValue(elementRef: args[0], text: args[1], insertAtSelection: verb == "insert_text")
 
         case "applescript", "run_applescript":
             let strings = parseQuotedStrings(rest)
