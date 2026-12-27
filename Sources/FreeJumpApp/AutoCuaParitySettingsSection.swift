@@ -33,9 +33,6 @@ struct AutoCuaParitySettingsSection: View {
     @State private var telegramPairingCode: String? = nil
     @State private var telegramHasToken: Bool = TelegramRemotePreferences.shared.hasBotToken()
 
-    @State private var agentScreenEnabled: Bool = AgentScreenPreferences.shared.isEnabled
-    @State private var agentScreenStatusText: String = "Stopped"
-
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             // Execution Mode (Fast / Quality)
@@ -284,29 +281,23 @@ struct AutoCuaParitySettingsSection: View {
             // Opt-in Agent Virtual Display (Beta)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Toggle("Agent Virtual Display (Beta)", isOn: $agentScreenEnabled)
-                        .font(.system(size: 13, weight: .medium))
-                        .onChange(of: agentScreenEnabled) { _, enabled in
-                            AgentScreenPreferences.shared.isEnabled = enabled
-                            Task {
-                                if enabled {
-                                    let st = await AgentScreenManager.shared.start(
-                                        width: AgentScreenPreferences.shared.width,
-                                        height: AgentScreenPreferences.shared.height
-                                    )
-                                    agentScreenStatusText = formatAgentScreenStatus(st)
-                                } else {
-                                    await AgentScreenManager.shared.stop()
-                                    agentScreenStatusText = "Stopped"
-                                }
-                            }
-                        }
+                    Toggle("Agent Virtual Display (Beta)", isOn: Binding(
+                        get: { model.agentDesktopEnabled },
+                        set: { model.setAgentDesktopEnabled($0) }
+                    ))
+                    .font(.system(size: 13, weight: .medium))
                     Spacer()
-                    Text(agentScreenStatusText)
+                    if model.agentDesktopEnabled {
+                        Button("Preview Desktop") {
+                            model.toggleAgentDesktopPreview()
+                        }
+                        .buttonStyle(FJSecondaryButtonStyle())
+                    }
+                    Text(model.agentDesktopStatus)
                         .font(.system(size: 11))
                         .foregroundStyle(FJTheme.textSecondary)
                 }
-                Text("Creates an optional virtual display via runtime CGVirtualDisplay lookup so background apps stay off your main screen. Off by default; falls back safely if unavailable.")
+                Text("Creates an isolated virtual display via runtime CGVirtualDisplay lookup so FreeJump's apps, clicks, and screenshots stay strictly off your main working screen. Off by default; falls back safely if unavailable.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(FJTheme.textSecondary)
             }
@@ -315,7 +306,10 @@ struct AutoCuaParitySettingsSection: View {
             vaultEntries = await CredentialVault.shared.listEntries()
             savedChatCount = await ChatSessionStore.shared.listSummaries().count
             telegramPairingCode = await TelegramRemoteBridge.shared.currentPairingCode()
-            agentScreenStatusText = formatAgentScreenStatus(await AgentScreenManager.shared.status())
+            let st = await AgentScreenManager.shared.status()
+            await MainActor.run {
+                model.agentDesktopStatus = formatAgentScreenStatus(st)
+            }
         }
     }
 

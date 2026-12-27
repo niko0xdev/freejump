@@ -173,6 +173,43 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     public let liveInputFence: InputDispatchFence
     public var inputDispatchFence: InputDispatchFence? { liveInputFence }
 
+    /// Validates that a pointer coordinate stays strictly inside the active Agent Desktop.
+    /// Returns a refusal reason string when blocked, or `nil` when allowed.
+    public static func validateAgentScreenPoint(_ point: CGPoint, snapshot: AgentScreenSnapshot?) -> String? {
+        guard let snapshot else { return nil }
+        guard snapshot.bounds.contains(point) else {
+            return "Refused: point (\(Int(point.x)), \(Int(point.y))) is outside the isolated Agent Desktop. Your main display is protected."
+        }
+        return nil
+    }
+
+    /// Validates that the currently focused window sits inside the active Agent Desktop before posting keyboard events.
+    /// Returns a refusal reason string when blocked, or `nil` when allowed.
+    public static func validateAgentScreenKeyboardFrame(_ frame: CGRect?, snapshot: AgentScreenSnapshot?) -> String? {
+        guard let snapshot else { return nil }
+        guard let frame, frame.width > 0, frame.height > 0,
+              snapshot.bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else {
+            return "Refused: keyboard focus is on your main display, not the Agent Desktop. Use background AX (set_value/insert_text) or focus an Agent Desktop window first."
+        }
+        return nil
+    }
+
+    private func isKeyboardFocusOnAgentDesktop(_ agentScreen: AgentScreenSnapshot) -> Bool {
+        Self.validateAgentScreenKeyboardFrame(frontmostWindowFrame(), snapshot: agentScreen) == nil
+    }
+
+    private func restoreCursorIfNeeded(saved: CGPoint?, agentScreen: AgentScreenSnapshot?) {
+        guard let saved, let agentScreen, !agentScreen.bounds.contains(saved) else { return }
+        CGWarpMouseCursorPosition(saved)
+    }
+
+    private func restoreUserFocusIfDrifted(_ previousFrontApp: NSRunningApplication?, shouldPreserve: Bool) {
+        guard shouldPreserve, let previousFrontApp, !previousFrontApp.isTerminated else { return }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != previousFrontApp.processIdentifier {
+            previousFrontApp.activate(options: [])
+        }
+    }
+
     private static let appAliases: [String: String] = [
         "chrome": "Google Chrome",
         "google chrome": "Google Chrome",
@@ -478,13 +515,101 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return .refused(reason: "Refused to open blocked app: \(resolvedName).")
         }
 
-        // Never short-circuit on NSRunningApplication.activate alone: on macOS 14–27
-        // cooperative activation from an LSUIElement/nonactivating panel may return true
-        // while leaving background apps (like Electron/Slack) behind or minimized.
         let existingApp: NSRunningApplication? = bundleID.flatMap { bid in
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: bid).filter { !$0.isTerminated }
             return running.first(where: { $0.activationPolicy == .regular }) ?? running.first
         }
+
+        // Isolated Agent Desktop mode: never steal focus or yank windows from the user's main display.
+        if let agentScreen = AgentScreenManager.shared.activeSnapshot() {
+            let previousFrontApp = NSWorkspace.shared.frontmostApplication
+            let prevFrame = frontmostWindowFrame()
+            let shouldPreserveUserFocus: Bool = {
+                guard let prev = previousFrontApp, prev.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                    return false
+                }
+                if let prevFrame, prevFrame.width > 0, prevFrame.height > 0 {
+                    return !agentScreen.bounds.contains(CGPoint(x: prevFrame.midX, y: prevFrame.midY))
+                }
+                return true
+            }()
+
+            if let existingApp, AgentScreenManager.shared.raiseExistingWindowOnAgentScreen(pid: existingApp.processIdentifier) {
+                let name = existingApp.localizedName ?? resolvedName
+                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+                return .verified(detail: "Ready in \(name) on Agent Desktop.")
+            }
+
+            let existingWindowHashes: Set<UInt> = existingApp.map {
+                AgentScreenManager.shared.windowHashes(pid: $0.processIdentifier)
+            } ?? []
+
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            config.hides = false
+            config.hidesOthers = false
+            config.createsNewApplicationInstance = (existingApp != nil)
+            let sem = DispatchSemaphore(value: 0)
+            var launchError: Error?
+            var launchedApp: NSRunningApplication?
+            var launchedName = resolvedName
+            NSWorkspace.shared.openApplication(at: appURL, configuration: config) { app, error in
+                launchError = error
+                if let app {
+                    launchedApp = app
+                    if let name = app.localizedName, !name.isEmpty {
+                        launchedName = name
+                    }
+                }
+                sem.signal()
+            }
+            let waited = waitForSemaphore(sem, timeoutSeconds: 5.0)
+            if !waited {
+                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+                return .uncertain(reason: "Timed out waiting for \(resolvedName) to launch on Agent Desktop.")
+            }
+            if let launchError {
+                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+                return .refused(reason: "Failed to open \(resolvedName) on Agent Desktop: \(launchError.localizedDescription)")
+            }
+
+            let candidatePIDs: [pid_t] = {
+                var list: [pid_t] = []
+                if let pid = launchedApp?.processIdentifier, pid > 0 { list.append(pid) }
+                if let pid = existingApp?.processIdentifier, pid > 0, !list.contains(pid) { list.append(pid) }
+                return list
+            }()
+
+            var placedPID: pid_t?
+            for _ in 0..<20 {
+                for pid in candidatePIDs {
+                    let excluded = (pid == existingApp?.processIdentifier) ? existingWindowHashes : []
+                    if AgentScreenManager.shared.placeWindowOnAgentScreen(pid: pid, excludingWindowHashes: excluded) {
+                        placedPID = pid
+                        break
+                    }
+                }
+                if placedPID != nil { break }
+                if Thread.isMainThread {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                } else {
+                    usleep(100_000)
+                }
+            }
+            restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+            if let placedPID {
+                AgentScreenManager.shared.registerAgentPID(placedPID)
+                return .verified(detail: "Opened \(launchedName) on Agent Desktop without touching your main display.")
+            }
+            if existingApp != nil {
+                return .refused(reason: "\(launchedName) is already open on your main display and did not open a separate Agent Desktop window. Use windows/read_window for background AX, chromium_* for browser tasks, or handoff.")
+            }
+            return .uncertain(reason: "Launched \(launchedName), but its window did not appear on Agent Desktop.")
+        }
+
+        // Never short-circuit on NSRunningApplication.activate alone: on macOS 14–27
+        // cooperative activation from an LSUIElement/nonactivating panel may return true
+        // while leaving background apps (like Electron/Slack) behind or minimized.
         if let existingApp {
             let hasOpenWindow: Bool
             if isAccessibilityTrusted {
@@ -665,6 +790,87 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return .refused(reason: "Unsupported URL scheme.")
         }
 
+        // Isolated Agent Desktop mode: keep URL opening strictly in background and move any new window to Agent Desktop.
+        if let agentScreen = AgentScreenManager.shared.activeSnapshot() {
+            let previousFrontApp = NSWorkspace.shared.frontmostApplication
+            let prevFrame = frontmostWindowFrame()
+            let shouldPreserveUserFocus: Bool = {
+                guard let prev = previousFrontApp, prev.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                    return false
+                }
+                if let prevFrame, prevFrame.width > 0, prevFrame.height > 0 {
+                    return !agentScreen.bounds.contains(CGPoint(x: prevFrame.midX, y: prevFrame.midY))
+                }
+                return true
+            }()
+
+            let resolvedAppURL: URL?
+            if let appName, !appName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let canonical = Self.appAliases[appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? appName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: nil, appName: canonical) {
+                    return .refused(reason: "Refused to open URL in blocked app: \(canonical).")
+                }
+                guard let urlMatch = Self.resolveAppURL(named: canonical) else {
+                    return .refused(reason: "Application '\(appName)' was not found on this Mac.")
+                }
+                let bid = Bundle(url: urlMatch)?.bundleIdentifier
+                let resolvedName = urlMatch.deletingPathExtension().lastPathComponent
+                if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bid, appName: resolvedName) {
+                    return .refused(reason: "Refused to open URL in blocked app: \(resolvedName).")
+                }
+                resolvedAppURL = urlMatch
+            } else {
+                resolvedAppURL = NSWorkspace.shared.urlForApplication(toOpen: url)
+            }
+
+            guard let targetAppURL = resolvedAppURL else {
+                return .refused(reason: "No application available to open \(url.absoluteString) on Agent Desktop.")
+            }
+            let targetBundleID = Bundle(url: targetAppURL)?.bundleIdentifier
+            let targetName = targetAppURL.deletingPathExtension().lastPathComponent
+            let existingApp = targetBundleID.flatMap { bid in
+                NSRunningApplication.runningApplications(withBundleIdentifier: bid).first(where: { !$0.isTerminated })
+            }
+            let existingHashes = existingApp.map { AgentScreenManager.shared.windowHashes(pid: $0.processIdentifier) } ?? []
+
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            config.hides = false
+            config.hidesOthers = false
+            let sem = DispatchSemaphore(value: 0)
+            var openError: Error?
+            var openedApp: NSRunningApplication?
+            NSWorkspace.shared.open([url], withApplicationAt: targetAppURL, configuration: config) { app, error in
+                openedApp = app
+                openError = error
+                sem.signal()
+            }
+            let waited = waitForSemaphore(sem, timeoutSeconds: 5.0)
+            if !waited {
+                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+                return .uncertain(reason: "Timed out opening URL in \(targetName) on Agent Desktop.")
+            }
+            if let openError {
+                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+                return .refused(reason: "Failed to open URL in \(targetName): \(openError.localizedDescription)")
+            }
+            if let pid = openedApp?.processIdentifier ?? existingApp?.processIdentifier {
+                for _ in 0..<15 {
+                    if AgentScreenManager.shared.placeWindowOnAgentScreen(pid: pid, excludingWindowHashes: existingHashes) {
+                        AgentScreenManager.shared.registerAgentPID(pid)
+                        break
+                    }
+                    if Thread.isMainThread {
+                        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                    } else {
+                        usleep(100_000)
+                    }
+                }
+            }
+            restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+            return .verified(detail: "Opened \(url.absoluteString) in \(targetName) on Agent Desktop.")
+        }
+
         if let appName, !appName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let canonical = Self.appAliases[appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? appName.trimmingCharacters(in: .whitespacesAndNewlines)
             if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: nil, appName: canonical) {
@@ -723,8 +929,9 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         maxWidth: Int
     ) async -> Result<ScreenCaptureResult, MacGUIError> {
         guard isScreenCaptureGranted else { return .failure(.screenRecordingDenied) }
+        let agentScreen = AgentScreenManager.shared.activeSnapshot()
         let front = frontmostAppInfo()
-        if windowPID == nil,
+        if windowPID == nil, agentScreen == nil,
            WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: front.bundleIdentifier, appName: front.appName) {
             return .failure(.blockedApp)
         }
@@ -772,9 +979,18 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 observedTitle = scopedWindow?.identity.title ?? window.title ?? ""
                 matchingAXWindow = axWindow
             } else {
-                guard let display = Self.selectDisplay(from: content.displays, windows: content.windows,
-                    frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier, cursor: cursorLocation()) else {
-                    return .failure(.captureFailed)
+                let display: SCDisplay
+                if let agentScreen {
+                    guard let virtualDisplay = content.displays.first(where: { $0.displayID == agentScreen.displayID }) else {
+                        return .failure(.captureFailed)
+                    }
+                    display = virtualDisplay
+                } else {
+                    guard let selected = Self.selectDisplay(from: content.displays, windows: content.windows,
+                        frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier, cursor: cursorLocation()) else {
+                        return .failure(.captureFailed)
+                    }
+                    display = selected
                 }
                 let excludedApps = content.applications.filter { app in
                     app.processID == ownPID || WindowScopeManager.isBlockedByPolicyOrDefault(
@@ -786,8 +1002,14 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 bounds = CGRect(x: displayBounds.minX, y: displayBounds.minY,
                                 width: displayBounds.width > 0 ? displayBounds.width : CGFloat(display.width),
                                 height: displayBounds.height > 0 ? displayBounds.height : CGFloat(display.height))
-                observedApp = front.appName
-                observedTitle = front.windowTitle
+                if agentScreen != nil {
+                    let topWin = AgentScreenManager.shared.topmostWindowOnAgentScreen()
+                    observedApp = topWin?.appName ?? "Agent Desktop"
+                    observedTitle = topWin?.windowTitle ?? ""
+                } else {
+                    observedApp = front.appName
+                    observedTitle = front.windowTitle
+                }
                 matchingAXWindow = nil
             }
 
@@ -887,10 +1109,14 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     public func click(x: Double, y: Double, button: String, clicks: Int) -> VerifiedActionOutcome {
         let permit = liveInputFence.currentPermit()
         guard liveInputFence.allows(permit) else { return .refused(reason: "Input stopped before dispatch.") }
+        let point = CGPoint(x: x, y: y)
+        let agentScreen = AgentScreenManager.shared.activeSnapshot()
+        if let refusal = Self.validateAgentScreenPoint(point, snapshot: agentScreen) {
+            return .refused(reason: refusal)
+        }
         guard isAccessibilityTrusted else {
             return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
         }
-        let point = CGPoint(x: x, y: y)
         if let blocker = windowOwnerBlocking(at: point) {
             return .refused(reason: blocker)
         }
@@ -905,9 +1131,13 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
               let moveEvent = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: mouseButton) else {
             return .refused(reason: "Could not create macOS pointer event.")
         }
+        let savedCursor = agentScreen != nil ? CGEvent(source: nil)?.location : nil
         let heldFlags = currentHeldFlags()
         InjectedInputTracker.shared.begin()
-        defer { InjectedInputTracker.shared.end() }
+        defer {
+            restoreCursorIfNeeded(saved: savedCursor, agentScreen: agentScreen)
+            InjectedInputTracker.shared.end()
+        }
 
         moveEvent.flags = heldFlags
         InjectedInputTracker.tag(moveEvent)
@@ -977,6 +1207,10 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     public func typeText(_ text: String, submit: Bool) -> VerifiedActionOutcome {
         let permit = liveInputFence.currentPermit()
         guard liveInputFence.allows(permit) else { return .refused(reason: "Input stopped before dispatch.") }
+        let agentScreen = AgentScreenManager.shared.activeSnapshot()
+        if let agentScreen, let refusal = Self.validateAgentScreenKeyboardFrame(frontmostWindowFrame(), snapshot: agentScreen) {
+            return .refused(reason: refusal)
+        }
         guard isAccessibilityTrusted else {
             return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
         }
@@ -1011,6 +1245,11 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
 
         let characters = Array(text)
         for (index, ch) in characters.enumerated() {
+            if let agentScreen, !isKeyboardFocusOnAgentDesktop(agentScreen) {
+                return index == 0
+                    ? .refused(reason: "Refused: keyboard focus moved to your main display.")
+                    : .uncertain(reason: "Typing stopped after focus moved back to your main display.")
+            }
             guard isCurrentKeyboardTarget(target) else {
                 return index == 0 ? .refused(reason: "The keyboard target changed before typing.") :
                     .uncertain(reason: "Typing stopped after focus changed. Inspect the original window.")
@@ -1189,6 +1428,10 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     public func pressKey(combo: String) -> VerifiedActionOutcome {
         let permit = liveInputFence.currentPermit()
         guard liveInputFence.allows(permit) else { return .refused(reason: "Input stopped before dispatch.") }
+        if let agentScreen = AgentScreenManager.shared.activeSnapshot(),
+           let refusal = Self.validateAgentScreenKeyboardFrame(frontmostWindowFrame(), snapshot: agentScreen) {
+            return .refused(reason: refusal)
+        }
         guard isAccessibilityTrusted else {
             return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
         }
@@ -1478,10 +1721,14 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     public func scroll(x: Double, y: Double, dx: Int, dy: Int) -> VerifiedActionOutcome {
         let permit = liveInputFence.currentPermit()
         guard liveInputFence.allows(permit) else { return .refused(reason: "Input stopped before dispatch.") }
+        let point = CGPoint(x: x, y: y)
+        let agentScreen = AgentScreenManager.shared.activeSnapshot()
+        if let refusal = Self.validateAgentScreenPoint(point, snapshot: agentScreen) {
+            return .refused(reason: refusal)
+        }
         guard isAccessibilityTrusted else {
             return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
         }
-        let point = CGPoint(x: x, y: y)
         if let blocker = windowOwnerBlocking(at: point, allowOwnWindow: true) {
             return .refused(reason: blocker)
         }
@@ -1497,8 +1744,12 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
               ) else {
             return .refused(reason: "Could not create scroll event.")
         }
+        let savedCursor = agentScreen != nil ? CGEvent(source: nil)?.location : nil
         InjectedInputTracker.shared.begin()
-        defer { InjectedInputTracker.shared.end() }
+        defer {
+            restoreCursorIfNeeded(saved: savedCursor, agentScreen: agentScreen)
+            InjectedInputTracker.shared.end()
+        }
 
         InjectedInputTracker.tag(move)
         InjectedInputTracker.tag(scrollEv)
@@ -1512,11 +1763,16 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     public func drag(x1: Double, y1: Double, x2: Double, y2: Double) -> VerifiedActionOutcome {
         let permit = liveInputFence.currentPermit()
         guard liveInputFence.allows(permit) else { return .refused(reason: "Input stopped before dispatch.") }
+        let start = CGPoint(x: x1, y: y1)
+        let end = CGPoint(x: x2, y: y2)
+        let agentScreen = AgentScreenManager.shared.activeSnapshot()
+        if let refusal = Self.validateAgentScreenPoint(start, snapshot: agentScreen)
+            ?? Self.validateAgentScreenPoint(end, snapshot: agentScreen) {
+            return .refused(reason: refusal)
+        }
         guard isAccessibilityTrusted else {
             return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
         }
-        let start = CGPoint(x: x1, y: y1)
-        let end = CGPoint(x: x2, y: y2)
         if let blocker = windowOwnerBlocking(at: start) ?? windowOwnerBlocking(at: end) {
             return .refused(reason: blocker)
         }
@@ -1527,8 +1783,12 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             return .refused(reason: "Could not create drag pointer events.")
         }
 
+        let savedCursor = agentScreen != nil ? CGEvent(source: nil)?.location : nil
         InjectedInputTracker.shared.begin()
-        defer { InjectedInputTracker.shared.end() }
+        defer {
+            restoreCursorIfNeeded(saved: savedCursor, agentScreen: agentScreen)
+            InjectedInputTracker.shared.end()
+        }
 
         InjectedInputTracker.tag(move)
         InjectedInputTracker.tag(down)
@@ -1575,10 +1835,14 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     public func moveMouse(x: Double, y: Double) -> VerifiedActionOutcome {
         let permit = liveInputFence.currentPermit()
         guard liveInputFence.allows(permit) else { return .refused(reason: "Input stopped before dispatch.") }
+        let point = CGPoint(x: x, y: y)
+        let agentScreen = AgentScreenManager.shared.activeSnapshot()
+        if let refusal = Self.validateAgentScreenPoint(point, snapshot: agentScreen) {
+            return .refused(reason: refusal)
+        }
         guard isAccessibilityTrusted else {
             return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
         }
-        let point = CGPoint(x: x, y: y)
         if let blocker = windowOwnerBlocking(at: point, allowOwnWindow: true) {
             return .refused(reason: blocker)
         }
@@ -1586,8 +1850,12 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
               let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else {
             return .refused(reason: "Could not create move event.")
         }
+        let savedCursor = agentScreen != nil ? CGEvent(source: nil)?.location : nil
         InjectedInputTracker.shared.begin()
-        defer { InjectedInputTracker.shared.end() }
+        defer {
+            restoreCursorIfNeeded(saved: savedCursor, agentScreen: agentScreen)
+            InjectedInputTracker.shared.end()
+        }
         InjectedInputTracker.tag(move)
         guard liveInputFence.dispatch(permit, { move.post(tap: .cghidEventTap) }) else {
             return .refused(reason: "Input stopped before moving the pointer.")
@@ -1598,6 +1866,10 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     public func pasteText(_ text: String, submit: Bool) -> VerifiedActionOutcome {
         let permit = liveInputFence.currentPermit()
         guard liveInputFence.allows(permit) else { return .refused(reason: "Input stopped before dispatch.") }
+        if let agentScreen = AgentScreenManager.shared.activeSnapshot(),
+           let refusal = Self.validateAgentScreenKeyboardFrame(frontmostWindowFrame(), snapshot: agentScreen) {
+            return .refused(reason: refusal)
+        }
         guard isAccessibilityTrusted else {
             return .refused(reason: "Accessibility permission is not granted for FreeJump.app.")
         }
@@ -2534,9 +2806,14 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     public func detectBlockingConsentDialog() -> (ownerApp: String, dialogTitle: String)? {
         guard isAccessibilityTrusted else { return nil }
         let ownPID = ProcessInfo.processInfo.processIdentifier
+        let agentScreen = AgentScreenManager.shared.activeSnapshot()
+        let trackedAgentPIDs = agentScreen != nil ? AgentScreenManager.shared.trackedAgentPIDs() : []
         let denyTokens = ["don't allow", "dont allow", "deny", "không cho phép", "từ chối"]
         let candidatePIDs = NSWorkspace.shared.runningApplications.filter { app in
             guard !app.isTerminated, app.processIdentifier != ownPID else { return false }
+            if agentScreen != nil {
+                return trackedAgentPIDs.contains(app.processIdentifier)
+            }
             let bid = (app.bundleIdentifier ?? "").lowercased()
             let name = (app.localizedName ?? "").lowercased()
             return bid.contains("user.notification")
@@ -2553,6 +2830,22 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 continue
             }
             for win in windows.prefix(6) {
+                if let agentScreen {
+                    var posRef: CFTypeRef?
+                    var szRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posRef) == .success,
+                       AXUIElementCopyAttributeValue(win, kAXSizeAttribute as CFString, &szRef) == .success,
+                       let pv = posRef, let sv = szRef,
+                       CFGetTypeID(pv) == AXValueGetTypeID(), CFGetTypeID(sv) == AXValueGetTypeID() {
+                        var pt = CGPoint.zero
+                        var sz = CGSize.zero
+                        if AXValueGetValue(pv as! AXValue, .cgPoint, &pt),
+                           AXValueGetValue(sv as! AXValue, .cgSize, &sz),
+                           !agentScreen.bounds.contains(CGPoint(x: pt.x + sz.width / 2, y: pt.y + sz.height / 2)) {
+                            continue
+                        }
+                    }
+                }
                 var subRef: CFTypeRef?
                 var roleRef: CFTypeRef?
                 _ = AXUIElementCopyAttributeValue(win, kAXSubroleAttribute as CFString, &subRef)

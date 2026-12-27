@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import ObjectiveC.runtime
@@ -59,6 +60,38 @@ public enum AgentScreenStatus: Equatable, Sendable {
     case unavailable(reason: String)
 }
 
+/// Thread-safe immutable snapshot of the active isolated virtual Agent Desktop.
+public struct AgentScreenSnapshot: Equatable, Sendable {
+    public let displayID: CGDirectDisplayID
+    public let bounds: CGRect
+    public let width: Int
+    public let height: Int
+
+    public init(displayID: CGDirectDisplayID, bounds: CGRect, width: Int, height: Int) {
+        self.displayID = displayID
+        self.bounds = bounds
+        self.width = width
+        self.height = height
+    }
+}
+
+/// Topmost non-blocked window currently living inside the virtual Agent Desktop.
+public struct AgentDesktopWindowInfo: Equatable, Sendable {
+    public let pid: pid_t
+    public let appName: String
+    public let bundleIdentifier: String?
+    public let windowTitle: String
+    public let bounds: CGRect
+
+    public init(pid: pid_t, appName: String, bundleIdentifier: String?, windowTitle: String, bounds: CGRect) {
+        self.pid = pid
+        self.appName = appName
+        self.bundleIdentifier = bundleIdentifier
+        self.windowTitle = windowTitle
+        self.bounds = bounds
+    }
+}
+
 /// Pure geometry math keeping the user's real pointer off the virtual Agent Display.
 public enum AgentScreenPointerFence {
     /// Returns a clamped point inside the nearest user display if `cursor` lies inside
@@ -94,6 +127,189 @@ public enum AgentScreenPointerFence {
     }
 }
 
+/// Thread-safe runtime state shared with synchronous `LiveMacGUIDriver` paths and event taps.
+private final class AgentScreenRuntimeBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var liveSnapshot: AgentScreenSnapshot?
+    private var testSnapshot: AgentScreenSnapshot?
+    private var trackedPIDs: Set<pid_t> = []
+    private var savedOrigins: [pid_t: CGPoint] = [:]
+
+    func setLiveSnapshot(_ snapshot: AgentScreenSnapshot?) {
+        lock.lock()
+        liveSnapshot = snapshot
+        if snapshot == nil {
+            trackedPIDs.removeAll()
+            savedOrigins.removeAll()
+        }
+        lock.unlock()
+    }
+
+    func setTestSnapshot(_ snapshot: AgentScreenSnapshot?) {
+        lock.lock()
+        testSnapshot = snapshot
+        lock.unlock()
+    }
+
+    func activeSnapshot() -> AgentScreenSnapshot? {
+        lock.lock()
+        let test = testSnapshot
+        let live = liveSnapshot
+        lock.unlock()
+        if let test { return test }
+        guard let live, live.displayID != kCGNullDirectDisplay else { return nil }
+        let fresh = CGDisplayBounds(live.displayID)
+        let resolvedBounds = (fresh.width > 0 && fresh.height > 0) ? fresh : live.bounds
+        return AgentScreenSnapshot(
+            displayID: live.displayID,
+            bounds: resolvedBounds,
+            width: Int(resolvedBounds.width > 0 ? resolvedBounds.width : CGFloat(live.width)),
+            height: Int(resolvedBounds.height > 0 ? resolvedBounds.height : CGFloat(live.height))
+        )
+    }
+
+    func registerPID(_ pid: pid_t) {
+        guard pid > 0 else { return }
+        lock.lock()
+        trackedPIDs.insert(pid)
+        lock.unlock()
+    }
+
+    func allTrackedPIDs() -> Set<pid_t> {
+        lock.lock(); defer { lock.unlock() }
+        return trackedPIDs
+    }
+
+    func saveOrigin(_ point: CGPoint, for pid: pid_t) {
+        lock.lock()
+        savedOrigins[pid] = point
+        lock.unlock()
+    }
+
+    func takeSavedOrigin(for pid: pid_t) -> CGPoint? {
+        lock.lock(); defer { lock.unlock() }
+        return savedOrigins.removeValue(forKey: pid)
+    }
+
+    func allSavedOriginPIDs() -> [pid_t] {
+        lock.lock(); defer { lock.unlock() }
+        return Array(savedOrigins.keys)
+    }
+}
+
+/// Optional session event tap that keeps the human user's real pointer off the virtual Agent Display.
+/// Ignores events tagged or posted by `InjectedInputTracker` so the agent can click on its own screen.
+private final class AgentScreenPointerFenceTap: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tap: CFMachPort?
+    private var runLoop: CFRunLoop?
+    private var thread: Thread?
+    private var running = false
+
+    func start() {
+        lock.lock()
+        guard !running else { lock.unlock(); return }
+        running = true
+        lock.unlock()
+
+        let mask: CGEventMask =
+            (1 << CGEventType.mouseMoved.rawValue) |
+            (1 << CGEventType.leftMouseDragged.rawValue) |
+            (1 << CGEventType.rightMouseDragged.rawValue)
+
+        guard let createdTap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: { _, type, event, refcon in
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    if let refcon {
+                        let instance = Unmanaged<AgentScreenPointerFenceTap>.fromOpaque(refcon).takeUnretainedValue()
+                        instance.reenableTap()
+                    }
+                    return Unmanaged.passUnretained(event)
+                }
+                if InjectedInputTracker.isInjected(event) || InjectedInputTracker.shared.isPosting {
+                    return Unmanaged.passUnretained(event)
+                }
+                guard let snap = AgentScreenManager.shared.activeSnapshot() else {
+                    return Unmanaged.passUnretained(event)
+                }
+                let userBounds = AgentScreenManager.shared.userDisplayBounds(excluding: snap.displayID)
+                if let clamped = AgentScreenPointerFence.clampedPoint(
+                    cursor: event.location,
+                    virtualBounds: snap.bounds,
+                    userScreenBounds: userBounds
+                ) {
+                    event.location = clamped
+                    CGWarpMouseCursorPosition(clamped)
+                }
+                return Unmanaged.passUnretained(event)
+            },
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else {
+            lock.lock()
+            running = false
+            lock.unlock()
+            return
+        }
+
+        let ready = DispatchSemaphore(value: 0)
+        let worker = Thread { [weak self] in
+            let rl = CFRunLoopGetCurrent()
+            guard let self else {
+                ready.signal()
+                return
+            }
+            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, createdTap, 0)
+            CFRunLoopAddSource(rl, source, .commonModes)
+            CGEvent.tapEnable(tap: createdTap, enable: true)
+            self.lock.lock()
+            self.tap = createdTap
+            self.runLoop = rl
+            self.lock.unlock()
+            ready.signal()
+            CFRunLoopRun()
+        }
+        worker.name = "io.github.niko0xdev.freejump.pointer-fence"
+        worker.qualityOfService = .userInteractive
+        lock.lock()
+        thread = worker
+        lock.unlock()
+        worker.start()
+        _ = ready.wait(timeout: .now() + 1.0)
+    }
+
+    func stop() {
+        lock.lock()
+        let activeTap = tap
+        let activeRL = runLoop
+        tap = nil
+        runLoop = nil
+        thread = nil
+        running = false
+        lock.unlock()
+
+        if let activeTap {
+            CGEvent.tapEnable(tap: activeTap, enable: false)
+            CFMachPortInvalidate(activeTap)
+        }
+        if let activeRL {
+            CFRunLoopStop(activeRL)
+        }
+    }
+
+    private func reenableTap() {
+        lock.lock()
+        let activeTap = tap
+        lock.unlock()
+        if let activeTap {
+            CGEvent.tapEnable(tap: activeTap, enable: true)
+        }
+    }
+}
+
 /// Opt-in dedicated virtual display for the agent (Beta).
 /// Uses runtime Objective-C class lookup (`NSClassFromString`) with ZERO private framework
 /// link flags so builds and Developer ID notarization stay clean. Degrades gracefully to
@@ -101,10 +317,12 @@ public enum AgentScreenPointerFence {
 public actor AgentScreenManager {
     public static let shared = AgentScreenManager()
 
+    private nonisolated let runtimeBox = AgentScreenRuntimeBox()
+    private nonisolated let pointerFenceTap = AgentScreenPointerFenceTap()
+
     private var virtualDisplayObject: AnyObject?
     private var activeDisplayID: CGDirectDisplayID = kCGNullDirectDisplay
     private var activeSize: (width: Int, height: Int) = (1440, 900)
-    private var savedWindowOrigins: [pid_t: CGPoint] = [:]
 
     public init() {}
 
@@ -116,6 +334,101 @@ public actor AgentScreenManager {
             return .stopped
         }
         return .running(displayID: activeDisplayID, width: activeSize.width, height: activeSize.height)
+    }
+
+    public nonisolated func activeSnapshot() -> AgentScreenSnapshot? {
+        runtimeBox.activeSnapshot()
+    }
+
+    /// Overrides the active snapshot strictly for deterministic unit tests. Always reset to `nil` in `defer`.
+    public nonisolated func _setTestSnapshotForTesting(_ snapshot: AgentScreenSnapshot?) {
+        runtimeBox.setTestSnapshot(snapshot)
+    }
+
+    public nonisolated func registerAgentPID(_ pid: pid_t) {
+        runtimeBox.registerPID(pid)
+    }
+
+    public nonisolated func trackedAgentPIDs() -> Set<pid_t> {
+        runtimeBox.allTrackedPIDs()
+    }
+
+    public nonisolated func findTrackedPID(matching query: String) -> pid_t? {
+        let lower = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return nil }
+        let tracked = runtimeBox.allTrackedPIDs()
+        guard !tracked.isEmpty else { return nil }
+        return NSWorkspace.shared.runningApplications.first(where: {
+            !$0.isTerminated
+                && tracked.contains($0.processIdentifier)
+                && (($0.localizedName ?? "").lowercased().contains(lower)
+                    || ($0.bundleIdentifier ?? "").lowercased().contains(lower))
+        })?.processIdentifier
+    }
+
+    public nonisolated func handedOffPIDs() -> [pid_t] {
+        runtimeBox.allSavedOriginPIDs()
+    }
+
+    public nonisolated func isPointInAgentScreen(_ point: CGPoint) -> Bool {
+        guard let snap = activeSnapshot() else { return false }
+        return snap.bounds.contains(point)
+    }
+
+    public nonisolated func isRectOnAgentScreen(_ rect: CGRect) -> Bool {
+        guard let snap = activeSnapshot(), rect.width > 0, rect.height > 0 else { return false }
+        return snap.bounds.contains(CGPoint(x: rect.midX, y: rect.midY))
+    }
+
+    public nonisolated func userDisplayBounds(excluding virtualID: CGDirectDisplayID) -> [CGRect] {
+        var displayCount: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else {
+            return []
+        }
+        var ids = [CGDirectDisplayID](repeating: kCGNullDirectDisplay, count: Int(displayCount))
+        guard CGGetActiveDisplayList(displayCount, &ids, &displayCount) == .success else {
+            return []
+        }
+        return ids.prefix(Int(displayCount)).compactMap { id in
+            guard id != virtualID else { return nil }
+            let b = CGDisplayBounds(id)
+            return (b.width > 0 && b.height > 0) ? b : nil
+        }
+    }
+
+    /// Returns the front-to-back topmost non-blocked layer-0 window located on the virtual Agent Display.
+    public nonisolated func topmostWindowOnAgentScreen() -> AgentDesktopWindowInfo? {
+        guard let snap = activeSnapshot() else { return nil }
+        guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        for entry in rawList {
+            let layer = (entry[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
+            guard layer == 0 else { continue }
+            guard let pidNum = entry[kCGWindowOwnerPID as String] as? NSNumber else { continue }
+            let pid = pid_t(pidNum.intValue)
+            guard pid > 0, pid != ownPID else { continue }
+            guard let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict),
+                  bounds.width > 40, bounds.height > 40 else { continue }
+            let center = CGPoint(x: bounds.midX, y: bounds.midY)
+            guard snap.bounds.contains(center) else { continue }
+            let ownerName = (entry[kCGWindowOwnerName as String] as? String) ?? ""
+            let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleID, appName: ownerName) {
+                continue
+            }
+            let title = (entry[kCGWindowName as String] as? String) ?? ""
+            return AgentDesktopWindowInfo(
+                pid: pid,
+                appName: ownerName,
+                bundleIdentifier: bundleID,
+                windowTitle: title,
+                bounds: bounds
+            )
+        }
+        return nil
     }
 
     public static func runtimeAPIAvailable() -> Bool {
@@ -188,25 +501,99 @@ public actor AgentScreenManager {
         virtualDisplayObject = displayObj
         activeDisplayID = idValue
         activeSize = (safeW, safeH)
+
+        let rawBounds = CGDisplayBounds(idValue)
+        let bounds = (rawBounds.width > 0 && rawBounds.height > 0)
+            ? rawBounds
+            : CGRect(x: -CGFloat(safeW), y: 0, width: CGFloat(safeW), height: CGFloat(safeH))
+        runtimeBox.setLiveSnapshot(AgentScreenSnapshot(
+            displayID: idValue,
+            bounds: bounds,
+            width: safeW,
+            height: safeH
+        ))
+        // Best-effort pointer fence tap; gracefully degrades if session event tap is unavailable.
+        pointerFenceTap.start()
         return .running(displayID: idValue, width: safeW, height: safeH)
     }
 
     public func stop() {
-        savedWindowOrigins.removeAll()
+        pointerFenceTap.stop()
+        runtimeBox.setLiveSnapshot(nil)
         virtualDisplayObject = nil
         activeDisplayID = kCGNullDirectDisplay
     }
 
-    public func virtualBounds() -> CGRect? {
-        guard activeDisplayID != kCGNullDirectDisplay else { return nil }
-        return CGDisplayBounds(activeDisplayID)
+    public nonisolated func virtualBounds() -> CGRect? {
+        activeSnapshot()?.bounds
     }
 
-    /// Launches an app hidden and moves its first AX window onto the virtual Agent Display.
+    /// Captures the current AX window hashes of `pid` so newly spawned windows can be isolated cleanly.
+    public nonisolated func windowHashes(pid: pid_t) -> Set<UInt> {
+        let root = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(root, 0.2)
+        guard let wins = Self.axWindows(for: root) else { return [] }
+        return Set(wins.map { CFHash($0) })
+    }
+
+    /// Moves the first AX window of `pid` (optionally excluding pre-existing user windows) onto the Agent Display.
+    public nonisolated func placeWindowOnAgentScreen(pid: pid_t, excludingWindowHashes: Set<UInt> = []) -> Bool {
+        guard let bounds = virtualBounds() else { return false }
+        let root = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(root, 0.2)
+        guard let wins = Self.axWindows(for: root), !wins.isEmpty else { return false }
+        guard let win = wins.first(where: { !excludingWindowHashes.contains(CFHash($0)) }) else {
+            return false
+        }
+        var minRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute as CFString, &minRef) == .success,
+           (minRef as? Bool) == true {
+            _ = AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+        // Clamp oversized windows so they remain fully inside the virtual display.
+        if let curSize = Self.windowSize(win) {
+            let maxW = max(200, bounds.width - 48)
+            let maxH = max(200, bounds.height - 56)
+            if curSize.width > maxW || curSize.height > maxH {
+                _ = Self.setWindowSize(win, size: CGSize(width: min(curSize.width, maxW), height: min(curSize.height, maxH)))
+            }
+        }
+        let targetOrigin = CGPoint(x: bounds.minX + 24, y: bounds.minY + 28)
+        let moved = Self.setWindowOrigin(win, point: targetOrigin)
+        if moved {
+            runtimeBox.registerPID(pid)
+        }
+        return moved
+    }
+
+    /// Returns true if `pid` already owns at least one AX window whose center lies on the Agent Display.
+    public nonisolated func raiseExistingWindowOnAgentScreen(pid: pid_t) -> Bool {
+        guard let bounds = virtualBounds() else { return false }
+        let root = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(root, 0.2)
+        guard let wins = Self.axWindows(for: root) else { return false }
+        for win in wins {
+            guard let origin = Self.windowOrigin(win) else { continue }
+            let size = Self.windowSize(win) ?? CGSize(width: 100, height: 100)
+            let center = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+            if bounds.contains(center) {
+                var minRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute as CFString, &minRef) == .success,
+                   (minRef as? Bool) == true {
+                    _ = AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                }
+                _ = AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+                runtimeBox.registerPID(pid)
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Launches an app without stealing focus and moves its first AX window onto the virtual Agent Display.
     public func launchAppOnAgentScreen(appName: String) -> Bool {
-        guard let bounds = virtualBounds(),
-              let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appName)
-                ?? NSWorkspace.shared.fullPath(forApplication: appName).map({ URL(fileURLWithPath: $0) }) else {
+        guard let _ = virtualBounds(),
+              let appURL = Self.resolveAppURL(named: appName) else {
             return false
         }
         let config = NSWorkspace.OpenConfiguration()
@@ -221,56 +608,101 @@ public actor AgentScreenManager {
         }
         _ = sem.wait(timeout: .now() + 3.0)
         guard launchedPID > 0 else { return false }
-        return movePrimaryWindow(pid: launchedPID, to: CGPoint(x: bounds.minX + 40, y: bounds.minY + 40))
+        for _ in 0..<20 {
+            if placeWindowOnAgentScreen(pid: launchedPID) {
+                return true
+            }
+            usleep(100_000)
+        }
+        return false
     }
 
-    /// Moves an app's window from the Agent Display onto the user's main display for manual handoff.
+    /// Moves an app's window from the Agent Display onto the user's main display (Quartz top-left coords) for manual handoff.
     public func moveWindowToUserScreenForHandoff(pid: pid_t) -> Bool {
-        guard let mainScreen = NSScreen.main else { return false }
+        let mainBounds = CGDisplayBounds(CGMainDisplayID())
+        guard mainBounds.width > 0, mainBounds.height > 0 else { return false }
         let root = AXUIElementCreateApplication(pid)
-        guard let win = primaryWindow(for: root) else { return false }
-        if let current = windowOrigin(win) {
-            savedWindowOrigins[pid] = current
+        _ = AXUIElementSetMessagingTimeout(root, 0.2)
+        guard let win = Self.primaryWindow(for: root) else { return false }
+        if let current = Self.windowOrigin(win) {
+            runtimeBox.saveOrigin(current, for: pid)
         }
-        let target = CGPoint(x: mainScreen.frame.minX + 80, y: mainScreen.frame.minY + 80)
-        return setWindowOrigin(win, point: target)
+        let target = CGPoint(x: mainBounds.minX + 80, y: mainBounds.minY + 80)
+        return Self.setWindowOrigin(win, point: target)
     }
 
     /// Returns a handed-off app window back to the virtual Agent Display after user clicks Done.
     public func returnWindowToAgentScreen(pid: pid_t) -> Bool {
         guard let bounds = virtualBounds() else { return false }
         let root = AXUIElementCreateApplication(pid)
-        guard let win = primaryWindow(for: root) else { return false }
-        let target = savedWindowOrigins.removeValue(forKey: pid) ?? CGPoint(x: bounds.minX + 40, y: bounds.minY + 40)
-        return setWindowOrigin(win, point: target)
+        _ = AXUIElementSetMessagingTimeout(root, 0.2)
+        guard let win = Self.primaryWindow(for: root) else { return false }
+        let target = runtimeBox.takeSavedOrigin(for: pid) ?? CGPoint(x: bounds.minX + 24, y: bounds.minY + 28)
+        let ok = Self.setWindowOrigin(win, point: target)
+        if ok {
+            runtimeBox.registerPID(pid)
+        }
+        return ok
     }
 
-    private func movePrimaryWindow(pid: pid_t, to origin: CGPoint) -> Bool {
-        let root = AXUIElementCreateApplication(pid)
-        guard let win = primaryWindow(for: root) else { return false }
-        return setWindowOrigin(win, point: origin)
+    private static func resolveAppURL(named appName: String) -> URL? {
+        if let byBundle = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appName) {
+            return byBundle
+        }
+        let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let candidates = [
+            "/Applications/\(trimmed).app",
+            "/System/Applications/\(trimmed).app",
+            "/System/Applications/Utilities/\(trimmed).app",
+            NSHomeDirectory() + "/Applications/\(trimmed).app"
+        ]
+        for path in candidates where FileManager.default.fileExists(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        return nil
     }
 
-    private func primaryWindow(for root: AXUIElement) -> AXUIElement? {
+    private static func axWindows(for root: AXUIElement) -> [AXUIElement]? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &ref) == .success,
               let wins = ref as? [AXUIElement] else {
             return nil
         }
-        return wins.first
+        return wins
     }
 
-    private func windowOrigin(_ window: AXUIElement) -> CGPoint? {
+    private static func primaryWindow(for root: AXUIElement) -> AXUIElement? {
+        axWindows(for: root)?.first
+    }
+
+    private static func windowOrigin(_ window: AXUIElement) -> CGPoint? {
         var posRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posRef) == .success,
-              let val = posRef else { return nil }
+              let val = posRef,
+              CFGetTypeID(val) == AXValueGetTypeID() else { return nil }
         var pt = CGPoint.zero
         return AXValueGetValue(val as! AXValue, .cgPoint, &pt) ? pt : nil
     }
 
-    private func setWindowOrigin(_ window: AXUIElement, point: CGPoint) -> Bool {
+    private static func windowSize(_ window: AXUIElement) -> CGSize? {
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let val = sizeRef,
+              CFGetTypeID(val) == AXValueGetTypeID() else { return nil }
+        var sz = CGSize.zero
+        return AXValueGetValue(val as! AXValue, .cgSize, &sz) ? sz : nil
+    }
+
+    private static func setWindowOrigin(_ window: AXUIElement, point: CGPoint) -> Bool {
         var pt = point
         guard let axVal = AXValueCreate(.cgPoint, &pt) else { return false }
         return AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, axVal) == .success
+    }
+
+    private static func setWindowSize(_ window: AXUIElement, size: CGSize) -> Bool {
+        var sz = size
+        guard let axVal = AXValueCreate(.cgSize, &sz) else { return false }
+        return AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, axVal) == .success
     }
 }

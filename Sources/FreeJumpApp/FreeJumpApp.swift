@@ -249,6 +249,9 @@ final class ChatWindowModel: ObservableObject {
     @Published var usage: TaskUsageSnapshot = .zero
     @Published var contextUsage: ContextUsageSnapshot? = nil
     @Published var agentQualityMode: AgentQualityMode = UserDefaultsAgentQualityPreferences.shared.mode
+    @Published var agentDesktopEnabled: Bool = AgentScreenPreferences.shared.isEnabled
+    @Published var agentDesktopStatus: String = "Stopped"
+    @Published var agentDesktopPreviewVisible: Bool = false
     @Published var activeRemoteSource: String? = nil
     @Published var savedChatSummaries: [ChatSessionSummary] = []
     @Published var showSavedChatsSheet = false
@@ -539,7 +542,7 @@ final class ChatWindowModel: ObservableObject {
         }
         await TelegramRemoteBridge.shared.configureHandlers(
             isBusy: { [weak self] in
-                await MainActor.run { self?.busy ?? false }
+                await Task { @MainActor in self?.busy ?? false }.value
             },
             onTask: { [weak self] prompt, _ in
                 Task { @MainActor in
@@ -556,6 +559,54 @@ final class ChatWindowModel: ObservableObject {
             }
         )
         await TelegramRemoteBridge.shared.startPollingIfConfigured()
+        if AgentScreenPreferences.shared.isEnabled {
+            setAgentDesktopEnabled(true)
+        } else {
+            let st = await AgentScreenManager.shared.status()
+            agentDesktopStatus = Self.formatAgentDesktopStatus(st)
+        }
+    }
+
+    func setAgentDesktopEnabled(_ enabled: Bool) {
+        AgentScreenPreferences.shared.isEnabled = enabled
+        agentDesktopEnabled = enabled
+        Task { @MainActor in
+            if enabled {
+                let st = await AgentScreenManager.shared.start(
+                    width: AgentScreenPreferences.shared.width,
+                    height: AgentScreenPreferences.shared.height
+                )
+                self.agentDesktopStatus = Self.formatAgentDesktopStatus(st)
+                if case .running = st {
+                    self.status = "Agent Desktop ready (main screen protected)"
+                } else {
+                    self.status = self.agentDesktopStatus
+                }
+            } else {
+                AgentDesktopPreviewController.shared.close()
+                self.agentDesktopPreviewVisible = false
+                await AgentScreenManager.shared.stop()
+                self.agentDesktopStatus = "Stopped"
+                self.status = "Agent Desktop stopped"
+            }
+        }
+    }
+
+    func toggleAgentDesktopPreview() {
+        AgentDesktopPreviewController.shared.toggle { [weak self] in
+            Task { @MainActor in
+                self?.setAgentDesktopEnabled(false)
+            }
+        }
+        agentDesktopPreviewVisible = AgentDesktopPreviewController.shared.isVisible
+    }
+
+    private static func formatAgentDesktopStatus(_ st: AgentScreenStatus) -> String {
+        switch st {
+        case .stopped: return "Stopped"
+        case .running(let id, let w, let h): return "Running (\(w)×\(h), id \(id))"
+        case .unavailable(let reason): return "Unavailable: \(reason)"
+        }
     }
 
     func setAgentQualityMode(_ mode: AgentQualityMode) {
@@ -2254,6 +2305,9 @@ struct ChatWindow: View {
                     if !model.selectedWindowRefs.isEmpty {
                         FJContextChip(icon: "macwindow", label: Localizer.format("label.scoped_windows_count", model.selectedWindowRefs.count))
                     }
+                    if model.agentDesktopEnabled {
+                        FJContextChip(icon: "display", label: "Agent Desktop")
+                    }
                     Spacer()
                     FJStatusBadge(text: badge.text, tone: badge.tone, showDot: badge.dot)
                 }
@@ -2513,6 +2567,34 @@ struct ChatWindow: View {
                 .disabled(model.pickersDisabled || !model.agentSupportsMCP)
                 .help(model.agentSupportsMCP ? Localizer.string("action.mac_scope") : Localizer.string("label.mcp_unsupported"))
                 .accessibilityLabel(Localizer.string("action.mac_scope"))
+
+                Button {
+                    model.setAgentDesktopEnabled(!model.agentDesktopEnabled)
+                } label: {
+                    FJContextChip(
+                        icon: model.agentDesktopEnabled ? "display.and.arrow.down" : "display",
+                        label: model.agentDesktopEnabled ? "Isolated" : "Agent Desktop",
+                        muted: !model.agentDesktopEnabled
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(model.agentDesktopEnabled ? "Agent Desktop active — main screen protected. Click to stop." : "Run FreeJump on an isolated virtual Agent Desktop so it never touches your working windows.")
+                .accessibilityLabel("Toggle Agent Desktop")
+
+                if model.agentDesktopEnabled {
+                    Button {
+                        model.toggleAgentDesktopPreview()
+                    } label: {
+                        Image(systemName: model.agentDesktopPreviewVisible ? "eye.fill" : "eye")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(FJTheme.accentDefault)
+                            .frame(width: 24, height: 24)
+                            .background(FJTheme.accentSoft, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show or hide Agent Desktop live preview")
+                    .accessibilityLabel("Toggle Agent Desktop Preview")
+                }
 
                 Spacer(minLength: 4)
 

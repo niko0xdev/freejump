@@ -3,6 +3,19 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.17] - 2026-12-27
+
+End-to-end **Isolated Agent Desktop Mode** powered by macOS `CGVirtualDisplay` (`AgentScreenManager`), keeping FreeJump's apps, clicks, typing, and screenshots strictly off the user's main working display.
+
+### Added
+- **Full virtual display isolation (`AgentScreenManager`, `MacGUIExecutor`, `FastGUIBackend`)**: Thread-safe `AgentScreenSnapshot` + `topmostWindowOnAgentScreen()` lookup, strict virtual-display screenshot capture (never falls back to the main screen), non-focus-stealing `open_app`/`open_url` with `createsNewApplicationInstance` and automatic user focus restoration, hard coordinate guards on `click`/`scroll`/`drag`/`moveMouse` with cursor save/restore, and keyboard focus guards (including per-character re-checks during `typeText`) that refuse to touch windows on the main display.
+- **Live pointer fence event tap (`AgentScreenPointerFenceTap`)**: Dedicated-thread `CGEventTap` keeping the user's real cursor off the virtual Agent Display while allowing FreeJump's tagged injected events through; degrades gracefully if event tap creation is unavailable.
+- **Isolated context & automatic handoff exchange (`FastGUIBackend`)**: Reads topmost Agent Desktop window (or empty-desktop status) without reading the user's frontmost window, checks `topmostWindowOnAgentScreen()` in the zero-LLM app pre-router, scopes consent dialog detection to tracked Agent Desktop PIDs, and moves Agent Desktop windows to the user's main screen (Quartz top-left coordinates) during `handoff` before returning them afterward.
+- **1-click Agent Desktop toggle & live mini-preview panel (`AgentDesktopPreviewController`, `FreeJumpApp`, `AutoCuaParitySettingsSection`)**: Added a composer toggle chip + eye icon, auto-resume on launch when enabled, synced Settings controls, and a non-activating floating preview panel (`sharingType = .none`) with **Bring Here**, **Return**, and **Stop Desktop** controls.
+
+### Fixed
+- Cleared the deprecated `NSWorkspace.fullPath(forApplication:)` warning in `AgentScreenManager` and the remaining Swift 6 `SendableClosureCaptures` warning on the Telegram `isBusy` handler in `FreeJumpApp`.
+
 ## [0.7.16] - 2026-12-27
 
 Major AutoCua-parity feature release implemented natively in pure Swift (zero Python/Rust/Electron dependencies, keeping FreeJump's lightweight footprint and strict approval/Keychain/privacy invariants). Expands FreeJump to `33` validated MCP tools.

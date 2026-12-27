@@ -312,7 +312,7 @@ public actor LiveWebSearchDriver: WebSearchDriver {
             return nil
         }
         var req = URLRequest(url: url)
-        req.setValue("FreeJump/0.7.16", forHTTPHeaderField: "User-Agent")
+        req.setValue("FreeJump/0.7.17", forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse, http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

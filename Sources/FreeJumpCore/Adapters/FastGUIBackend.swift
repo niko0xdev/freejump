@@ -644,7 +644,15 @@ public actor FastGUIBackend: AgentBackend {
             : (candidateBackgroundRead && routedAppRunningPID != nil)
         let backgroundOnly = explicitBackground || backgroundReadOnly || (assignedWindow != nil && !executor.allowsForegroundTools)
         if let targetSkill = routedApp {
-            let front = guiDriver.frontmostAppInfo()
+            let agentScreenActive = AgentScreenManager.shared.activeSnapshot() != nil
+            let front: (appName: String, bundleIdentifier: String?, windowTitle: String)
+            if agentScreenActive, let topWin = AgentScreenManager.shared.topmostWindowOnAgentScreen() {
+                front = (topWin.appName, topWin.bundleIdentifier, topWin.windowTitle)
+            } else if agentScreenActive {
+                front = ("Agent Desktop", nil, "")
+            } else {
+                front = guiDriver.frontmostAppInfo()
+            }
             let bid = front.bundleIdentifier?.lowercased() ?? ""
             let alreadyFront = targetSkill.bundleIdentifiers.contains(where: { $0.lowercased() == bid })
                 || front.appName.lowercased() == targetSkill.appName.lowercased()
@@ -749,6 +757,9 @@ public actor FastGUIBackend: AgentBackend {
                 userSections.append("[USER STEERING UPDATE — HIGHEST PRIORITY]\nThe user sent updated instructions while you were working. Follow these immediately, overriding any conflicting earlier plan:\n- \(merged)")
             }
             userSections.append("Step \(step)/\(maxSteps)")
+            if let agentScreen = AgentScreenManager.shared.activeSnapshot() {
+                userSections.append("[ISOLATED AGENT DESKTOP ACTIVE — \(agentScreen.width)×\(agentScreen.height)] You are operating strictly inside a dedicated virtual Agent Desktop. The user's main display is protected and off-limits. Prefer background AX (windows, read_window, set_value, press_element, invoke_menu) and chromium_*; open_app, look, click, and typing apply only to windows inside the Agent Desktop.")
+            }
             if backgroundOnly {
                 userSections.append(backgroundReadOnly
                     ? "This turn permits background reads only. Ask the user if a write is necessary."
@@ -764,15 +775,25 @@ public actor FastGUIBackend: AgentBackend {
             }
             if !explicitBackground && !skipScan,
                let consent = guiDriver.detectBlockingConsentDialog() {
+                let agentScreenActive = AgentScreenManager.shared.activeSnapshot() != nil
+                let handoffPID: pid_t? = agentScreenActive
+                    ? AgentScreenManager.shared.topmostWindowOnAgentScreen()?.pid
+                    : nil
+                if let handoffPID {
+                    _ = await AgentScreenManager.shared.moveWindowToUserScreenForHandoff(pid: handoffPID)
+                }
                 let req = HandoffRequest(
                     reason: "Permission dialog: \(consent.dialogTitle)",
                     appName: consent.ownerApp,
-                    fromAgentScreen: false
+                    fromAgentScreen: agentScreenActive
                 )
                 let resumed = await waitForHumanHandoff(request: req)
                 if !resumed || Task.isCancelled || cancelled {
                     continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .cancelled)))
                     return
+                }
+                if let handoffPID {
+                    _ = await AgentScreenManager.shared.returnWindowToAgentScreen(pid: handoffPID)
                 }
                 userSections.append("User dismissed/completed the permission dialog in \(consent.ownerApp).")
             }
@@ -2009,8 +2030,24 @@ public actor FastGUIBackend: AgentBackend {
             )
 
         case .handoff(let reason, let appName):
-            let req = HandoffRequest(reason: reason, appName: appName, fromAgentScreen: false)
+            let agentScreenActive = AgentScreenManager.shared.activeSnapshot() != nil
+            var handoffPID: pid_t? = nil
+            if agentScreenActive {
+                if let appName, !appName.isEmpty {
+                    handoffPID = AgentScreenManager.shared.findTrackedPID(matching: appName)
+                }
+                if handoffPID == nil {
+                    handoffPID = AgentScreenManager.shared.topmostWindowOnAgentScreen()?.pid
+                }
+                if let pid = handoffPID {
+                    _ = await AgentScreenManager.shared.moveWindowToUserScreenForHandoff(pid: pid)
+                }
+            }
+            let req = HandoffRequest(reason: reason, appName: appName, fromAgentScreen: agentScreenActive)
             let resumed = await waitForHumanHandoff(request: req)
+            if resumed, let pid = handoffPID {
+                _ = await AgentScreenManager.shared.returnWindowToAgentScreen(pid: pid)
+            }
             return CommandExecutionOutcome(
                 observation: resumed ? "Human finished step and handed control back." : "Human cancelled handoff.",
                 doneText: nil,
@@ -2306,6 +2343,27 @@ public actor FastGUIBackend: AgentBackend {
             windowText = prefetchedWindowText ?? driver.windowText(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle, maxChars: isAXOnly ? 3600 : 2400)
             elements = driver.windowElementTable(pid: target.pid, windowTitleHint: target.windowTitle.isEmpty ? nil : target.windowTitle, limit: isAXOnly ? 75 : 55)
             capturePID = target.pid
+        } else if let agentScreen = AgentScreenManager.shared.activeSnapshot() {
+            if let topWin = AgentScreenManager.shared.topmostWindowOnAgentScreen() {
+                front = (topWin.appName, topWin.bundleIdentifier, topWin.windowTitle)
+                frontCGFrame = topWin.bounds
+                let titleHint = topWin.windowTitle.isEmpty ? nil : topWin.windowTitle
+                windowText = driver.windowText(pid: topWin.pid, windowTitleHint: titleHint, maxChars: isAXOnly ? 3600 : 2400)
+                elements = driver.windowElementTable(pid: topWin.pid, windowTitleHint: titleHint, limit: isAXOnly ? 75 : 55)
+            } else {
+                front = ("Agent Desktop", nil, "Empty")
+                frontCGFrame = agentScreen.bounds
+                windowText = "Agent Desktop is currently empty. Use open_app, open_url, or chromium_* to open apps inside the isolated Agent Desktop."
+                elements = ActionableElementSnapshot(
+                    tableID: "empty",
+                    appName: "Agent Desktop",
+                    windowTitle: "Empty",
+                    elements: [],
+                    truncated: false,
+                    focusedElementSummary: nil
+                )
+            }
+            capturePID = nil
         } else {
             front = driver.frontmostAppInfo()
             frontCGFrame = driver.frontmostWindowFrame()
@@ -2569,7 +2627,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.16", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.17", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:
