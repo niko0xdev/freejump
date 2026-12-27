@@ -88,6 +88,84 @@ public enum FastGUIStreamError: Error, Sendable {
 /// Calls the discovered LLM API directly over HTTP SSE (zero coding-CLI cold start),
 /// streams one-command-per-line GUI instructions, and executes each line immediately
 /// as soon as its newline arrives.
+/// Persists per-endpoint capability fallbacks (24h TTL) so relaunched sessions never waste
+/// a 1.5–3s HTTP 400/404 round-trip probing rejected thinking/effort/fast-model options.
+public final class ProviderCapabilityCache: @unchecked Sendable {
+    public static let shared = ProviderCapabilityCache()
+    public static let storageKey = "io.github.niko0xdev.freejump.provider-capabilities"
+    public static let ttlSeconds: TimeInterval = 24 * 60 * 60
+
+    public struct Entry: Codable, Equatable, Sendable {
+        public var thinkingDisableUnsupported: Bool
+        public var fastAnthropicOptionsUnsupported: Bool
+        public var fastTextModelUnsupported: Bool
+        public var updatedAt: TimeInterval
+
+        public init(
+            thinkingDisableUnsupported: Bool = false,
+            fastAnthropicOptionsUnsupported: Bool = false,
+            fastTextModelUnsupported: Bool = false,
+            updatedAt: TimeInterval = Date().timeIntervalSince1970
+        ) {
+            self.thinkingDisableUnsupported = thinkingDisableUnsupported
+            self.fastAnthropicOptionsUnsupported = fastAnthropicOptionsUnsupported
+            self.fastTextModelUnsupported = fastTextModelUnsupported
+            self.updatedAt = updatedAt
+        }
+    }
+
+    private let defaults: UserDefaults
+    private let lock = NSLock()
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public static func cacheKey(baseURLString: String, model: String) -> String {
+        "\(baseURLString.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|\(model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    public func entry(baseURLString: String, model: String, now: TimeInterval = Date().timeIntervalSince1970) -> Entry {
+        lock.lock(); defer { lock.unlock() }
+        let dict = loadDict()
+        guard let item = dict[Self.cacheKey(baseURLString: baseURLString, model: model)],
+              (now - item.updatedAt) < Self.ttlSeconds else {
+            return Entry(updatedAt: now)
+        }
+        return item
+    }
+
+    public func mark(
+        baseURLString: String,
+        model: String,
+        thinkingDisableUnsupported: Bool? = nil,
+        fastAnthropicOptionsUnsupported: Bool? = nil,
+        fastTextModelUnsupported: Bool? = nil,
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) {
+        lock.lock(); defer { lock.unlock() }
+        var dict = loadDict()
+        let key = Self.cacheKey(baseURLString: baseURLString, model: model)
+        var current = dict[key].flatMap { (now - $0.updatedAt) < Self.ttlSeconds ? $0 : nil } ?? Entry(updatedAt: now)
+        if let v = thinkingDisableUnsupported { current.thinkingDisableUnsupported = v }
+        if let v = fastAnthropicOptionsUnsupported { current.fastAnthropicOptionsUnsupported = v }
+        if let v = fastTextModelUnsupported { current.fastTextModelUnsupported = v }
+        current.updatedAt = now
+        dict[key] = current
+        if let data = try? JSONEncoder().encode(dict) {
+            defaults.set(data, forKey: Self.storageKey)
+        }
+    }
+
+    private func loadDict() -> [String: Entry] {
+        guard let data = defaults.data(forKey: Self.storageKey),
+              let decoded = try? JSONDecoder().decode([String: Entry].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+}
+
 public actor FastGUIBackend: AgentBackend {
     public typealias StreamTransport = @Sendable (
         _ request: FastGUIModelRequest,
@@ -466,6 +544,13 @@ public actor FastGUIBackend: AgentBackend {
         self.workerID = workerID
         self.customStreamTransport = streamTransport
 
+        if streamTransport == nil {
+            let cached = ProviderCapabilityCache.shared.entry(baseURLString: provider.baseURLString, model: provider.model)
+            self.thinkingDisableSupported = !cached.thinkingDisableUnsupported
+            self.fastAnthropicOptionsSupported = !cached.fastAnthropicOptionsUnsupported
+            self.fastTextModelSupported = !cached.fastTextModelUnsupported
+        }
+
         var captured: AsyncStream<AgentEvent>.Continuation!
         self.events = AsyncStream { cont in
             captured = cont
@@ -704,6 +789,34 @@ public actor FastGUIBackend: AgentBackend {
             }
         }
 
+        // Zero-LLM web pre-fetch for unambiguous live price/weather/news queries on live turns.
+        var prefetchedWebQuery: String? = nil
+        var prefetchedWebResult: String? = nil
+        if customStreamTransport == nil && routedApp == nil && !guideMode && !explicitBackground && assignedWindow == nil,
+           let webQuery = WebIntentPreFetcher.extractLiveWebQuery(from: turn.prompt) {
+            let callID = UUID().uuidString
+            continuation.yield(.toolCall(ToolCallEvent(callID: callID, name: "web_search", inputSummary: webQuery)))
+            let fetched: (isError: Bool, payload: [String: Any])? = await withTaskGroup(of: (isError: Bool, payload: [String: Any])?.self) { group in
+                group.addTask {
+                    await self.executor.executeTool(name: "web_search", arguments: ["query": webQuery, "max_results": 4])
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .milliseconds(3000))
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+            if let fetched, !fetched.isError, let text = fetched.payload["results"] as? String ?? fetched.payload["message"] as? String, !text.isEmpty {
+                prefetchedWebQuery = webQuery
+                prefetchedWebResult = text
+                continuation.yield(.toolResult(ToolResultEvent(callID: callID, name: "web_search", outputSummary: "Fetched live results for \(webQuery)", isError: false)))
+            } else {
+                continuation.yield(.toolResult(ToolResultEvent(callID: callID, name: "web_search", outputSummary: "Search skipped or timed out", isError: true)))
+            }
+        }
+
         for step in 1...maxSteps {
             if Task.isCancelled || cancelled {
                 continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .cancelled)))
@@ -715,7 +828,7 @@ public actor FastGUIBackend: AgentBackend {
                 self.previousElementTable = nil
             }
             let skipScan = lastStepWasNonVisualDigest && !forceFullRefresh && pendingInspectJPEG == nil && !guideMode
-            let needVisual = !isAXOnly && !skipScan && (
+            let needVisual = !isAXOnly && !skipScan && prefetchedWebResult == nil && (
                 forceScreenshotNextStep
                 || pendingInspectJPEG != nil
                 || guideMode
@@ -783,7 +896,9 @@ public actor FastGUIBackend: AgentBackend {
             ) {
                 userSections.append(interruption.observationBanner)
             }
-            if !explicitBackground && !skipScan,
+            let agentScreenHasNoApps = AgentScreenManager.shared.activeSnapshot() != nil
+                && AgentScreenManager.shared.trackedAgentPIDs().isEmpty
+            if !explicitBackground && !skipScan && !agentScreenHasNoApps && prefetchedWebResult == nil,
                let consent = guiDriver.detectBlockingConsentDialog() {
                 let agentScreenActive = AgentScreenManager.shared.activeSnapshot() != nil
                 let handoffPID: pid_t? = agentScreenActive
@@ -840,6 +955,9 @@ public actor FastGUIBackend: AgentBackend {
             if !notes.isEmpty {
                 userSections.append("Notes:\n" + notes.suffix(6).map { "- \($0)" }.joined(separator: "\n"))
             }
+            if step == 1, let prefetchedWebQuery, let prefetchedWebResult {
+                userSections.append("Pre-fetched live web search results for \"\(prefetchedWebQuery)\" (answer directly with done \"...\" if these already answer the user's question):\n\(prefetchedWebResult)")
+            }
             if step == 1 {
                 userSections.append("User request: \(turn.prompt)")
             } else {
@@ -872,7 +990,9 @@ public actor FastGUIBackend: AgentBackend {
             if let view = activeScopedView {
                 userSections.append("Scoped image \(view.token) for \(view.windowRef), \(view.capture.width)×\(view.capture.height) pixels. Use press_at with that token and image coordinates.")
             }
-            let stepImage = pendingAttachedImageJPEG ?? activeScopedView?.capture.jpegBase64 ?? pendingInspectJPEG ?? screenContext.jpegBase64
+            let stepImage = (step == 1 && prefetchedWebResult != nil)
+                ? nil
+                : (pendingAttachedImageJPEG ?? activeScopedView?.capture.jpegBase64 ?? pendingInspectJPEG ?? screenContext.jpegBase64)
             pendingScopedView = nil
             pendingAttachedImageJPEG = nil
             pendingInspectJPEG = nil
@@ -911,13 +1031,14 @@ public actor FastGUIBackend: AgentBackend {
             let useFastTextModel = (!needsSmartModel && fastTextModelSupported && provider.fastTextModel != nil)
             let chosenModel = useFastTextModel ? provider.fastTextModel : nil
 
+            let stepMaxTokens = (qualityMode == .fast && step < maxSteps) ? 2048 : 4096
             let actor = self
             let execQueue = CommandQueueBox()
             var currentRequest = FastGUIModelRequest(
                 provider: provider,
                 systemPrompt: activeSystemPrompt,
                 messages: history,
-                maxTokens: 4096,
+                maxTokens: stepMaxTokens,
                 useFastAnthropicOptions: fastAnthropicOptionsSupported,
                 modelOverride: chosenModel,
                 reasoningEffort: stepEffort,
@@ -1019,12 +1140,15 @@ public actor FastGUIBackend: AgentBackend {
                        currentRequest.modelOverride != nil,
                        (code == 404 || (code == 400 && (body.lowercased().contains("model") || body.lowercased().contains("not found") || body.lowercased().contains("unsupported")))) {
                         fastTextModelSupported = false
+                        if customStreamTransport == nil {
+                            ProviderCapabilityCache.shared.mark(baseURLString: provider.baseURLString, model: provider.model, fastTextModelUnsupported: true)
+                        }
                         await execQueue.reset()
                         currentRequest = FastGUIModelRequest(
                             provider: provider,
                             systemPrompt: activeSystemPrompt,
                             messages: history,
-                            maxTokens: 4096,
+                            maxTokens: stepMaxTokens,
                             useFastAnthropicOptions: fastAnthropicOptionsSupported,
                             modelOverride: nil,
                             reasoningEffort: currentRequest.reasoningEffort,
@@ -1036,12 +1160,15 @@ public actor FastGUIBackend: AgentBackend {
                               body.lowercased().contains("thinking") {
                         // Retry once with thinking enabled while keeping effort/cache_control intact if a proxy rejects `thinking.type=disabled`.
                         thinkingDisableSupported = false
+                        if customStreamTransport == nil {
+                            ProviderCapabilityCache.shared.mark(baseURLString: provider.baseURLString, model: provider.model, thinkingDisableUnsupported: true)
+                        }
                         await execQueue.reset()
                         currentRequest = FastGUIModelRequest(
                             provider: provider,
                             systemPrompt: activeSystemPrompt,
                             messages: history,
-                            maxTokens: 4096,
+                            maxTokens: stepMaxTokens,
                             useFastAnthropicOptions: fastAnthropicOptionsSupported,
                             modelOverride: currentRequest.modelOverride,
                             reasoningEffort: currentRequest.reasoningEffort,
@@ -1051,12 +1178,15 @@ public actor FastGUIBackend: AgentBackend {
                     } else if case .httpStatus(400, _) = err, currentRequest.useFastAnthropicOptions {
                         // Retry once without Anthropic fast options (effort/cache_control) if a proxy rejects them with HTTP 400.
                         fastAnthropicOptionsSupported = false
+                        if customStreamTransport == nil {
+                            ProviderCapabilityCache.shared.mark(baseURLString: provider.baseURLString, model: provider.model, fastAnthropicOptionsUnsupported: true)
+                        }
                         await execQueue.reset()
                         currentRequest = FastGUIModelRequest(
                             provider: provider,
                             systemPrompt: activeSystemPrompt,
                             messages: history,
-                            maxTokens: 4096,
+                            maxTokens: stepMaxTokens,
                             useFastAnthropicOptions: false,
                             modelOverride: currentRequest.modelOverride,
                             reasoningEffort: currentRequest.reasoningEffort,
@@ -1156,6 +1286,9 @@ public actor FastGUIBackend: AgentBackend {
                 await execQueue.reset()
                 if currentRequest.modelOverride != nil {
                     fastTextModelSupported = false
+                    if customStreamTransport == nil {
+                        ProviderCapabilityCache.shared.mark(baseURLString: provider.baseURLString, model: provider.model, fastTextModelUnsupported: true)
+                    }
                 }
                 var retryMessages = history
                 if leakedMarkup {
@@ -2206,20 +2339,16 @@ public actor FastGUIBackend: AgentBackend {
     }
 
     private func uiStateSignature() -> String {
-        let front = guiDriver.frontmostAppInfo()
-        let textPreview = guiDriver.frontmostWindowText(maxChars: 600)
-        let focused = guiDriver.focusedElementSummary() ?? ""
-        let elCount = latestElementTable?.elements.count ?? 0
-        return "\(front.appName)|\(front.windowTitle)|\(focused)|\(elCount)|\(textPreview.prefix(600).hashValue)"
+        uiStateSnapshot().signature
     }
 
     private func smartSettleAfterActions(_ commands: [FastGUICommand], previousSignature: String) async {
         let speed = actionSpeedProvider()
         let openedURL = commands.contains { if case .openURL = $0 { return true }; return false }
         let openedApp = commands.contains { if case .openApp = $0 { return true }; return false }
-        let minMS = speed.scaledSettleMilliseconds(openedURL ? 700 : (openedApp ? 200 : 140))
-        let maxMS = speed.scaledSettleMilliseconds(openedURL ? 2500 : (openedApp ? 900 : 650))
-        let pollMS = speed.scaledSettleMilliseconds(100)
+        let minMS = speed.scaledSettleMilliseconds(openedURL ? 400 : (openedApp ? 140 : 75))
+        let maxMS = speed.scaledSettleMilliseconds(openedURL ? 1600 : (openedApp ? 650 : 420))
+        let pollMS = speed.scaledSettleMilliseconds(60)
 
         try? await Task.sleep(for: .milliseconds(minMS))
         var waited = minMS
@@ -2234,7 +2363,6 @@ public actor FastGUIBackend: AgentBackend {
             if nextSnapshot.signature != lastSnapshot.signature {
                 lastSnapshot = nextSnapshot
                 if !openedURL || nextSnapshot.textLength > 80 {
-                    try? await Task.sleep(for: .milliseconds(pollMS))
                     return
                 }
             }
@@ -2242,6 +2370,15 @@ public actor FastGUIBackend: AgentBackend {
     }
 
     private func uiStateSnapshot() -> (signature: String, textLength: Int) {
+        if AgentScreenManager.shared.activeSnapshot() != nil {
+            guard let topWin = AgentScreenManager.shared.topmostWindowOnAgentScreen() else {
+                return ("Agent Desktop|Empty||0|0", 0)
+            }
+            let titleHint = topWin.windowTitle.isEmpty ? nil : topWin.windowTitle
+            let textPreview = guiDriver.windowText(pid: topWin.pid, windowTitleHint: titleHint, maxChars: 600)
+            let elCount = latestElementTable?.elements.count ?? 0
+            return ("\(topWin.appName)|\(topWin.windowTitle)||\(elCount)|\(textPreview.prefix(600).hashValue)", textPreview.count)
+        }
         let front = guiDriver.frontmostAppInfo()
         let textPreview = guiDriver.frontmostWindowText(maxChars: 600)
         let focused = guiDriver.focusedElementSummary() ?? ""
@@ -2539,9 +2676,10 @@ public actor FastGUIBackend: AgentBackend {
     private static let remoteSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.waitsForConnectivity = false
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.timeoutIntervalForRequest = 45
         cfg.timeoutIntervalForResource = 180
-        cfg.httpMaximumConnectionsPerHost = 4
+        cfg.httpMaximumConnectionsPerHost = 6
         return URLSession(configuration: cfg)
     }()
 
@@ -2650,7 +2788,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.17", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.18", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:

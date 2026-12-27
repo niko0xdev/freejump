@@ -69,7 +69,7 @@ public enum WindowOcclusionFilter {
 
         let ownerWindowID = windowStack[ownerIndex].windowID
         let occluders = windowStack[..<ownerIndex]
-            .filter { $0.windowID == 0 || $0.windowID != ownerWindowID }
+            .filter { ($0.windowID == 0 || $0.windowID != ownerWindowID) && $0.frame.intersects(owningWindowFrame) }
             .map(\.frame)
 
         guard !occluders.isEmpty else {

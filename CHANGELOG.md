@@ -3,6 +3,18 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.18] - 2026-12-27
+
+Everyday-work latency optimization release focused on faster web lookups, Slack/Mail/Notes checks, and Isolated Agent Desktop responsiveness — zero safety or approval compromises.
+
+### Added
+- **`ProviderCapabilityCache` (`FastGUIBackend`)**: 24-hour `UserDefaults`-backed cache per `(baseURL, model)` remembering rejected `thinking.type=disabled`, Anthropic fast options, and `fastTextModel` flags so relaunched sessions never waste a 1.5–3s HTTP 400/404 probe round-trip.
+- **`WebIntentPreFetcher` (`WebSearchTool`, `FastGUIBackend`)**: Zero-LLM pre-fetch for unambiguous VI/EN live price, weather, and web-search prompts (3s timeout guard, suppresses Step 1 screenshot so answers finish in 1 LLM call). Rejects compound, URL, and desktop-app prompts cleanly.
+
+### Changed
+- **Agent Desktop-aware settle & faster polling (`FastGUIBackend`, `MacGUIExecutor`)**: `uiStateSnapshot()` reads `topmostWindowOnAgentScreen()` when Agent Desktop is active; tightened `smartSettleAfterActions` (`75–420 ms` normal, `140–650 ms` `openApp`, `400–1600 ms` `openURL`); skipped `detectBlockingConsentDialog()` when no Agent Desktop apps are tracked; doubled `openApp` placement polling cadence (`50 ms`).
+- **Low-latency input & rendering (`MacGUIExecutor`, `WindowOcclusionFilter`, `FreeJumpApp`)**: Trimmed synthetic click/type/paste micro-sleeps, pre-filtered `WindowOcclusionFilter` occluders against `owningWindowFrame` for an O(1) unoccluded fast-path, skipped `180 ms` cursor-glide lead delay on the invisible virtual display, tuned `remoteSession` (`httpMaximumConnectionsPerHost = 6`, `.reloadIgnoringLocalCacheData`), and capped normal Fast-mode `maxTokens` to `2048`.
+
 ## [0.7.17] - 2026-12-27
 
 End-to-end **Isolated Agent Desktop Mode** powered by macOS `CGVirtualDisplay` (`AgentScreenManager`), keeping FreeJump's apps, clicks, typing, and screenshots strictly off the user's main working display.

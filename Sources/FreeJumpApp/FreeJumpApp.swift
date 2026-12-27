@@ -395,6 +395,7 @@ final class ChatWindowModel: ObservableObject {
             },
             preActionLeadDelayProvider: { isPointerTool in
                 guard isPointerTool,
+                      AgentScreenManager.shared.activeSnapshot() == nil,
                       AgentPresencePreferences.shared.mode == .cursorAndHighlight,
                       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
                     return 0
@@ -855,7 +856,7 @@ final class ChatWindowModel: ObservableObject {
             }
         }
         let snapshot = ReadinessSnapshot(
-            version: "0.7.17",
+            version: "0.7.18",
             activeBackend: useFastGUIEngine ? "fast-gui" : selectedAgentKind.rawValue,
             permissionMode: defaultPermissionMode.rawValue,
             summonShortcut: SummonShortcutPreferences.shared.shortcut.displayString,

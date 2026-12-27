@@ -317,7 +317,7 @@ public actor LiveWebSearchDriver: WebSearchDriver {
         }
         var req = URLRequest(url: url)
         req.assumesHTTP3Capable = false
-        req.setValue("FreeJump/0.7.17", forHTTPHeaderField: "User-Agent")
+        req.setValue("FreeJump/0.7.18", forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse, http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -446,5 +446,81 @@ public actor LiveWebSearchDriver: WebSearchDriver {
             .replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&nbsp;", with: " ")
         return ElementTextHygiene.clean(unescaped, maxLength: 400)
+    }
+}
+
+/// Zero-LLM detector for unambiguous live-web queries (prices, weather, news, explicit search)
+/// so FreeJump can pre-fetch fresh results in parallel before Turn 1 instead of wasting a round-trip.
+public enum WebIntentPreFetcher {
+    private static let localOrAppTokens: [String] = [
+        "open ", "mở ", "click", "bấm", "nhấn", "gửi ", "send ", "nhắn", "reply", "trả lời",
+        "tạo ", "create ", "viết ", "write ", "xóa", "xoá", "delete", "lưu ", "save ",
+        "file", "folder", "thư mục", "slack", "mail", "email", "notes", "ghi chú",
+        "calendar", "lịch", "reminders", "nhắc nhở", "finder", "safari", "chrome",
+        "terminal", "vscode", "vs code", "cursor", "textedit", "calculator",
+        "zalo", "telegram", "discord", "notion", "messages", "settings", "cài đặt"
+    ]
+
+    private static let liveWebShortcuts: [(triggers: [String], query: String)] = [
+        (["giá btc", "gia btc", "giá bitcoin", "gia bitcoin", "btc price", "bitcoin price"], "BTC price USD"),
+        (["giá eth", "gia eth", "giá ethereum", "gia ethereum", "eth price", "ethereum price"], "ETH price USD"),
+        (["giá vàng", "gia vang", "gold price"], "gold price today USD VND")
+    ]
+
+    private static let liveWebMarkers: [String] = [
+        "tỷ giá", "ty gia", "exchange rate", "stock price", "giá cổ phiếu", "gia co phieu",
+        "thời tiết", "thoi tiet", "weather in", "weather today", "forecast",
+        "tìm kiếm trên mạng", "tìm trên google", "tra cứu", "search the web", "web search",
+        "tin tức mới nhất", "latest news"
+    ]
+
+    private static let fillerPrefixes: [String] = [
+        "check xem ", "kiểm tra xem ", "kiem tra xem ", "xem giúp tôi ", "xem giúp mình ",
+        "xem giùm ", "xem giúp ", "cho tôi biết ", "cho mình biết ", "hỏi xem ",
+        "can you check ", "please check ", "check ", "look up ", "tìm trên google ",
+        "tìm kiếm trên mạng ", "tra cứu "
+    ]
+
+    private static let fillerSuffixes: [String] = [
+        " bao nhiêu rồi", " bao nhieu roi", " bao nhiêu", " bao nhieu",
+        " hôm nay thế nào", " hôm nay", " hiện tại", " bây giờ", " now", " today", " right now"
+    ]
+
+    public static func extractLiveWebQuery(from rawPrompt: String) -> String? {
+        let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 240 else { return nil }
+        let lower = trimmed.lowercased()
+        if lower.contains("http://") || lower.contains("https://") {
+            return nil
+        }
+        // Reject compound/app commands immediately (check `code` with word boundary so "encode"/"barcode" stay clean).
+        if localOrAppTokens.contains(where: { lower.contains($0) }) {
+            return nil
+        }
+        if lower.range(of: #"\bcode\b"#, options: .regularExpression) != nil {
+            return nil
+        }
+
+        for shortcut in liveWebShortcuts {
+            if shortcut.triggers.contains(where: { lower.contains($0) }) {
+                return shortcut.query
+            }
+        }
+        guard liveWebMarkers.contains(where: { lower.contains($0) }) else {
+            return nil
+        }
+
+        var cleaned = trimmed.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "?!.")))
+        let lowerCleaned = cleaned.lowercased()
+        for prefix in fillerPrefixes where lowerCleaned.hasPrefix(prefix) {
+            cleaned = String(cleaned.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            break
+        }
+        let lowerAfterPrefix = cleaned.lowercased()
+        for suffix in fillerSuffixes where lowerAfterPrefix.hasSuffix(suffix) {
+            cleaned = String(cleaned.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            break
+        }
+        return cleaned.isEmpty ? nil : cleaned
     }
 }

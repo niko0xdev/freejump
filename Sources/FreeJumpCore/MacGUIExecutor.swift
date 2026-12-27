@@ -581,7 +581,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             }()
 
             var placedPID: pid_t?
-            for _ in 0..<20 {
+            for _ in 0..<40 {
                 for pid in candidatePIDs {
                     let excluded = (pid == existingApp?.processIdentifier) ? existingWindowHashes : []
                     if AgentScreenManager.shared.placeWindowOnAgentScreen(pid: pid, excludingWindowHashes: excluded) {
@@ -591,9 +591,9 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 }
                 if placedPID != nil { break }
                 if Thread.isMainThread {
-                    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
                 } else {
-                    usleep(100_000)
+                    usleep(50_000)
                 }
             }
             restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
@@ -1147,7 +1147,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         guard liveInputFence.dispatch(permit, { moveEvent.post(tap: .cghidEventTap) }) else {
             return .refused(reason: "Input stopped before moving the pointer.")
         }
-        usleep(15_000)
+        usleep(8_000)
 
         for state in 1...clickCount {
             guard let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: mouseButton),
@@ -1164,10 +1164,10 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 return state == 1 ? .refused(reason: "Input stopped before clicking.") :
                     .uncertain(reason: "Input stopped after a partial click sequence.")
             }
-            usleep(18_000)
+            usleep(10_000)
             up.post(tap: .cghidEventTap)
             if state < clickCount {
-                usleep(45_000)
+                usleep(30_000)
             }
         }
         return .verified(detail: "Clicked \(button) (\(clickCount)x) at (\(Int(x)), \(Int(y))).")
@@ -1276,12 +1276,12 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             }
             if index + 1 < characters.count {
                 // Let the target process the stroke and publish a changed AX focus before the next one.
-                usleep(10_000)
+                usleep(4_000)
             }
         }
 
         if submit {
-            usleep(15_000)
+            usleep(8_000)
             guard isCurrentKeyboardTarget(target) else {
                 return .uncertain(reason: "Typing stopped before Return because focus changed.")
             }
@@ -1947,7 +1947,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         }
         usleep(12_000)
         vUp.post(tap: .cghidEventTap)
-        usleep(90_000)
+        usleep(45_000)
 
         if submit {
             if let enterDown = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true),
