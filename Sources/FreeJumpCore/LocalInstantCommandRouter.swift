@@ -154,7 +154,8 @@ public enum LocalInstantCommandRouter {
         pointerLocation: (() -> (x: Double, y: Double))? = nil
     ) -> LocalInstantAction? {
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 120 else { return nil }
+        guard !trimmed.isEmpty, trimmed.count <= 120,
+              !AppIntentPreRouter.isExplicitBackgroundIntent(trimmed) else { return nil }
         let lowered = trimmed.lowercased()
 
         // Strip trailing period if any.
@@ -196,7 +197,7 @@ public enum LocalInstantCommandRouter {
                 arguments: ["combo": "cmd+["],
                 displaySummary: "Navigated back"
             )
-        case "undo", "hoàn tác":
+        case "undo", "undo that", "take that back", "hoàn tác", "hoàn tác cái vừa rồi", "quay lại cái vừa rồi":
             return LocalInstantAction(
                 toolName: "press_key",
                 arguments: ["combo": "cmd+z"],

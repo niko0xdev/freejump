@@ -2,10 +2,22 @@ import Foundation
 import Testing
 @testable import FreeJumpCore
 
+// The production client runs in a separate process. A test client must not occupy
+// a Swift executor thread while waiting for the bridge's asynchronous handler.
+func callTestBridge(socketPath: String, token: String) async -> (isError: Bool, payload: [String: Any]) {
+    await withCheckedContinuation { continuation in
+        DispatchQueue.global().async {
+            let result = MCPBridgeServer.callBridge(socketPath: socketPath, token: token,
+                toolName: "list_scoped_windows", arguments: [:], timeoutSeconds: 5)
+            continuation.resume(returning: result)
+        }
+    }
+}
+
 @Suite("MCPServer")
 struct MCPServerTests {
     @Test("Authenticated Unix socket bridge rejects bad tokens and executes valid read calls")
-    func bridgeAuthAndReadCall() throws {
+    func bridgeAuthAndReadCall() async throws {
         let server = MCPBridgeServer { name, args in
             if name == "list_scoped_windows" {
                 return (false, ["status": "ok", "windows": []])
@@ -15,21 +27,11 @@ struct MCPServerTests {
         try server.start()
         defer { server.stop() }
 
-        let bad = MCPBridgeServer.callBridge(
-            socketPath: server.socketPath,
-            token: "wrong-token",
-            toolName: "list_scoped_windows",
-            arguments: [:]
-        )
+        let bad = await callTestBridge(socketPath: server.socketPath, token: "wrong-token")
         #expect(bad.isError == true)
         #expect(bad.payload["error"] as? String == "unauthorized")
 
-        let good = MCPBridgeServer.callBridge(
-            socketPath: server.socketPath,
-            token: server.sessionToken,
-            toolName: "list_scoped_windows",
-            arguments: [:]
-        )
+        let good = await callTestBridge(socketPath: server.socketPath, token: server.sessionToken)
         #expect(good.isError == false)
         #expect(good.payload["status"] as? String == "ok")
     }
@@ -47,7 +49,7 @@ struct MCPServerTests {
     }
 
     @Test("Bridge rejects calls from a stale generation")
-    func staleGenerationRejected() throws {
+    func staleGenerationRejected() async throws {
         let server = MCPBridgeServer(
             expectedGeneration: 1,
             currentGenerationProvider: { 2 }
@@ -57,12 +59,7 @@ struct MCPServerTests {
         try server.start()
         defer { server.stop() }
 
-        let result = MCPBridgeServer.callBridge(
-            socketPath: server.socketPath,
-            token: server.sessionToken,
-            toolName: "list_scoped_windows",
-            arguments: [:]
-        )
+        let result = await callTestBridge(socketPath: server.socketPath, token: server.sessionToken)
         #expect(result.isError == true)
         #expect(result.payload["error"] as? String == "stale_generation")
     }

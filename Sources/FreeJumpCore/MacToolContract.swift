@@ -110,6 +110,10 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 4096
+                    ],
+                    "insert_at_selection": [
+                        "type": "boolean",
+                        "description": "Insert at the field's caret or replace its current selection."
                     ]
                 ],
                 "required": ["element_ref", "text"]
@@ -429,7 +433,7 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
         case .press:
             return "Press an element ref via Accessibility."
         case .setValue:
-            return "Set text on a non-secure element ref via Accessibility."
+            return "Replace the value of a non-secure element via Accessibility, or insert at its selection with insert_at_selection."
         case .openApp:
             return "Open or bring forward a macOS application visibly on screen (e.g. Google Chrome, Safari, Notes)."
         case .openURL:
@@ -455,7 +459,7 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
         case .memoryRemember:
             return "Save a short reusable UI shortcut or tip (scope: app saves immediately as agent-sourced, especially when nudged for a new app) or propose a global fact (scope: global requires explicit user approval). Never save secrets, passwords, or private message content."
         case .spawnSubtask:
-            return "Propose a validated SubtaskPlan (up to 6 subtasks) to split work across parallel or dependency-ordered workers."
+            return "Propose a validated SubtaskPlan (up to 6 subtasks). For an exact window, use assignedWindowRef from list_scoped_windows and one matching app in assignedApps. App-only assignments require a single eligible window."
         case .runShortcut:
             return "Tier 1 API tool: run a named macOS Shortcut from the user's allow-list in Settings (preferred over GUI clicking)."
         case .runAppleScript:
@@ -479,7 +483,7 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
     case readWindow(windowRef: String)
     case focusWindow(windowRef: String)
     case press(elementRef: String)
-    case setValue(elementRef: String, text: String)
+    case setValue(elementRef: String, text: String, insertAtSelection: Bool = false)
     case openApp(appName: String)
     case openURL(url: String, appName: String?)
     case captureScreen(windowRef: String?, maxWidth: Int, previousFrameHash: String? = nil)
@@ -539,7 +543,7 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .readWindow(let ref): return "window_ref=\(ref)"
         case .focusWindow(let ref): return "window_ref=\(ref)"
         case .press(let ref): return "element_ref=\(ref)"
-        case .setValue(let ref, let text): return "element_ref=\(ref)|text=\(text)"
+        case .setValue(let ref, let text, let insert): return "element_ref=\(ref)|insert_at_selection=\(insert)|text=\(text)"
         case .openApp(let name): return "app_name=\(name)"
         case .openURL(let url, let appName): return "url=\(url)|app_name=\(appName ?? "")"
         case .captureScreen(let windowRef, let maxWidth, let prevHash): return "window_ref=\(windowRef ?? "")|max_width=\(maxWidth)|prev=\(prevHash ?? "")"
@@ -693,7 +697,7 @@ public enum MacToolContractValidator {
             return .press(elementRef: ref)
 
         case .setValue:
-            let allowed = Set(["element_ref", "text"])
+            let allowed = Set(["element_ref", "text", "insert_at_selection"])
             if !Set(arguments.keys).isSubset(of: allowed) {
                 throw MacToolContractError.unexpectedField
             }
@@ -703,7 +707,12 @@ public enum MacToolContractValidator {
             }
             try validateRef(ref, prefix: "el_")
             try validateText(text)
-            return .setValue(elementRef: ref, text: text)
+            if let flag = arguments["insert_at_selection"] {
+                guard let number = flag as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
+                    throw MacToolContractError.invalidArguments
+                }
+            }
+            return .setValue(elementRef: ref, text: text, insertAtSelection: arguments["insert_at_selection"] as? Bool ?? false)
 
         case .openApp:
             let allowed = Set(["app_name"])

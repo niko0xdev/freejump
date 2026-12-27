@@ -164,10 +164,9 @@ public actor Orchestrator {
             workersByID[workerID] = session
             workerOrder.append(workerID)
         }
-        await notify()
-
         let scheduler = SubtaskScheduler(broker: broker)
         activeScheduler = scheduler
+        await notify()
         let report = await scheduler.run(
             plan: plan,
             generation: runGen,
@@ -205,8 +204,21 @@ public actor Orchestrator {
             }
             return result
         }
-        activeScheduler = nil
-        await notify()
+        if activeScheduler === scheduler {
+            activeScheduler = nil
+            for result in report.results {
+                guard let session = workersByID[result.workerID] else { continue }
+                let state: WorkerLifecycleState
+                switch result.status {
+                case .completed: state = .completed
+                case .failed: state = .failed
+                case .timedOut: state = .timedOut
+                case .cancelled: state = .cancelled
+                }
+                await session.markTerminal(state, status: result.errorMessage ?? result.status.rawValue.capitalized)
+            }
+            await notify()
+        }
         return report
     }
 
@@ -215,11 +227,11 @@ public actor Orchestrator {
     }
 
     public func cancelWorker(_ workerID: String) async {
+        await activeScheduler?.cancelWorker(workerID)
+        await approvalGate.invalidateWorker(workerID)
         if let session = workersByID[workerID] {
             await session.cancel()
         }
-        await approvalGate.invalidateWorker(workerID)
-        await broker.releaseAll(forWorker: workerID)
         await notify()
     }
 

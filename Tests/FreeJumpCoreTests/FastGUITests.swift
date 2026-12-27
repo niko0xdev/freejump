@@ -124,6 +124,13 @@ struct FastGUITests {
         #expect(flushed.commands.isEmpty)
         #expect(flushed.prose == "Some plain prose")
 
+        var scoped = FastGUICommandParser()
+        #expect(scoped.consume("press_ref \"el_abcdefgh\" \"Saved\"\n") ==
+            [.pressScopedElement(ref: "el_abcdefgh", expectedText: "Saved")])
+        #expect(scoped.consume("press_at view_fixture 17 23 \"Saved\"\n") ==
+            [.pressWindowPoint(view: "view_fixture", x: 17, y: 23, expectedText: "Saved")])
+        #expect(scoped.consume("press_ref \"el_abcdefgh\" \"Saved\n").isEmpty)
+
         // Multiline done "..." must preserve the entire Markdown body without truncating at line 1.
         var mlParser = FastGUICommandParser()
         #expect(mlParser.consume("done \"Đã mở Chrome và check giá BTC:\n- **Giá**: 1,215,216,427 VND\n").isEmpty)

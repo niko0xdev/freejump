@@ -75,14 +75,28 @@ public actor SubtaskScheduler {
     private let maxTransientRetries: Int
     private let clock = ContinuousClock()
     private var cancelled = false
+    private var cancelledWorkers: Set<String> = []
+    private var activeTasks: [String: Task<(WorkerResult, SubtaskTimeline), Never>] = [:]
 
     public init(broker: ResourceBroker, maxTransientRetries: Int = 1) {
         self.broker = broker
         self.maxTransientRetries = max(0, min(maxTransientRetries, 2))
     }
 
-    public func cancel() {
+    public func cancel() async {
         cancelled = true
+        let running = activeTasks
+        for task in running.values { task.cancel() }
+        for id in running.keys {
+            await broker.cancelPendingAcquisitions(forWorker: "worker_\(id)")
+        }
+    }
+
+    public func cancelWorker(_ workerID: String) async {
+        cancelledWorkers.insert(workerID)
+        guard workerID.hasPrefix("worker_") else { return }
+        activeTasks[String(workerID.dropFirst("worker_".count))]?.cancel()
+        await broker.cancelPendingAcquisitions(forWorker: workerID)
     }
 
     public func run(
@@ -91,7 +105,6 @@ public actor SubtaskScheduler {
         maxWorkersOverride: Int? = nil,
         executor: @escaping SubtaskExecutor
     ) async -> ScheduleExecutionReport {
-        cancelled = false
         let overallStart = clock.now
         let ordered: [SubtaskSpec]
         do {
@@ -117,7 +130,6 @@ public actor SubtaskScheduler {
         var resultsByID: [String: WorkerResult] = [:]
         var timelinesByID: [String: SubtaskTimeline] = [:]
         var abortedEarly = false
-        var activeTasks: [String: Task<(WorkerResult, SubtaskTimeline), Never>] = [:]
 
         var completionCont: AsyncStream<(String, WorkerResult, SubtaskTimeline)>.Continuation!
         let completionStream = AsyncStream<(String, WorkerResult, SubtaskTimeline)> { cont in
@@ -132,9 +144,7 @@ public actor SubtaskScheduler {
 
         while !pending.isEmpty || !activeTasks.isEmpty {
             if Task.isCancelled || cancelled || abortedEarly {
-                for task in activeTasks.values {
-                    task.cancel()
-                }
+                await cancel()
                 for (id, task) in activeTasks {
                     let (res, tl) = await task.value
                     resultsByID[id] = res
@@ -172,7 +182,8 @@ public actor SubtaskScheduler {
             // Fail subtasks whose dependencies failed.
             var nextPending: [SubtaskSpec] = []
             for spec in pending {
-                if spec.dependencies.contains(where: { failedIDs.contains($0) }) {
+                let workerCancelled = cancelledWorkers.contains("worker_\(spec.id)")
+                if workerCancelled || spec.dependencies.contains(where: { failedIDs.contains($0) }) {
                     failedIDs.insert(spec.id)
                     let now = Date()
                     resultsByID[spec.id] = WorkerResult(
@@ -182,7 +193,7 @@ public actor SubtaskScheduler {
                         status: .cancelled,
                         assignedApps: spec.assignedApps,
                         summary: "",
-                        errorMessage: "Skipped because a dependency failed."
+                        errorMessage: workerCancelled ? "Cancelled before start." : "Skipped because a dependency failed."
                     )
                     timelinesByID[spec.id] = SubtaskTimeline(
                         subtaskID: spec.id,
@@ -241,7 +252,7 @@ public actor SubtaskScheduler {
 
             // Immediately wake on the first finishing subtask (no batch blocking).
             guard let done = await completionIterator.next() else {
-                break
+                continue
             }
             activeTasks.removeValue(forKey: done.0)
             resultsByID[done.0] = done.1
@@ -285,12 +296,6 @@ public actor SubtaskScheduler {
         func elapsedMs(from a: ContinuousClock.Instant, to b: ContinuousClock.Instant) -> Double {
             let d = a.duration(to: b)
             return Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15
-        }
-
-        defer {
-            Task {
-                await broker.releaseAll(forWorker: workerID)
-            }
         }
 
         // Acquire worker slot + appropriate resource lease (foreground before window — deadlock-free).
@@ -344,8 +349,10 @@ public actor SubtaskScheduler {
             }
             do {
                 let outcome = try await withTimeout(seconds: spec.timeoutSeconds) {
-                    try await executor(spec, workerID, generation)
+                    try Task.checkCancellation()
+                    return try await executor(spec, workerID, generation)
                 }
+                try Task.checkCancellation()
                 if let maxTok = spec.maxTokens, let used = outcome.tokensUsed, used > maxTok {
                     finalResult = WorkerResult(workerID: workerID, subtaskID: spec.id, title: spec.title, status: .failed, assignedApps: spec.assignedApps, summary: outcome.summary, errorMessage: "token_budget_exceeded", durationMs: elapsedMs(from: wallStart, to: clock.now), tokensUsed: used)
                 } else {

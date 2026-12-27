@@ -8,6 +8,9 @@ final class MockWindowScopeDriver: WindowScopeDriver {
     var validTokens: Set<UUID> = []
     var nodesByToken: [UUID: [RawAXElementEntry]] = [:]
     var pressCalls = 0
+    var onPress: (() -> Void)?
+    var discardedSnapshotHandles: [UUID] = []
+    var insertCalls: [(UUID, UUID, String)] = []
     var setValueCalls: [(UUID, String)] = []
     var focusCalls = 0
     var nextPressOutcome: VerifiedActionOutcome = .verified(detail: "pressed")
@@ -22,13 +25,21 @@ final class MockWindowScopeDriver: WindowScopeDriver {
         guard isWindowValid(token, matching: identity), let nodes = nodesByToken[token] else { return nil }
         return (nodes, nodes.count > limits.maxNodes)
     }
+    func discardSnapshotHandles(_ handles: [UUID]) {
+        discardedSnapshotHandles.append(contentsOf: handles)
+    }
     func performPress(windowToken: UUID, elementHandle: UUID) -> VerifiedActionOutcome {
         pressCalls += 1
+        onPress?()
         return nextPressOutcome
     }
     func performSetValue(windowToken: UUID, elementHandle: UUID, text: String) -> VerifiedActionOutcome {
         setValueCalls.append((elementHandle, text))
         return nextSetValueOutcome
+    }
+    func performInsertText(windowToken: UUID, elementHandle: UUID, text: String) -> VerifiedActionOutcome {
+        insertCalls.append((windowToken, elementHandle, text))
+        return .verified(detail: "inserted")
     }
     func performFocusWindow(windowToken: UUID, matching identity: NativeWindowIdentity) -> VerifiedActionOutcome {
         focusCalls += 1
@@ -57,6 +68,76 @@ struct WindowScopeTests {
         let encoded = String(decoding: try JSONEncoder().encode(listed), as: UTF8.self)
         #expect(!encoded.contains("12345"))
         #expect(!encoded.contains("pid"))
+    }
+
+    @Test("Background insert dispatches only to the selected field without replacing its value")
+    func scopedInsert() async throws {
+        var parser = FastGUICommandParser()
+        let parsed = parser.parseLine(#"insert_text "el_abcdefgh" "test""#)
+        let command = try #require(parsed)
+        #expect(command == .setScopedValue(elementRef: "el_abcdefgh", text: "test", insertAtSelection: true))
+
+        let driver = MockWindowScopeDriver()
+        let a = UUID(), b = UUID()
+        let field = RawAXElementEntry(role: "AXTextArea", label: "Field A", value: "existing")
+        let launch = Date()
+        driver.windows = [
+            (a, NativeWindowIdentity(pid: 42, launchDate: launch, appName: "Fixture", title: "A")),
+            (b, NativeWindowIdentity(pid: 42, launchDate: launch, appName: "Fixture", title: "B"))
+        ]
+        driver.validTokens = [a, b]
+        driver.nodesByToken = [a: [field], b: [RawAXElementEntry(role: "AXTextArea", label: "Field B", value: "other")]]
+        let manager = WindowScopeManager(driver: driver)
+        let ref = try #require(manager.ensureAutoScopeIfEmpty().first { $0.title == "A" }).windowRef
+        let node = try #require(manager.readWindow(windowRef: ref).nodes.first)
+        let executor = VerifiedActionExecutor(scope: manager, approvalGate: ApprovalGate(), generationProvider: { 1 },
+                                              autoApproveSafeActionsProvider: { true })
+        let args: [String: Any] = ["element_ref": node.elementRef, "text": "test", "insert_at_selection": true]
+        let result = await executor.executeTool(name: "set_value", arguments: args)
+        #expect(!result.0)
+        #expect(driver.insertCalls.count == 1)
+        #expect(driver.insertCalls.first?.0 == a)
+        #expect(driver.insertCalls.first?.1 == field.localHandle)
+        #expect(driver.setValueCalls.isEmpty)
+        #expect(driver.focusCalls == 0)
+
+        #expect(throws: MacToolContractError.invalidArguments) {
+            try MacToolContractValidator.validate(toolName: "set_value", arguments: [
+                "element_ref": node.elementRef, "text": "test", "insert_at_selection": 1
+            ])
+        }
+    }
+
+    @Test("Retires replaced and expired element handles without retiring another window")
+    func retiresSnapshotHandles() throws {
+        var now = Date()
+        let driver = MockWindowScopeDriver()
+        let a = UUID(), b = UUID()
+        let aFirst = RawAXElementEntry(role: "AXButton", label: "Old", value: nil)
+        let aNext = RawAXElementEntry(role: "AXButton", label: "New", value: nil)
+        let bFirst = RawAXElementEntry(role: "AXButton", label: "Other", value: nil)
+        let launch = now
+        driver.windows = [
+            (a, NativeWindowIdentity(pid: 42, launchDate: launch, appName: "Fixture", title: "A")),
+            (b, NativeWindowIdentity(pid: 42, launchDate: launch, appName: "Fixture", title: "B"))
+        ]
+        driver.validTokens = [a, b]
+        driver.nodesByToken = [a: [aFirst], b: [bFirst]]
+        let scope = WindowScopeManager(driver: driver, limits: AXSnapshotLimits(snapshotTTLSeconds: 5), nowProvider: { now })
+        let windows = scope.ensureAutoScopeIfEmpty()
+        let aRef = try #require(windows.first(where: { $0.title == "A" })).windowRef
+        let bRef = try #require(windows.first(where: { $0.title == "B" })).windowRef
+        _ = try scope.readWindow(windowRef: aRef)
+        let other = try #require(scope.readWindow(windowRef: bRef).nodes.first).elementRef
+        driver.nodesByToken[a] = [aNext]
+        let latest = try #require(scope.readWindow(windowRef: aRef).nodes.first).elementRef
+        #expect(driver.discardedSnapshotHandles == [aFirst.localHandle])
+        _ = try scope.resolveElement(elementRef: other)
+        now.addTimeInterval(6)
+        #expect(throws: WindowScopeError.staleElementRef) { try scope.resolveElement(elementRef: latest) }
+        #expect(driver.discardedSnapshotHandles == [aFirst.localHandle, aNext.localHandle])
+        scope.clearScope()
+        #expect(driver.discardedSnapshotHandles == [aFirst.localHandle, aNext.localHandle, bFirst.localHandle])
     }
 
     @Test("Refuses closed windows and revoked Accessibility permission")

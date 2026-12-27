@@ -183,20 +183,34 @@ struct ResourceBrokerTests {
 
 @Suite("FastGUITargetedWindow")
 struct FastGUITargetedWindowTests {
-    @Test("Assigned window mode reads target window instead of frontmost and blocks password managers")
-    func targetedReadsAndBlocklist() async {
+    @Test("Assigned worker reads and retains only its exact window among identical titles")
+    func targetedReadsAndBlocklist() async throws {
         #expect(AssignedWindowTarget(windowRef: "win_12345678", pid: 500, appName: "1Password", bundleIdentifier: "com.1password.1password") == nil)
-        let target = AssignedWindowTarget(windowRef: "win_slack001", pid: 202, appName: "Slack", bundleIdentifier: "com.tinyspeck.slackmacgap", windowTitle: "General")!
 
         let driver = ParallelFakeGUIDriver()
-        driver.targetTexts[202] = "UNIQUE-BG-SLACK-MSG"
+        driver.targetTexts[202] = "WRONG-PID-LEVEL-TEXT"
         let captured = CapturePromptBox()
 
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("fj-target-mem-\(UUID().uuidString).sqlite")
         let store = SharedMemoryStore(databaseURL: url)
         let prefs = InMemoryMemoryPreferences(isMemoryEnabled: false)
-        let scope = WindowScopeManager(driver: ParallelFakeWindowDriver(), allowedAppNames: ["Slack"])
-        let exec = VerifiedActionExecutor(scope: scope, approvalGate: ApprovalGate(timeoutSeconds: 1), guiDriver: driver, generationProvider: { 1 }, memoryStore: store, memoryPreferences: prefs)
+        let ax = MockWindowScopeDriver()
+        let a = UUID(), b = UUID()
+        let identity = NativeWindowIdentity(pid: 202, launchDate: Date(), appName: "Slack", title: "General",
+                                            bundleIdentifier: "com.tinyspeck.slackmacgap")
+        ax.windows = [(a, identity), (b, identity)]
+        ax.validTokens = [a, b]
+        ax.nodesByToken[a] = [RawAXElementEntry(role: "AXStaticText", label: "UNIQUE-BG-SLACK-MSG", value: nil)]
+        ax.nodesByToken[b] = [RawAXElementEntry(role: "AXStaticText", label: "WRONG-SIBLING-TEXT", value: nil)]
+        let scope = WindowScopeManager(driver: ax, allowedAppNames: ["Slack"])
+        let listed = scope.ensureAutoScopeIfEmpty()
+        let aRef = try #require(listed.first).windowRef
+        let bRef = try #require(listed.last).windowRef
+        let target = try #require(AssignedWindowTarget(windowRef: aRef, pid: 202, appName: "Slack",
+                                                       bundleIdentifier: identity.bundleIdentifier, windowTitle: "General"))
+        let exec = VerifiedActionExecutor(scope: scope, approvalGate: ApprovalGate(timeoutSeconds: 1),
+            guiDriver: driver, generationProvider: { 1 }, allowedResourceClasses: [.backgroundRead],
+            memoryStore: store, memoryPreferences: prefs)
         let provider = DiscoveredAPIProvider(sourceLabel: "t", protocolKind: .anthropicMessages, baseURLString: "https://example.com/v1", model: "m", authMode: .bearer, secret: "s")
 
         let backend = FastGUIBackend(
@@ -224,7 +238,15 @@ struct FastGUITargetedWindowTests {
         let joined = captured.prompts.joined(separator: "\n")
         #expect(joined.contains("UNIQUE-BG-SLACK-MSG"))
         #expect(!joined.contains("FRONTMOST-TEXT"))
+        #expect(!joined.contains("WRONG-SIBLING-TEXT"))
+        #expect(!joined.contains("WRONG-PID-LEVEL-TEXT"))
         #expect(joined.contains("CACHED-MEM-ONCE"))
+        #expect(scope.scopedWindows().map(\.windowRef) == [aRef])
+        let sibling = await exec.executeTool(name: "read_window", arguments: ["window_ref": bRef])
+        #expect(sibling.isError)
+        ax.validTokens.remove(a)
+        #expect(scope.ensureAutoScopeIfEmpty().isEmpty)
+        #expect(ax.validTokens.contains(b))
         try? FileManager.default.removeItem(at: url)
     }
 }
@@ -263,19 +285,28 @@ struct WorkerIsolationAndApprovalTests {
     }
 
     @Test("ApprovalGate FIFO queue starts expiry when shown, cancels worker items, and blocks batch approval for writes")
-    func approvalQueue() async {
-        let gate = ApprovalGate(timeoutSeconds: 0.4)
+    func approvalQueue() async throws {
+        let gate = ApprovalGate(timeoutSeconds: 2)
         let t1 = Task {
             await gate.requestApproval(generation: 1, call: .readWindow(windowRef: "win_12345678"), appName: "Slack", windowTitle: "G", operationLabel: "Read", workerID: "w1", workerName: "Slack Worker", isReadOnly: true)
         }
-        try? await Task.sleep(for: .milliseconds(30))
+        for _ in 0..<100 where await gate.currentRequest() == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await gate.currentRequest()?.workerID == "w1")
         let t2 = Task {
             await gate.requestApproval(generation: 1, call: .click(x: 10, y: 10, button: "left", clicks: 1), appName: "Slack", windowTitle: "G", operationLabel: "Click", workerID: "w1", workerName: "Slack Worker", isReadOnly: true)
         }
+        for _ in 0..<100 where await gate.queuedRequestCount() < 1 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await gate.queuedRequestCount() == 1)
         let t3 = Task {
             await gate.requestApproval(generation: 1, call: .readWindow(windowRef: "win_87654321"), appName: "Mail", windowTitle: "I", operationLabel: "Read", workerID: "w2", workerName: "Mail Worker", isReadOnly: true)
         }
-        try? await Task.sleep(for: .milliseconds(40))
+        for _ in 0..<100 where await gate.queuedRequestCount() < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
         #expect(await gate.currentRequest()?.workerID == "w1")
         #expect(await gate.queuedRequestCount() == 2)
 
@@ -299,6 +330,34 @@ struct WorkerIsolationAndApprovalTests {
         #expect(await t3.value == .approved)
     }
 
+    @Test("Task cancellation invalidates only its approval request")
+    func cancelApprovalTask() async throws {
+        let gate = ApprovalGate(timeoutSeconds: 2)
+        let call = ValidatedMacToolCall.readWindow(windowRef: "win_12345678")
+        let first = Task {
+            await gate.requestApproval(generation: 1, call: call, appName: "Notes", windowTitle: "Test",
+                                       operationLabel: "Read", workerID: "w1")
+        }
+        for _ in 0..<100 where await gate.currentRequest() == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await gate.currentRequest()?.workerID == "w1")
+        let second = Task {
+            await gate.requestApproval(generation: 1, call: call, appName: "Notes", windowTitle: "Test",
+                                       operationLabel: "Read", workerID: "w2")
+        }
+        for _ in 0..<100 where await gate.queuedRequestCount() == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await gate.queuedRequestCount() == 1)
+        first.cancel()
+        #expect(await first.value == .invalidated)
+        let request = try #require(await gate.currentRequest())
+        #expect(request.workerID == "w2")
+        #expect(await gate.decide(requestID: request.id, expectedGeneration: 1, expectedCall: call, approve: true))
+        #expect(await second.value == .approved)
+    }
+
     @Test("MCPBridgeServer isolates worker session tokens")
     func bridgeWorkerTokens() async throws {
         let sock = "/tmp/fj-wbridge-\(UUID().uuidString.prefix(8)).sock"
@@ -311,9 +370,9 @@ struct WorkerIsolationAndApprovalTests {
         let tokA = bridge.registerWorker(workerID: "wA") { _, _ in (false, ["owner": "wA"]) }
         let tokB = bridge.registerWorker(workerID: "wB") { _, _ in (false, ["owner": "wB"]) }
 
-        let rA = MCPBridgeServer.callBridge(socketPath: sock, token: tokA, toolName: "list_scoped_windows", arguments: [:])
-        let rB = MCPBridgeServer.callBridge(socketPath: sock, token: tokB, toolName: "list_scoped_windows", arguments: [:])
-        let rBad = MCPBridgeServer.callBridge(socketPath: sock, token: "wrong-token", toolName: "list_scoped_windows", arguments: [:])
+        let rA = await callTestBridge(socketPath: sock, token: tokA)
+        let rB = await callTestBridge(socketPath: sock, token: tokB)
+        let rBad = await callTestBridge(socketPath: sock, token: "wrong-token")
         #expect(rA.payload["owner"] as? String == "wA")
         #expect(rB.payload["owner"] as? String == "wB")
         #expect(rBad.isError == true)
@@ -323,6 +382,49 @@ struct WorkerIsolationAndApprovalTests {
 
 @Suite("SubtaskPlan and Scheduler")
 struct SubtaskPlanAndSchedulerTests {
+    @Test("Explicit worker assignments reject a ref from another app or an unselected window")
+    func validatesExplicitWorkerAssignment() async throws {
+        let driver = MockWindowScopeDriver()
+        let a = UUID(), b = UUID()
+        let now = Date()
+        driver.windows = [
+            (a, NativeWindowIdentity(pid: 101, launchDate: now, appName: "Slack", title: "One")),
+            (b, NativeWindowIdentity(pid: 102, launchDate: now, appName: "Mail", title: "Two"))
+        ]
+        driver.validTokens = [a, b]
+        let scope = WindowScopeManager(driver: driver)
+        let listed = scope.refreshAvailableWindows()
+        let aRef = try #require(listed.first(where: { $0.appName == "Slack" })).windowRef
+        let bRef = try #require(listed.first(where: { $0.appName == "Mail" })).windowRef
+        scope.setScopedWindows([aRef, bRef])
+
+        func plan(ref: String, apps: [String]) -> SubtaskPlan {
+            SubtaskPlan(subtasks: [SubtaskSpec(id: "read", title: "Read", instruction: "Read the window",
+                resourceClass: .backgroundRead, assignedApps: apps, assignedWindowRef: ref)])
+        }
+        let valid = plan(ref: aRef, apps: ["Slack"])
+        let encoded = try JSONEncoder().encode(valid)
+        let json = String(decoding: encoded, as: UTF8.self)
+        let decoded = try SubtaskPlanValidator.parseAndValidate(json: json)
+        #expect(decoded.subtasks.first?.assignedWindowRef == aRef)
+        #expect(throws: SubtaskPlanValidationError.invalidAssignedWindow) {
+            try SubtaskPlanValidator.validate(plan(ref: aRef, apps: ["Slack", "Mail"]))
+        }
+        #expect(throws: SubtaskPlanValidationError.invalidAssignedWindow) {
+            try SubtaskPlanValidator.validate(plan(ref: "untrusted", apps: ["Slack"]))
+        }
+
+        let executor = VerifiedActionExecutor(scope: scope, approvalGate: ApprovalGate(), generationProvider: { 1 })
+        let accepted = await executor.executeTool(name: "spawn_subtask", arguments: ["plan_json": json])
+        #expect(!accepted.isError)
+        let wrong = String(decoding: try JSONEncoder().encode(plan(ref: bRef, apps: ["Slack"])), as: UTF8.self)
+        let mismatch = await executor.executeTool(name: "spawn_subtask", arguments: ["plan_json": wrong])
+        #expect(mismatch.payload["error"] as? String == "invalid_assigned_window")
+        scope.setScopedWindows([bRef])
+        let unselected = await executor.executeTool(name: "spawn_subtask", arguments: ["plan_json": json])
+        #expect(unselected.payload["error"] as? String == "invalid_assigned_window")
+    }
+
     @Test("Validator rejects cycles, oversize plans, blocked apps, and readOnly escalation; delegate matches spawn_subtask")
     func planValidation() throws {
         let validJSON = #"{"subtasks":[{"id":"slack","title":"Check Slack","instruction":"Read Slack messages","resourceClass":"background_read","assignedApps":["Slack"],"dependencies":[],"maxSteps":3,"timeoutSeconds":20,"backendHint":"fast_gui"},{"id":"mail","title":"Check Mail","instruction":"Read Mail inbox","resourceClass":"background_read","assignedApps":["Mail"],"dependencies":[],"maxSteps":3,"timeoutSeconds":20,"backendHint":"fast_gui"}],"failurePolicy":"partial_results"}"#
@@ -396,6 +498,29 @@ struct SubtaskPlanAndSchedulerTests {
         #expect(report.results.first { $0.subtaskID == "a" }?.status == .completed)
         #expect(report.results.first { $0.subtaskID == "b" }?.status == .timedOut)
         #expect(report.results.first { $0.subtaskID == "c" }?.status == .completed)
+    }
+
+    @Test("Cancelling one running worker skips its dependents and leaves independent work running")
+    func cancelOneWorker() async {
+        let broker = ResourceBroker(maxWorkers: 2, minFreeMemoryMB: 0)
+        let scheduler = SubtaskScheduler(broker: broker, maxTransientRetries: 0)
+        let plan = SubtaskPlan(
+            subtasks: [
+                SubtaskSpec(id: "a", title: "A", instruction: "A", resourceClass: .compute, timeoutSeconds: 2),
+                SubtaskSpec(id: "b", title: "B", instruction: "B", resourceClass: .compute),
+                SubtaskSpec(id: "c", title: "C", instruction: "C", resourceClass: .compute, dependencies: ["a"]),
+            ],
+            failurePolicy: .partialResults
+        )
+        let report = await scheduler.run(plan: plan, generation: 1) { spec, workerID, _ in
+            if spec.id == "a" {
+                await scheduler.cancelWorker(workerID)
+                try await Task.sleep(for: .seconds(1))
+            }
+            return WorkerResult(workerID: workerID, subtaskID: spec.id, title: spec.title,
+                                status: .completed, assignedApps: [], summary: "Done")
+        }
+        #expect(report.results.map(\.status) == [.cancelled, .completed, .cancelled])
     }
 
     @Test("Orchestrator parent stop cancels all children and drops stale updates")

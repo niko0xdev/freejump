@@ -4,6 +4,7 @@ import FreeJumpCore
 /// Renders a validated SubtaskPlan for user review: approve, remove subtasks, or reject.
 struct SubtaskPlanCard: View {
     let plan: SubtaskPlan
+    let windowLabel: (String) -> String?
     let onApprove: (SubtaskPlan) -> Void
     let onReject: () -> Void
     @State private var removedIDs: Set<String> = []
@@ -39,7 +40,11 @@ struct SubtaskPlanCard: View {
                                 .font(.system(size: 10, design: .monospaced))
                                 .foregroundStyle(FJTheme.textTertiary)
                         }
-                        if !sub.assignedApps.isEmpty {
+                        if let ref = sub.assignedWindowRef {
+                            Text(verbatim: windowLabel(ref) ?? ref)
+                                .font(.system(size: 11))
+                                .foregroundStyle(FJTheme.textSecondary)
+                        } else if !sub.assignedApps.isEmpty {
                             Text(verbatim: sub.assignedApps.joined(separator: ", "))
                                 .font(.system(size: 11))
                                 .foregroundStyle(FJTheme.textSecondary)

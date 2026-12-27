@@ -10,18 +10,19 @@ permissions:
 
 jobs:
   build-and-test:
-    # Supported matrix: macOS 14 (Sonoma) and macOS 15 (Sequoia) hosted runners.
-    # macOS 26/27 hosted GitHub Actions runners are not yet generally available here;
-    # macOS 27.2 Build 26B123 (arm64, Swift 6.4.2) is verified locally on each release.
-    # Note: GitHub Actions jobs may fail to start if repository billing is suspended.
+    # macOS 14 remains the deployment target. GitHub no longer offers a macOS 14 runner.
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15]
+        os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Select Xcode 26 on macOS 15
+        if: matrix.os == 'macos-15'
+        run: sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
 
       - name: Show Swift and macOS versions
         run: |

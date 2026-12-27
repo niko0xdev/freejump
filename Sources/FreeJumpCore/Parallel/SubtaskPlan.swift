@@ -20,6 +20,7 @@ public struct SubtaskSpec: Identifiable, Codable, Equatable, Sendable {
     public let instruction: String
     public let resourceClass: ToolResourceClass
     public let assignedApps: [String]
+    public let assignedWindowRef: String?
     public let dependencies: [String]
     public let maxSteps: Int
     public let timeoutSeconds: TimeInterval
@@ -32,6 +33,7 @@ public struct SubtaskSpec: Identifiable, Codable, Equatable, Sendable {
         instruction: String,
         resourceClass: ToolResourceClass,
         assignedApps: [String] = [],
+        assignedWindowRef: String? = nil,
         dependencies: [String] = [],
         maxSteps: Int = 4,
         timeoutSeconds: TimeInterval = 30,
@@ -43,6 +45,7 @@ public struct SubtaskSpec: Identifiable, Codable, Equatable, Sendable {
         self.instruction = instruction
         self.resourceClass = resourceClass
         self.assignedApps = assignedApps
+        self.assignedWindowRef = assignedWindowRef
         self.dependencies = dependencies
         self.maxSteps = maxSteps
         self.timeoutSeconds = timeoutSeconds
@@ -57,6 +60,7 @@ public struct SubtaskSpec: Identifiable, Codable, Equatable, Sendable {
         instruction = try c.decode(String.self, forKey: .instruction)
         resourceClass = try c.decode(ToolResourceClass.self, forKey: .resourceClass)
         assignedApps = try c.decodeIfPresent([String].self, forKey: .assignedApps) ?? []
+        assignedWindowRef = try c.decodeIfPresent(String.self, forKey: .assignedWindowRef)
         dependencies = try c.decodeIfPresent([String].self, forKey: .dependencies) ?? []
         maxSteps = try c.decodeIfPresent(Int.self, forKey: .maxSteps) ?? 4
         timeoutSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 30
@@ -133,6 +137,7 @@ public enum SubtaskPlanValidationError: String, Error, Equatable, Sendable {
     case blockedApp = "blocked_app"
     case permissionModeExceeded = "permission_mode_exceeded"
     case invalidResourceClassMismatch = "invalid_resource_class_mismatch"
+    case invalidAssignedWindow = "invalid_assigned_window"
 }
 
 public enum SubtaskPlanValidator {
@@ -213,12 +218,20 @@ public enum SubtaskPlanValidator {
                 throw SubtaskPlanValidationError.invalidResourceClassMismatch
             }
 
+            if let ref = sub.assignedWindowRef {
+                guard sub.resourceClass != .compute, cleanedApps.count == 1,
+                      ref.range(of: #"^win_[a-zA-Z0-9_-]{8,64}$"#, options: .regularExpression) != nil else {
+                    throw SubtaskPlanValidationError.invalidAssignedWindow
+                }
+            }
+
             sanitizedSubtasks.append(SubtaskSpec(
                 id: trimmedID,
                 title: cleanTitle,
                 instruction: cleanInstruction,
                 resourceClass: sub.resourceClass,
                 assignedApps: cleanedApps,
+                assignedWindowRef: sub.assignedWindowRef,
                 dependencies: sub.dependencies.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) },
                 maxSteps: max(1, min(sub.maxSteps, 10)),
                 timeoutSeconds: max(1, min(sub.timeoutSeconds, 120)),

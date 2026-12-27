@@ -616,6 +616,40 @@
         }
       }
     },
+    "action.stop_and_edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop & edit"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dừng & sửa"
+          }
+        }
+      }
+    },
+    "status.needs_reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs your reply"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chờ bạn trả lời"
+          }
+        }
+      }
+    },
     "action.stopping": {
       "localizations": {
         "en": {

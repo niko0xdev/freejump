@@ -17,6 +17,7 @@ private final class V07FakeGUIDriver: MacGUIDriver, @unchecked Sendable {
     var table = ActionableElementSnapshot(appName: "Google Chrome", windowTitle: "BTC Price", elements: [])
 
     var actions: [String] = []
+    var typingOutcome: VerifiedActionOutcome?
     var releasedCount = 0
     var heldKeys: [String] = []
     var refuseElementID: Int?
@@ -49,7 +50,7 @@ private final class V07FakeGUIDriver: MacGUIDriver, @unchecked Sendable {
 
     func typeText(_ text: String, submit: Bool) -> VerifiedActionOutcome {
         lock.lock(); actions.append("type:\(text)"); lock.unlock()
-        return .verified(detail: "Typed \(text.count)")
+        return typingOutcome ?? .verified(detail: "Typed \(text.count)")
     }
 
     func pasteText(_ text: String, submit: Bool) -> VerifiedActionOutcome {
@@ -562,6 +563,72 @@ struct GUIAgentV07Tests {
         }
         #expect(attempts.value == 2)
         #expect(terminal?.outcome == .success(finalText: "Retry succeeded"))
+    }
+
+    @Test("Interrupted or partially delivered input is never replayed", arguments: [false, true])
+    func noRetryAfterStreamedMutation(partialDelivery: Bool) async throws {
+        let driver = V07FakeGUIDriver()
+        if partialDelivery { driver.typingOutcome = .uncertain(reason: "Typing stopped after focus changed.") }
+        let attempts = LockedBox(0)
+        let backend = FastGUIBackend(
+            executor: makeExecutor(driver: driver, auto: true), guiDriver: driver,
+            provider: dummyProvider, maxSteps: 2, actionSettleOverride: { _ in 0 },
+            streamTransport: { _, onDelta in
+                attempts.value += 1
+                await onDelta("type \"fixture\"\n")
+                if partialDelivery {
+                    await onDelta("type \"fixture again\"\ndone \"Completed\"\n")
+                } else if attempts.value == 1 {
+                    throw FastGUIStreamError.httpStatus(400, "thinking.type=disabled unsupported")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto), secret: "",
+            workspaceURL: FileManager.default.temporaryDirectory
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "Type fixture text"))
+        for await event in backend.events {
+            if case .terminal(let terminal) = event {
+                guard case .uncertain = terminal.outcome else {
+                    Issue.record("Unexpected terminal outcome: \(terminal.outcome)")
+                    break
+                }
+                break
+            }
+        }
+        #expect(attempts.value == 1)
+        #expect(driver.actions == ["type:fixture"])
+    }
+
+    @Test("Exhausting the step budget never reports success", arguments: [false, true])
+    func noSuccessWhenStepBudgetExhausted(mutates: Bool) async throws {
+        let driver = V07FakeGUIDriver()
+        let backend = FastGUIBackend(
+            executor: makeExecutor(driver: driver, auto: true), guiDriver: driver,
+            provider: dummyProvider, maxSteps: 1, actionSettleOverride: { _ in 0 },
+            streamTransport: { _, onDelta in
+                await onDelta(mutates ? "type \"fixture\"\n" : "windows\n")
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto), secret: "",
+            workspaceURL: FileManager.default.temporaryDirectory
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "Run fixture"))
+        for await event in backend.events {
+            if case .terminal(let terminal) = event {
+                switch (mutates, terminal.outcome) {
+                case (true, .uncertain(let detail)), (false, .failure(.noTerminal, let detail)):
+                    #expect(detail.contains("Reached max steps (1) without confirming completion."))
+                default:
+                    Issue.record("Unexpected terminal outcome: \(terminal.outcome)")
+                }
+                break
+            }
+        }
     }
 
     @Test("LocalInstantCommandRouter handles EN/VI open/switch phrases with polite particles while keeping multi-step prompts on AI")

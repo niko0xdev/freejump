@@ -542,13 +542,14 @@ struct SurfaceLifecycle: NSViewRepresentable {
 /// - Pressing Escape twice within 0.8s immediately stops any running turn.
 /// Note: casual mouse clicks outside FreeJump's windows intentionally do NOT stop turns,
 /// since users routinely browse or interact with other apps while a turn is thinking/streaming.
+@MainActor
 final class GlobalTakeoverMonitor {
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
-    private var lastEscapeAt: Date?
-    private let onEmergencyStop: () -> Void
+    private var lastEscapeAt: TimeInterval?
+    private let onEmergencyStop: @MainActor () -> Void
 
-    init(onEmergencyStop: @escaping () -> Void) {
+    init(onEmergencyStop: @escaping @MainActor () -> Void) {
         self.onEmergencyStop = onEmergencyStop
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.handleKey(event)
@@ -560,14 +561,15 @@ final class GlobalTakeoverMonitor {
     }
 
     private func handleKey(_ event: NSEvent) {
-        guard !InjectedInputTracker.isInjected(event.cgEvent) else { return }
-        guard event.keyCode == 53 else { return } // Escape
-        let now = Date()
-        if let last = lastEscapeAt, now.timeIntervalSince(last) <= 0.8 {
+        guard !InjectedInputTracker.isInjected(event.cgEvent), !event.isARepeat else { return }
+        guard event.keyCode == 53 else {
             lastEscapeAt = nil
-            DispatchQueue.main.async { [weak self] in
-                self?.onEmergencyStop()
-            }
+            return
+        }
+        let now = event.timestamp
+        if let last = lastEscapeAt, (0...0.8).contains(now - last) {
+            lastEscapeAt = nil
+            onEmergencyStop()
         } else {
             lastEscapeAt = now
         }

@@ -196,16 +196,9 @@ final class LaunchCoordinator: ObservableObject {
                 permissionSetup: permissionSetup
             )
         }
-        takeoverMonitor = GlobalTakeoverMonitor(
-            onEmergencyStop: { [weak model] in
-                Task { @MainActor in
-                    guard let model else { return }
-                    if model.busy || model.pendingApproval != nil || model.pendingPermission != nil {
-                        model.stop()
-                    }
-                }
-            }
-        )
+        takeoverMonitor = GlobalTakeoverMonitor { [weak model] in
+            model?.emergencyStop()
+        }
         floating.show(
             model: model,
             expanded: windows,
@@ -229,6 +222,8 @@ final class ChatWindowModel: ObservableObject {
     @Published var status = Localizer.string("status.ready")
     @Published var busy = false
     @Published var stopping = false
+    @Published var needsUserInput = false
+    @Published var lastSubmittedPrompt: String = ""
     @Published var turnStartedAt: Date?
     @Published var pendingPermission: PermissionRequestEvent?
 
@@ -248,6 +243,8 @@ final class ChatWindowModel: ObservableObject {
     @Published var pendingApproval: MacApprovalRequest?
     @Published var workers: [WorkerSnapshot] = []
     @Published var activeWorkerCount: Int = 0
+    private var runningPlanCount = 0
+    private var stopRevision: UInt64 = 0
     @Published var pendingPlan: SubtaskPlan? = nil
     @Published var usage: TaskUsageSnapshot = .zero
     @Published var pendingBudgetPause: UsageBudgetPause? = nil
@@ -449,6 +446,7 @@ final class ChatWindowModel: ObservableObject {
                 self.transcript = snapshot.transcript
                 self.busy = snapshot.isBusy
                 self.stopping = snapshot.isStopping
+                self.needsUserInput = snapshot.needsUserInput
                 self.pendingPermission = snapshot.pendingPermission
                 self.usage = snapshot.usage
                 self.pendingBudgetPause = snapshot.pendingBudgetPause
@@ -521,6 +519,7 @@ final class ChatWindowModel: ObservableObject {
         switch raw {
         case "Ready": return Localizer.string("status.ready")
         case "Completed.": return Localizer.string("status.completed")
+        case "Needs your reply": return Localizer.string("status.needs_reply")
         case "Stopped.", "Session reset", "New session": return Localizer.string("status.stopped")
         case "Stopping...": return Localizer.string("status.stopping")
         case "Connecting to router...": return Localizer.string("status.connecting")
@@ -593,6 +592,9 @@ final class ChatWindowModel: ObservableObject {
     func badgeState() -> (text: String, tone: StatusBadgeTone, dot: Bool) {
         if pendingApproval != nil || pendingPermission != nil {
             return (Localizer.string("panel.waiting"), .warning, true)
+        }
+        if needsUserInput {
+            return (Localizer.string("status.needs_reply"), .warning, true)
         }
         if stopping {
             return (Localizer.string("status.stopping"), .live, true)
@@ -1006,6 +1008,7 @@ final class ChatWindowModel: ObservableObject {
         let profile = effectiveProfile
         let rawPrompt = draft
         draft = ""
+        lastSubmittedPrompt = rawPrompt
         dismissedLastResult = false
         let ws = workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser
 
@@ -1108,7 +1111,12 @@ final class ChatWindowModel: ObservableObject {
            let executor = actionExecutor {
             Task.detached(priority: .userInitiated) { [weak self] in
                 let turnID = UUID()
-                let result = await executor.executeTool(name: instant.toolName, arguments: instant.toDictionary())
+                let result: (isError: Bool, payload: [String: Any])
+                if instant.toolName == "press_key", instant.arguments["combo"] == "cmd+z" {
+                    result = await executor.executeSmartUndo()
+                } else {
+                    result = await executor.executeTool(name: instant.toolName, arguments: instant.toDictionary())
+                }
                 let msg = (result.payload["message"] as? String) ?? instant.displaySummary
                 let text = result.isError ? "⚠️ \(msg)" : "✅ \(instant.displaySummary)"
                 await self?.appendInstantResult(turnID: turnID, prompt: prompt, text: text, isError: result.isError, statusMessage: msg)
@@ -1253,18 +1261,37 @@ final class ChatWindowModel: ObservableObject {
         let capturedBroker = resourceBroker
         let capturedMemStore = memoryStore
         let capturedMemBuilder = memoryContextBuilder
+        let capturedScope = windowScope
         let capturedMemPrefs = memoryPreferences
+        let revision = stopRevision
+        runningPlanCount += 1
         Task {
-            let report = await capturedOrch.runPlan(plan, config: cfg, presenceSink: capturedSink) { spec, workerID, _ in
+            defer { runningPlanCount -= 1 }
+            guard revision == stopRevision else { return }
+            let report = await capturedOrch.runPlan(plan, config: cfg, presenceSink: capturedSink) { spec, workerID, generation in
                 if let app = spec.assignedApps.first,
                    let provider = capturedProvider {
-                    let wScope = WindowScopeManager(allowedAppNames: Set(spec.assignedApps), ownerWorkerID: workerID)
-                    let scopedWins = wScope.ensureAutoScopeIfEmpty()
-                    let firstWin = scopedWins.first
-                    let assigned = firstWin.flatMap { win in
-                        wScope.pidForScopedWindow(win.windowRef).flatMap { pid in
-                            AssignedWindowTarget(windowRef: win.windowRef, pid: pid, appName: win.appName, windowTitle: win.title)
-                        }
+                    let workerScope: WindowScopeManager?
+                    let assignedRef: String?
+                    if let windowRef = spec.assignedWindowRef {
+                        workerScope = capturedScope.workerScope(windowRef: windowRef, app: app, workerID: workerID)
+                        assignedRef = windowRef
+                    } else {
+                        let discoveredScope = WindowScopeManager(allowedAppNames: [app], ownerWorkerID: workerID)
+                        let windows = discoveredScope.ensureAutoScopeIfEmpty()
+                        workerScope = discoveredScope
+                        assignedRef = windows.count == 1 ? windows.first?.windowRef : nil
+                    }
+                    guard let wScope = workerScope, let assignedRef,
+                          let target = try? wScope.resolveWindow(windowRef: assignedRef),
+                          let assigned = AssignedWindowTarget(windowRef: assignedRef, pid: target.identity.pid,
+                              appName: target.info.appName, bundleIdentifier: target.identity.bundleIdentifier,
+                              windowTitle: target.info.title) else {
+                        let message = spec.assignedWindowRef == nil
+                            ? "The assigned app does not have exactly one eligible window. List windows and assign a window reference."
+                            : "The explicitly assigned window is no longer available."
+                        return WorkerResult(workerID: workerID, subtaskID: spec.id, title: spec.title,
+                                            status: .failed, assignedApps: spec.assignedApps, summary: "", errorMessage: message)
                     }
                     let memBlock = await capturedMemBuilder.build(MemoryContextRequest(
                         scopes: [.global, .app],
@@ -1274,10 +1301,12 @@ final class ChatWindowModel: ObservableObject {
                         maxBytes: MemoryContextBuilder.defaultStepAppMaxBytes,
                         includeBuiltInSkill: true
                     ))?.text
+                    try Task.checkCancellation()
+                    let workerGUI = LiveMacGUIDriver(inputFence: capturedGUI.liveInputFence)
                     let wExec = VerifiedActionExecutor(
                         scope: wScope,
                         approvalGate: capturedGate,
-                        guiDriver: capturedGUI,
+                        guiDriver: workerGUI,
                         generationProvider: { await capturedOrch.parentGeneration },
                         autoApproveSafeActionsProvider: { capturedAutoApprove },
                         presenceSink: capturedSink,
@@ -1291,7 +1320,7 @@ final class ChatWindowModel: ObservableObject {
                     )
                     let backend = FastGUIBackend(
                         executor: wExec,
-                        guiDriver: capturedGUI,
+                        guiDriver: workerGUI,
                         provider: provider,
                         maxSteps: spec.maxSteps,
                         presenceSink: capturedSink,
@@ -1303,28 +1332,37 @@ final class ChatWindowModel: ObservableObject {
                         cachedMemoryBlock: memBlock,
                         workerID: workerID
                     )
-                    let gen = await capturedOrch.parentGeneration
                     try await backend.start(session: AgentSessionConfig(
                         sessionID: UUID(),
-                        generation: gen,
+                        generation: generation,
                         executablePath: FastGUIBackend.sentinelExecutablePath,
                         profile: capturedProfile,
                         secret: "",
                         workspaceURL: capturedWorkspace
                     ))
-                    try await backend.send(turn: AgentTurnRequest(turnID: UUID(), generation: gen, prompt: spec.instruction))
+                    try Task.checkCancellation()
+                    try await backend.send(turn: AgentTurnRequest(turnID: UUID(), generation: generation, prompt: spec.instruction))
                     var outText = ""
                     var failedMsg: String? = nil
                     for await ev in backend.events {
                         if case .terminal(let t) = ev {
                             switch t.outcome {
-                            case .success(let final): outText = final ?? ""
+                            case .success(let final):
+                                if t.needsInput {
+                                    failedMsg = final ?? "The assigned worker needs more information."
+                                } else {
+                                    outText = final ?? ""
+                                }
                             case .failure(_, let msg): failedMsg = msg
                             case .cancelled: failedMsg = "Cancelled"
-                            case .uncertain(let msg): outText = msg
+                            case .uncertain(let msg): failedMsg = msg
                             }
                             break
                         }
+                    }
+                    if Task.isCancelled {
+                        await backend.cancelAndDrain()
+                        throw CancellationError()
                     }
                     return WorkerResult(
                         workerID: workerID,
@@ -1336,12 +1374,14 @@ final class ChatWindowModel: ObservableObject {
                         errorMessage: failedMsg
                     )
                 }
-                return WorkerResult(workerID: workerID, subtaskID: spec.id, title: spec.title, status: .completed, assignedApps: spec.assignedApps, summary: "No matching running window for \(spec.assignedApps.joined(separator: ", ")).")
+                return WorkerResult(workerID: workerID, subtaskID: spec.id, title: spec.title, status: .failed, assignedApps: spec.assignedApps, summary: "",
+                                    errorMessage: "A model provider or assigned application is unavailable.")
             }
+            guard revision == stopRevision else { return }
             let synth = await SynthesisStep.synthesize(userPrompt: promptContext, results: report.results)
             let turnID = UUID()
             await MainActor.run { [weak self] in
-                guard let self else { return }
+                guard let self, revision == self.stopRevision else { return }
                 self.transcript.append(TranscriptItem(turnID: turnID, kind: .assistant(text: synth.text, thinking: "", isIncomplete: !synth.missingOrFailedWorkers.isEmpty, receipt: nil)))
                 self.status = Localizer.string("status.completed")
             }
@@ -1368,15 +1408,33 @@ final class ChatWindowModel: ObservableObject {
         }
     }
 
+    func stopAndEdit() {
+        let saved = lastSubmittedPrompt
+        stop(clear: false)
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !saved.isEmpty {
+            draft = saved
+        }
+    }
+
+    func emergencyStop() {
+        guard busy || pendingApproval != nil || pendingPermission != nil || runningPlanCount > 0 else { return }
+        stop()
+    }
+
     func stop(clear: Bool = false) {
+        stopRevision &+= 1
+        let fence = guiDriver.liveInputFence
+        let stopEpoch = fence.suspend()
         guiDriver.releaseAllHeldInput()
         TargetOverlayController.shared.clearImmediately()
         if clear {
+            lastSubmittedPrompt = ""
             lastMemoryConfirmation = nil
             Task { await discoveryHook.resetSession() }
         }
         Task {
             await orchestrator.stopAll(clearTranscript: clear)
+            fence.resume(after: stopEpoch)
         }
     }
 
@@ -1729,8 +1787,23 @@ struct ChatWindow: View {
             .overlay(WindowDragArea(showHandCursor: true))
             .help(Localizer.string("action.drag_bar"))
 
-            // Right slot: Compact Stop button
-            runningStopButton
+            // Right slot: Stop & Edit (optional) + Compact Stop button
+            HStack(spacing: 4) {
+                if !model.stopping && !model.lastSubmittedPrompt.isEmpty {
+                    Button {
+                        model.stopAndEdit()
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(FJTheme.textSecondary)
+                            .fjHoverCircle(size: 22)
+                    }
+                    .buttonStyle(.plain)
+                    .help(Localizer.string("action.stop_and_edit"))
+                    .accessibilityLabel(Localizer.string("action.stop_and_edit"))
+                }
+                runningStopButton
+            }
         }
         .padding(.leading, 8)
         .padding(.trailing, 7)
@@ -1855,6 +1928,7 @@ struct ChatWindow: View {
             } else if !model.busy && !model.stopping && !model.dismissedLastResult && model.draft.isEmpty && !model.latestCompletedMarkdown.isEmpty {
                 CompletedWhisperCard(
                     markdown: model.latestCompletedMarkdown,
+                    needsInput: model.needsUserInput,
                     undoAction: model.lastMemoryConfirmation.map { pair in
                         { model.undoMemoryEntry(itemID: pair.itemID, entryID: pair.entryID) }
                     },
@@ -2081,6 +2155,7 @@ struct ChatWindow: View {
                 if let plan = model.pendingPlan {
                     SubtaskPlanCard(
                         plan: plan,
+                        windowLabel: model.windowScope.labelForSelectedWindow,
                         onApprove: model.approvePlan,
                         onReject: model.rejectPlan
                     )
@@ -2587,6 +2662,7 @@ private struct MacScopePickerSheet: View {
 // MARK: - Completed Result Whisper (quiet hierarchy + 30s dim + 2-minute auto-dismiss)
 private struct CompletedWhisperCard: View {
     let markdown: String
+    var needsInput: Bool = false
     var undoAction: (() -> Void)? = nil
     let onExpand: (() -> Void)?
     let onDismiss: () -> Void
@@ -2596,8 +2672,11 @@ private struct CompletedWhisperCard: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            GlideMascotView(pose: .done, size: 24)
+            GlideMascotView(pose: needsInput ? .waiting : .done, size: 24)
             VStack(alignment: .leading, spacing: 6) {
+                if needsInput {
+                    FJStatusBadge(text: Localizer.string("status.needs_reply"), tone: .warning)
+                }
                 ScrollView {
                     MarkdownText(
                         markdown: markdown,
@@ -2651,9 +2730,14 @@ private struct CompletedWhisperCard: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: FJTheme.radiusFloating, style: .continuous)
-                .strokeBorder(isHovered ? FJTheme.borderDefault : FJTheme.borderSubtle, lineWidth: FJTheme.hairline)
+                .strokeBorder(
+                    needsInput
+                        ? FJTheme.statusWarning.opacity(0.55)
+                        : (isHovered ? FJTheme.borderDefault : FJTheme.borderSubtle),
+                    lineWidth: FJTheme.hairline
+                )
         )
-        .opacity(isHovered ? 1.0 : (isDimmed ? 0.58 : 0.90))
+        .opacity(isHovered || needsInput ? 1.0 : (isDimmed ? 0.58 : 0.90))
         .animation(FJMotion.micro, value: isHovered)
         .animation(.easeInOut(duration: 0.25), value: isDimmed)
         .onHover { hovering in
@@ -2662,8 +2746,8 @@ private struct CompletedWhisperCard: View {
                 isDimmed = false
             }
         }
-        .task(id: "\(markdown.hashValue)-\(isHovered)") {
-            guard !isHovered else { return }
+        .task(id: "\(markdown.hashValue)-\(isHovered)-\(needsInput)") {
+            guard !isHovered && !needsInput else { return }
             do {
                 try await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled else { return }

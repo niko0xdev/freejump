@@ -51,11 +51,13 @@ private final class AutoFakeGUIDriver: MacGUIDriver, @unchecked Sendable {
         actions.append("open:\(name)")
         if name.lowercased() == "slack" {
             frontApp = ("Slack", "com.tinyspeck.slackmacgap", "#general")
+        } else if name.lowercased() == "notion" {
+            return .refused(reason: "Application '\(name)' was not found on this Mac.")
         }
         return .verified(detail: "Opened \(name)")
     }
     func openURL(_ url: URL, appName: String?) -> VerifiedActionOutcome {
-        actions.append("open_url:\(url.absoluteString)")
+        actions.append("open_url:\(url.absoluteString)|app=\(appName ?? "default")")
         return .verified(detail: "Opened \(url.absoluteString)")
     }
     func captureScreen(windowPID: pid_t?, maxWidth: Int) async -> Result<ScreenCaptureResult, MacGUIError> {
@@ -481,8 +483,8 @@ struct AutonomousAgentTests {
         #expect(terminal?.outcome == .success(finalText: "Recovered via Activity"))
     }
 
-    @Test("Background pre-router auto-focuses target app before firing foreground keystrokes")
-    func backgroundPreRouterAutoFocusesBeforeMutation() async throws {
+    @Test("Background pre-router refuses foreground commands throughout the turn")
+    func backgroundPreRouterRefusesForegroundMutation() async throws {
         let driver = AutoFakeGUIDriver()
         driver.frontApp = ("Finder", "com.apple.finder", "Desktop")
         driver.runningPIDs["com.tinyspeck.slackmacgap"] = 4242
@@ -502,8 +504,10 @@ struct AutonomousAgentTests {
                 stepNum.value += 1
                 if stepNum.value == 1 {
                     await onDelta("press cmd+k\n")
+                } else if stepNum.value == 2 {
+                    await onDelta("open \"Slack\"\n")
                 } else {
-                    await onDelta("done \"Opened switcher in Slack\"\n")
+                    await onDelta("done \"Read Slack in the background\"\n")
                 }
             }
         )
@@ -518,13 +522,72 @@ struct AutonomousAgentTests {
         for await ev in backend.events {
             if case .terminal(let t) = ev { terminal = t; break }
         }
-        #expect(terminal?.outcome == .success(finalText: "Opened switcher in Slack"))
-        // Must open/focus Slack BEFORE pressing cmd+k.
-        #expect(driver.actions.count >= 2)
-        if driver.actions.count >= 2 {
-            #expect(driver.actions[0] == "open:Slack")
-            #expect(driver.actions[1] == "key:cmd+k")
+        #expect(terminal?.outcome == .success(finalText: "Read Slack in the background"))
+        #expect(driver.actions.isEmpty)
+    }
+
+    @Test("An explicit background turn reads and writes only the addressed window element")
+    func backgroundScopedWrite() async throws {
+        let driver = AutoFakeGUIDriver()
+        driver.text = "unrelated foreground document"
+        let ax = MockWindowScopeDriver()
+        let a = UUID(), b = UUID()
+        let fieldA = UUID(), fieldB = UUID()
+        let launch = Date()
+        ax.windows = [
+            (a, NativeWindowIdentity(pid: 42, launchDate: launch, appName: "Fixture", title: "A")),
+            (b, NativeWindowIdentity(pid: 42, launchDate: launch, appName: "Fixture", title: "B"))
+        ]
+        ax.validTokens = [a, b]
+        ax.nodesByToken[a] = [
+            RawAXElementEntry(localHandle: fieldA, role: "AXTextField", label: "Draft", value: "", isSettable: true),
+            RawAXElementEntry(role: "AXTextField", label: "Password", value: nil, isSecure: true, isSettable: true)
+        ]
+        ax.nodesByToken[b] = [
+            RawAXElementEntry(localHandle: fieldB, role: "AXTextField", label: "Draft", value: "", isSettable: true)
+        ]
+        let scope = WindowScopeManager(driver: ax)
+        let executor = VerifiedActionExecutor(
+            scope: scope, approvalGate: ApprovalGate(), guiDriver: driver,
+            generationProvider: { 1 }, autoApproveSafeActionsProvider: { true }
+        )
+        let backend = FastGUIBackend(
+            executor: executor, guiDriver: driver, provider: dummyProvider, maxSteps: 4,
+            actionSettleOverride: { _ in 0 }, enableAppPreRouter: true, perceptionMode: .axFirstVisionOnDemand,
+            streamTransport: { req, onDelta in
+                let prompt = req.messages.last?.text ?? ""
+                #expect(!prompt.contains("unrelated foreground document"))
+                if prompt.contains("set_value: set") {
+                    await onDelta("done \"Draft updated\"\n")
+                } else if let range = prompt.range(of: #"writable_ref=el_[a-zA-Z0-9_-]+"#, options: .regularExpression) {
+                    let ref = prompt[range].dropFirst("writable_ref=".count)
+                    #expect(prompt.components(separatedBy: "writable_ref=").count == 2)
+                    await onDelta("set_value \"\(ref)\" \"Hello from the background\"\n")
+                } else if let range = prompt.range(of: #"win_[a-zA-Z0-9_-]+ \| Fixture \| A"#, options: .regularExpression),
+                          let ref = prompt[range].split(separator: " ").first {
+                    await onDelta("read_window \"\(ref)\"\n")
+                } else {
+                    await onDelta("windows\n")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto), secret: "",
+            workspaceURL: FileManager.default.temporaryDirectory
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "Replace the draft in window A in the background"))
+        for await event in backend.events {
+            if case .terminal(let terminal) = event {
+                #expect(terminal.outcome == .success(finalText: "Draft updated"))
+                break
+            }
         }
+        #expect(ax.setValueCalls.map(\.0) == [fieldA])
+        #expect(ax.setValueCalls.map(\.1) == ["Hello from the background"])
+        #expect(ax.focusCalls == 0)
+        #expect(driver.actions.isEmpty)
+        #expect(driver.captureCalls == 0)
     }
 
     @Test("LocalInstantCommandRouter delegates intentful EN/VI prompts to the autonomous agent")
@@ -773,5 +836,376 @@ struct AutonomousAgentTests {
         #expect(attempts.value[0].fast == true && attempts.value[0].disableThinking == true)
         #expect(attempts.value[1].fast == true && attempts.value[1].disableThinking == false)
         #expect(terminal?.outcome == .success(finalText: "Fallback succeeded"))
+    }
+
+    @Test("FastGUICommandParser strips <think> blocks and detects leaked DSML/XML tool markup")
+    func parserStripsThinkBlocksAndDetectsLeakedMarkup() {
+        var parser = FastGUICommandParser()
+        let raw = """
+        <think>
+        open "ShouldNotRun"
+        click 10 20
+        </think>
+        <think>inline note</think> say "Thinking done"
+        done "Ready"
+        """
+        let cmds = parser.consume(raw + "\n") + parser.flush().commands
+        #expect(cmds == [
+            .say("Thinking done"),
+            .done("Ready")
+        ])
+
+        #expect(FastGUICommandParser.containsLeakedToolMarkup(#"<｜DSML｜ calls><｜DSML｜ invoke name="open_url">"#))
+        #expect(FastGUICommandParser.containsLeakedToolMarkup(#"<|DSML| invoke>"#))
+        #expect(FastGUICommandParser.containsLeakedToolMarkup(#"<function_calls><invoke name="click">"#))
+        #expect(FastGUICommandParser.containsLeakedToolMarkup(#"<tool_call>{}</tool_call>"#))
+        #expect(FastGUICommandParser.containsLeakedToolMarkup(#"<rfl:parameter name="command">click 370 100 right</rfl:parameter>"#))
+        #expect(!FastGUICommandParser.containsLeakedToolMarkup(#"done "Bitcoin is $90k""#))
+        #expect(FastGUICommandParser.looksLikeMalformedCommand(#"press #8 "AXPick""#))
+        #expect(!FastGUICommandParser.looksLikeMalformedCommand("Đã hoàn tất kiểm tra."))
+        var p = FastGUICommandParser()
+        let axCmds = p.consume("press #8 \"AXPick\"\npress #9 \"AXDelete\"\n")
+        #expect(axCmds == [
+            .elementAction(id: 8, actionName: "AXPick"),
+            .elementAction(id: 9, actionName: "AXDelete")
+        ])
+    }
+
+    @Test("FastGUIBackend retries leaked DSML markup and empty fastTextModel responses on primary model")
+    func retriesLeakedMarkupAndEmptyFastResponse() async throws {
+        // 1. Leaked DSML markup triggers retry with primary model and format reminder.
+        let driver1 = AutoFakeGUIDriver()
+        driver1.text = String(repeating: "Readable Chrome search text for fast model routing. ", count: 4)
+        let exec1 = makeExecutor(driver: driver1)
+        let attempts1 = AutoLockedBox<[(model: String?, lastPrompt: String)]>([])
+        let backend1 = FastGUIBackend(
+            executor: exec1,
+            guiDriver: driver1,
+            provider: dummyProvider,
+            maxSteps: 3,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: false,
+            streamTransport: { req, onDelta in
+                attempts1.value.append((req.modelOverride, req.messages.last?.text ?? ""))
+                if attempts1.value.count == 1 {
+                    await onDelta(#"<｜DSML｜ calls><｜DSML｜ invoke name="open_url">https://example.com</｜DSML｜ invoke>"#)
+                } else {
+                    await onDelta("done \"Clean answer\"\n")
+                }
+            }
+        )
+        try await backend1.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend1.send(turn: AgentTurnRequest(generation: 1, prompt: "search btc"))
+        var term1: TerminalEvent?
+        for await ev in backend1.events {
+            if case .terminal(let t) = ev { term1 = t; break }
+        }
+        #expect(attempts1.value.count == 2)
+        #expect(attempts1.value[0].model == "claude-haiku-4-5")
+        #expect(attempts1.value[1].model == nil)
+        #expect(attempts1.value[1].lastPrompt.contains("raw XML/DSML tool markup"))
+        #expect(term1?.outcome == .success(finalText: "Clean answer"))
+
+        // 2. Empty fastTextModel response escalates to primary model; if still empty, avoids jargon.
+        let driver2 = AutoFakeGUIDriver()
+        driver2.text = String(repeating: "Readable window text for fast model routing. ", count: 4)
+        let exec2 = makeExecutor(driver: driver2)
+        let models2 = AutoLockedBox<[String?]>([])
+        let backend2 = FastGUIBackend(
+            executor: exec2,
+            guiDriver: driver2,
+            provider: dummyProvider,
+            maxSteps: 2,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: false,
+            streamTransport: { req, _ in
+                models2.value.append(req.modelOverride)
+            }
+        )
+        try await backend2.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend2.send(turn: AgentTurnRequest(generation: 1, prompt: "hi"))
+        var term2: TerminalEvent?
+        for await ev in backend2.events {
+            if case .terminal(let t) = ev { term2 = t; break }
+        }
+        #expect(models2.value == ["claude-haiku-4-5", nil])
+        if case .success(let text) = term2?.outcome {
+            #expect(text?.contains("Settings → Agents") == false)
+            #expect(text?.contains("Please try again") == true)
+        } else {
+            Issue.record("Expected non-jargon fallback text")
+        }
+    }
+
+    @Test("FastGUIBackend remembers browser for open_url and falls back to web URL for uninstalled web apps")
+    func browserMemoryAndWebFallback() async throws {
+        let driver = AutoFakeGUIDriver()
+        let executor = makeExecutor(driver: driver)
+        let step = AutoLockedBox(0)
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: driver,
+            provider: dummyProvider,
+            maxSteps: 4,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: false,
+            streamTransport: { _, onDelta in
+                step.value += 1
+                if step.value == 1 {
+                    await onDelta("open \"Safari\"\nopen_url \"https://example.com\"\nopen \"Notion\"\n")
+                } else {
+                    await onDelta("done \"Opened web apps\"\n")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "open safari and notion"))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        #expect(terminal?.outcome == .success(finalText: "Opened web apps"))
+        #expect(driver.actions.contains("open:Safari"))
+        #expect(driver.actions.contains("open_url:https://example.com|app=Safari"))
+        #expect(driver.actions.contains("open_url:https://www.notion.so|app=Safari"))
+    }
+
+    @Test("Explicit open with read-only clause opens non-running app in foreground instead of blocking")
+    func explicitOpenReadOnlyUsesForeground() async throws {
+        let driver = AutoFakeGUIDriver()
+        driver.frontApp = ("Finder", "com.apple.finder", "Desktop")
+        // System Settings is NOT in driver.runningPIDs.
+        let executor = makeExecutor(driver: driver)
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: driver,
+            provider: dummyProvider,
+            maxSteps: 3,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: true,
+            perceptionMode: .axOnly,
+            streamTransport: { _, onDelta in
+                await onDelta("done \"Opened settings\"\n")
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        ))
+        try await backend.send(turn: AgentTurnRequest(
+            generation: 1,
+            prompt: "Mở Cài đặt hệ thống, tìm mục Màn hình rồi cho biết độ phân giải. Chỉ đọc."
+        ))
+        var terminal: TerminalEvent?
+        for await ev in backend.events {
+            if case .terminal(let t) = ev { terminal = t; break }
+        }
+        #expect(driver.actions.contains("open:System Settings"))
+        #expect(terminal?.outcome == .success(finalText: "Opened settings"))
+    }
+
+    @Test("ask command emits needsInput and TurnCoordinator surfaces then clears needsUserInput")
+    func askSetsAndClearsNeedsUserInput() async throws {
+        let driver = AutoFakeGUIDriver()
+        let executor = makeExecutor(driver: driver)
+        let call = AutoLockedBox(0)
+        let backend = FastGUIBackend(
+            executor: executor,
+            guiDriver: driver,
+            provider: dummyProvider,
+            maxSteps: 3,
+            actionSettleOverride: { _ in 0 },
+            enableAppPreRouter: false,
+            streamTransport: { _, onDelta in
+                call.value += 1
+                if call.value == 1 {
+                    await onDelta("ask \"Bạn muốn gửi cho ai?\"\n")
+                } else {
+                    await onDelta("done \"Xong rồi.\"\n")
+                }
+            }
+        )
+        let coordinator = TurnCoordinator()
+        await coordinator.configureSession(
+            backend: backend,
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "",
+            workspaceURL: URL(fileURLWithPath: "/tmp")
+        )
+        _ = try await coordinator.send(prompt: "nhắn tin giúp tôi")
+        for _ in 0..<50 {
+            if await !coordinator.snapshot().isBusy { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let snap1 = await coordinator.snapshot()
+        #expect(snap1.needsUserInput == true)
+        #expect(snap1.statusText == "Needs your reply")
+        #expect(snap1.lastTerminal?.needsInput == true)
+
+        _ = try await coordinator.send(prompt: "Gửi cho An")
+        for _ in 0..<50 {
+            if await !coordinator.snapshot().isBusy { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let snap2 = await coordinator.snapshot()
+        #expect(snap2.needsUserInput == false)
+        #expect(snap2.statusText == "Completed.")
+        #expect(snap2.lastTerminal?.needsInput == false)
+    }
+
+    @Test("Bare delete/backspace keys require confirmation outside editable text inputs")
+    func bareDeleteKeyRequiresConfirmationOutsideTextInputs() {
+        let inList = IrreversibleActionClassifier.classify(
+            call: .pressKey(combo: "delete"),
+            appName: "Notes",
+            focusedRole: "AXOutline"
+        )
+        #expect(inList?.category == .delete)
+
+        let unknownFocus = IrreversibleActionClassifier.classify(
+            call: .pressKey(combo: "backspace"),
+            appName: "Notes",
+            focusedRole: nil
+        )
+        #expect(unknownFocus?.category == .delete)
+
+        let inEditor = IrreversibleActionClassifier.classify(
+            call: .pressKey(combo: "backspace"),
+            appName: "Notes",
+            focusedRole: "AXTextArea"
+        )
+        #expect(inEditor == nil)
+    }
+
+    @Test("Secondary AXDelete element action requires delete confirmation")
+    func secondaryAXDeleteActionRequiresConfirmation() {
+        let hit = IrreversibleActionClassifier.classify(
+            call: .press(elementRef: "el_table_3"),
+            elementRole: "AXRow",
+            elementLabel: "FJE2E-1234",
+            secondaryActionName: "AXDelete"
+        )
+        #expect(hit?.category == .delete)
+    }
+
+    @Test("Messaging Return key and paste-submit are context-aware")
+    func messagingReturnKeyAndPasteSubmitContextAware() {
+        let sendReturn = IrreversibleActionClassifier.classify(
+            call: .pressKey(combo: "return"),
+            appName: "Slack",
+            focusedRole: "AXTextArea",
+            focusedLabel: "Message"
+        )
+        #expect(sendReturn?.category == .send)
+
+        let searchReturn = IrreversibleActionClassifier.classify(
+            call: .pressKey(combo: "return"),
+            appName: "Slack",
+            focusedRole: "AXSearchField",
+            focusedLabel: "Search Slack"
+        )
+        #expect(searchReturn == nil)
+
+        let pasteSend = IrreversibleActionClassifier.classify(
+            call: .pasteText(text: "hi", submit: true),
+            elementLabel: "iMessage",
+            appName: "Messages"
+        )
+        #expect(pasteSend?.category == .send)
+    }
+
+    @Test("Duplicate-send guard blocks second identical submit in same turn")
+    func duplicateSendGuardBlocksSecondIdenticalSubmit() async {
+        let driver = AutoFakeGUIDriver()
+        driver.frontApp = ("Slack", "com.tinyspeck.slackmacgap", "#general")
+        let scope = WindowScopeManager(driver: MockWindowScopeDriver())
+        let gate = ApprovalGate(timeoutSeconds: 0.05)
+        let executor = VerifiedActionExecutor(
+            scope: scope,
+            approvalGate: gate,
+            guiDriver: driver,
+            generationProvider: { 1 },
+            autoApproveSafeActionsProvider: { true }
+        )
+        let first = await executor.executeTool(
+            name: "type_text",
+            arguments: ["text": "hello world", "submit": true]
+        )
+        #expect(first.isError == false)
+
+        let second = await executor.executeTool(
+            name: "type_text",
+            arguments: ["text": "hello world", "submit": true]
+        )
+        #expect(second.isError == true)
+        #expect((second.payload["error"] as? String) == "approval_denied")
+    }
+
+    @Test("Smart undo refocuses last mutated app before sending cmd+z")
+    func smartUndoRefocusesLastMutatedApp() async {
+        let driver = AutoFakeGUIDriver()
+        driver.frontApp = ("Notes", "com.apple.Notes", "Notes")
+        let executor = makeExecutor(driver: driver)
+        let typed = await executor.executeTool(name: "type_text", arguments: ["text": "abc", "submit": false])
+        #expect(typed.isError == false)
+        #expect(executor.lastMutatedApp == "Notes")
+
+        driver.frontApp = ("Safari", "com.apple.Safari", "Example")
+        let undo = await executor.executeSmartUndo()
+        #expect(undo.isError == false)
+        guard let openIdx = driver.actions.firstIndex(of: "open:Notes"),
+              let keyIdx = driver.actions.firstIndex(of: "key:cmd+z") else {
+            Issue.record("Expected open:Notes before key:cmd+z, got \(driver.actions)")
+            return
+        }
+        #expect(openIdx < keyIdx)
+    }
+
+    @Test("Retry-After parser handles delta seconds, clamping, HTTP-date, and invalid input")
+    func retryAfterParserHandlesDeltaSecondsAndHTTPDate() {
+        #expect(FastGUIBackend.parseRetryAfter("3") == 3.0)
+        #expect(FastGUIBackend.parseRetryAfter("120") == 5.0)
+        #expect(FastGUIBackend.parseRetryAfter("0") == 0.2)
+        #expect(FastGUIBackend.parseRetryAfter("invalid") == nil)
+
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 27
+        comps.hour = 8
+        comps.minute = 0
+        comps.second = 0
+        let now = comps.date!
+        #expect(FastGUIBackend.parseRetryAfter("Sun, 27 Dec 2026 08:00:02 GMT", now: now) == 2.0)
+        #expect(FastGUIBackend.parseRetryAfter("Sun, 27 Dec 2026 07:59:58 GMT", now: now) == nil)
+    }
+
+    @Test("LocalInstantCommandRouter matches undo-that phrases")
+    func localInstantCommandRouterMatchesUndoThatPhrases() {
+        for phrase in ["undo that", "take that back", "hoàn tác cái vừa rồi", "quay lại cái vừa rồi"] {
+            let match = LocalInstantCommandRouter.match(phrase)
+            #expect(match?.toolName == "press_key")
+            #expect(match?.arguments["combo"] == "cmd+z")
+        }
     }
 }
