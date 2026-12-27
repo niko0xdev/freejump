@@ -69,6 +69,7 @@ public actor WorkerSession {
     public private(set) var endedAt: Date? = nil
     public private(set) var lastStatus: String = "Queued"
     private var terminalRecorded = false
+    private var localTranscript: [TranscriptItem] = []
 
     public init(
         id: String,
@@ -104,6 +105,17 @@ public actor WorkerSession {
         lastStatus = status
     }
 
+    public func appendTranscriptItem(_ item: TranscriptItem, status: String? = nil, expectedParentGeneration: UInt64) {
+        guard expectedParentGeneration == parentGeneration else { return }
+        localTranscript.append(item)
+        if localTranscript.count > 40 {
+            localTranscript.removeFirst(localTranscript.count - 40)
+        }
+        if let status, !terminalRecorded {
+            lastStatus = status
+        }
+    }
+
     public func markTerminal(_ newState: WorkerLifecycleState, status: String) {
         guard !terminalRecorded, newState.isTerminal else { return }
         terminalRecorded = true
@@ -119,6 +131,7 @@ public actor WorkerSession {
 
     public func snapshot() async -> WorkerSnapshot {
         let coordSnap = await coordinator.snapshot()
+        let merged = coordSnap.transcript.isEmpty ? localTranscript : (coordSnap.transcript + localTranscript)
         return WorkerSnapshot(
             id: id,
             title: title,
@@ -129,7 +142,7 @@ public actor WorkerSession {
             lastStatus: lastStatus,
             colorIndex: colorIndex,
             parentGeneration: parentGeneration,
-            transcript: coordSnap.transcript
+            transcript: merged
         )
     }
 }

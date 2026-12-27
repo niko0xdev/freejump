@@ -24,6 +24,8 @@ final class VoiceController: ObservableObject {
     @Published private(set) var levels: [CGFloat] = Array(repeating: 0, count: 18)
     /// One short line under the composer (errors and hints).
     @Published private(set) var note: String?
+    /// Live partial transcript preview while speaking (lets users catch misheard input early).
+    @Published private(set) var partialTranscriptPreview: String = ""
     @Published var settings = VoiceSettings.load() {
         didSet {
             guard settings != oldValue else { return }
@@ -187,6 +189,7 @@ final class VoiceController: ObservableObject {
         earlyTask?.cancel()
         earlyTask = nil
         earlyBytes = nil
+        partialTranscriptPreview = ""
         triggeredByButton = false
         resetLevels()
         phase = .idle
@@ -245,6 +248,7 @@ final class VoiceController: ObservableObject {
         earlyTask?.cancel()
         earlyTask = nil
         earlyBytes = nil
+        partialTranscriptPreview = ""
         mode = .pushToTalk
         phase = .listening
         note = nil
@@ -336,8 +340,27 @@ final class VoiceController: ObservableObject {
                 earlyBytes = bytes
                 let transcriber = makeTranscriber()
                 let language = settings.language
-                earlyTask = Task.detached {
-                    try await transcriber.transcribe(pcm: Data(head), sampleRate: VoicePCM.sampleRate, language: language)
+                let wakePhrase = settings.wakePhrase
+                earlyTask = Task { [weak self] in
+                    let raw = try await transcriber.transcribe(pcm: Data(head), sampleRate: VoicePCM.sampleRate, language: language)
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        let cleaned = VoiceUtterance.cleanTranscript(raw)
+                        if !cleaned.isEmpty {
+                            self.partialTranscriptPreview = cleaned
+                            let busy = self.model?.busy == true
+                            let early = VoiceEarlyClassifier.evaluatePartial(
+                                cleaned,
+                                wakePhrase: wakePhrase,
+                                handsFree: false,
+                                agentBusy: busy
+                            )
+                            if early.isStopWord && busy {
+                                self.model?.stop()
+                            }
+                        }
+                    }
+                    return raw
                 }
             case .invalidate:
                 earlyTask?.cancel()
@@ -442,6 +465,7 @@ final class VoiceController: ObservableObject {
 
     private func handle(_ transcript: String, controlWords: Bool) {
         phase = .idle
+        partialTranscriptPreview = ""
         guard let model else { return }
         switch VoiceCommand.classify(transcript, controlWords: controlWords) {
         case .nothing:

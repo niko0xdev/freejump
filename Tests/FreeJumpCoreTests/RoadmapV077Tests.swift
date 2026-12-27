@@ -480,20 +480,21 @@ struct RoadmapIntegrationTests {
             maxSteps: 3,
             actionSettleOverride: { _ in 0 },
             enableAppPreRouter: false,
-            perceptionMode: .axOnly
-        ) { req, onDelta in
-            let text = req.messages.last?.text ?? ""
-            await recorder.record(text)
-            let count = await recorder.all().count
-            if count == 1 {
-                if let b = await backendBox.get() {
-                    _ = try? await b.steer(instruction: "Focus on urgent messages only")
+            perceptionMode: .axOnly,
+            streamTransport: { req, onDelta in
+                let text = req.messages.last?.text ?? ""
+                await recorder.record(text)
+                let count = await recorder.all().count
+                if count == 1 {
+                    if let b = await backendBox.get() {
+                        _ = try? await b.steer(instruction: "Focus on urgent messages only")
+                    }
+                    await onDelta("open \"Notes\"\n")
+                } else {
+                    await onDelta("done \"all set\"\n")
                 }
-                await onDelta("open \"Notes\"\n")
-            } else {
-                await onDelta("done \"all set\"\n")
             }
-        }
+        )
         await backendBox.set(backend)
 
         let session = AgentSessionConfig(

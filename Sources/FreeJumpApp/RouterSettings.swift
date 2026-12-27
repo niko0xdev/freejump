@@ -43,7 +43,7 @@ struct SettingsView: View {
     @AppStorage("io.github.niko0xdev.freejump.approval-expiry") private var approvalExpiry: Int = 30
     @AppStorage(AgentPresencePreferences.modeKey) private var presenceModeRaw: String = AgentPresenceMode.cursorAndHighlight.rawValue
     @AppStorage(AgentPresencePreferences.voiceOverKey) private var presenceVoiceOverEnabled: Bool = true
-    @AppStorage(ParallelPreferences.enabledKey) private var parallelEnabled: Bool = false
+    @AppStorage(ParallelPreferences.enabledKey) private var parallelEnabled: Bool = true
     @AppStorage(UserDefaultsActionSpeedPreferences.storageKey) private var actionSpeedRaw: String = ActionSpeed.fast.rawValue
     @AppStorage(UserDefaultsScreenPrivacyPreferences.storageKey) private var screenPrivacyRaw: String = ScreenPrivacyMode.sensitivePatterns.rawValue
     @State private var budgetMaxRequests: Int = UserDefaultsUsageBudgetPreferences.shared.config.maxModelRequests
@@ -57,7 +57,7 @@ struct SettingsView: View {
     @State private var newScheduleHour: Int = 8
     @State private var newScheduleMinute: Int = 30
     @AppStorage(ParallelPreferences.maxWorkersKey) private var parallelMaxWorkers: Int = 3
-    @AppStorage(ParallelPreferences.autoRunReadOnlyKey) private var parallelAutoRunReadOnly: Bool = false
+    @AppStorage(ParallelPreferences.autoRunReadOnlyKey) private var parallelAutoRunReadOnly: Bool = true
     @AppStorage(ParallelPreferences.minFreeMemoryMBKey) private var parallelMinFreeMemoryMB: Int = 1024
 
     @State private var openAtLogin: Bool = false
@@ -120,7 +120,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.7.23 · Apache-2.0")
+                Text("FreeJump 0.7.25 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)

@@ -243,7 +243,7 @@ final class ChatWindowModel: ObservableObject {
     @Published var pendingApproval: MacApprovalRequest?
     @Published var workers: [WorkerSnapshot] = []
     @Published var activeWorkerCount: Int = 0
-    private var runningPlanCount = 0
+    @Published private(set) var runningPlanCount: Int = 0
     private var stopRevision: UInt64 = 0
     @Published var pendingPlan: SubtaskPlan? = nil
     @Published var usage: TaskUsageSnapshot = .zero
@@ -319,6 +319,7 @@ final class ChatWindowModel: ObservableObject {
     let windowScope = WindowScopeManager()
     let approvalGate = ApprovalGate(timeoutSeconds: 30)
     let guiDriver = LiveMacGUIDriver()
+    let userInputTakeoverMonitor = UserInputTakeoverMonitor()
     let memoryStore = SharedMemoryStore.shared
     let memoryPreferences = UserDefaultsMemoryPreferences.shared
     let memoryWriteGuard: MemoryWriteGuard
@@ -407,14 +408,17 @@ final class ChatWindowModel: ObservableObject {
                 return UserDefaultsActionSpeedPreferences.shared.speed.leadDelayNanoseconds(isPointerTool: true)
             },
             resourceBroker: resourceBroker,
-            onPlanProposed: { [weak self] plan in
-                guard let self else { return }
+            onPlanRequested: { [weak self] plan in
+                guard let self else { return .failed("App deallocated.") }
                 let cfg = self.parallelPreferences.currentConfig()
-                guard cfg.isParallelEnabled else { return }
-                if !plan.requiresUserApproval(autoRunReadOnlyEnabled: cfg.autoRunReadOnlyPlans) {
-                    await MainActor.run { self.approvePlan(plan) }
+                guard cfg.isParallelEnabled else { return .disabled }
+                let mode = self.activePermissionMode.get()
+                if !plan.requiresUserApproval(autoRunReadOnlyEnabled: cfg.autoRunReadOnlyPlans, parentPermissionMode: mode) {
+                    let (_, synth) = await self.runParallelPlanAndSynthesize(plan)
+                    return .completed(synth)
                 } else {
                     await self.orchestrator.proposePlan(plan)
+                    return .awaitingApproval(planID: plan.planID, subtaskCount: plan.subtasks.count)
                 }
             },
             memoryStore: memoryStore,
@@ -460,9 +464,44 @@ final class ChatWindowModel: ObservableObject {
             await refreshAgents()
             await prewarmActiveAgentIfNeeded()
         }
+
+        // FreeFall parity ("You stay in charge"): Esc×2 stops everything; touching mouse/keyboard on the active display pauses.
+        userInputTakeoverMonitor.isAgentBusy = { [weak self] in
+            guard Thread.isMainThread else { return false }
+            return MainActor.assumeIsolated { [weak self] in
+                guard let self else { return false }
+                return self.busy || self.runningPlanCount > 0 || self.activeWorkerCount > 0
+            }
+        }
+        userInputTakeoverMonitor.agentDisplayContext = {
+            if let snap = AgentScreenManager.shared.activeSnapshot() {
+                return (displayID: snap.displayID, isolated: true)
+            }
+            return (displayID: CGMainDisplayID(), isolated: false)
+        }
+        userInputTakeoverMonitor.onDecision = { [weak self] decision in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch decision {
+                case .ignore:
+                    break
+                case .emergencyKillAll:
+                    self.emergencyStop()
+                    self.status = "Stopped (Esc × 2)"
+                case .pauseForUserTakeover(let reason):
+                    guard self.busy || self.runningPlanCount > 0 else { return }
+                    self.emergencyStop()
+                    self.status = "Paused — user takeover (\(reason))"
+                }
+            }
+        }
+        if AXIsProcessTrusted() {
+            _ = userInputTakeoverMonitor.start()
+        }
     }
 
     deinit {
+        userInputTakeoverMonitor.stop()
         if let axDistributedObserver {
             DistributedNotificationCenter.default().removeObserver(axDistributedObserver)
         }
@@ -961,7 +1000,7 @@ final class ChatWindowModel: ObservableObject {
             }
         }
         let snapshot = ReadinessSnapshot(
-            version: "0.7.23",
+            version: "0.7.25",
             activeBackend: useFastGUIEngine ? "fast-gui" : selectedAgentKind.rawValue,
             permissionMode: defaultPermissionMode.rawValue,
             summonShortcut: SummonShortcutPreferences.shared.shortcut.displayString,
@@ -1498,7 +1537,10 @@ final class ChatWindowModel: ObservableObject {
                         memoryBuilder: memoryContextBuilder,
                         discoveryHook: discoveryHook,
                         memoryPreferences: memoryPreferences,
-                        perceptionMode: fastGUIPerceptionMode
+                        perceptionMode: fastGUIPerceptionMode,
+                        parallelEnabledProvider: { [prefs = parallelPreferences] in
+                            prefs.currentConfig().isParallelEnabled
+                        }
                     )
                     fastGUIBackend = created
                     backend = created
@@ -1587,7 +1629,7 @@ final class ChatWindowModel: ObservableObject {
         }
     }
 
-    func approvePlan(_ plan: SubtaskPlan) {
+    func runParallelPlanAndSynthesize(_ plan: SubtaskPlan) async -> (ScheduleExecutionReport, SynthesisOutput) {
         let cfg = parallelPreferences.currentConfig()
         let promptContext = userPromptsInSession.last ?? ""
         let capturedProvider = fastGUIProvider ?? LocalProviderDiscovery.discover()
@@ -1599,132 +1641,60 @@ final class ChatWindowModel: ObservableObject {
         let capturedGate = approvalGate
         let capturedGUI = guiDriver
         let capturedSink = presenceSink
-        let capturedBroker = resourceBroker
+        let capturedScope = windowScope
         let capturedMemStore = memoryStore
         let capturedMemBuilder = memoryContextBuilder
-        let capturedScope = windowScope
         let capturedMemPrefs = memoryPreferences
-        let revision = stopRevision
         runningPlanCount += 1
+        defer { runningPlanCount = max(0, runningPlanCount - 1) }
+
+        guard let provider = capturedProvider else {
+            let emptyReport = ScheduleExecutionReport(planID: plan.planID, results: [], timelines: [], totalWallMs: 0, abortedEarly: true)
+            let synth = SynthesisOutput(text: "A model provider is unavailable for parallel execution.", usedFallback: true, citedWorkers: [], missingOrFailedWorkers: plan.subtasks.map(\.title))
+            return (emptyReport, synth)
+        }
+
+        let runnerConfig = ParallelWorkerRunnerConfig(
+            provider: provider,
+            profile: capturedProfile,
+            workspaceURL: capturedWorkspace,
+            perceptionMode: capturedPerception,
+            autoApproveSafeActions: capturedAutoApprove
+        )
+        return await ParallelWorkerRunner.executePlan(
+            plan,
+            userPrompt: promptContext,
+            config: cfg,
+            runnerConfig: runnerConfig,
+            orchestrator: capturedOrch,
+            parentScope: capturedScope,
+            approvalGate: capturedGate,
+            parentGUIDriver: capturedGUI,
+            presenceSink: capturedSink,
+            memoryStore: capturedMemStore,
+            memoryBuilder: capturedMemBuilder,
+            memoryPreferences: capturedMemPrefs
+        )
+    }
+
+    func approvePlan(_ plan: SubtaskPlan) {
+        let promptContext = userPromptsInSession.last ?? ""
+        let revision = stopRevision
         Task {
-            defer { runningPlanCount -= 1 }
             guard revision == stopRevision else { return }
-            let report = await capturedOrch.runPlan(plan, config: cfg, presenceSink: capturedSink) { spec, workerID, generation in
-                if let app = spec.assignedApps.first,
-                   let provider = capturedProvider {
-                    let workerScope: WindowScopeManager?
-                    let assignedRef: String?
-                    if let windowRef = spec.assignedWindowRef {
-                        workerScope = capturedScope.workerScope(windowRef: windowRef, app: app, workerID: workerID)
-                        assignedRef = windowRef
-                    } else {
-                        let discoveredScope = WindowScopeManager(allowedAppNames: [app], ownerWorkerID: workerID)
-                        let windows = discoveredScope.ensureAutoScopeIfEmpty()
-                        workerScope = discoveredScope
-                        assignedRef = windows.count == 1 ? windows.first?.windowRef : nil
-                    }
-                    guard let wScope = workerScope, let assignedRef,
-                          let target = try? wScope.resolveWindow(windowRef: assignedRef),
-                          let assigned = AssignedWindowTarget(windowRef: assignedRef, pid: target.identity.pid,
-                              appName: target.info.appName, bundleIdentifier: target.identity.bundleIdentifier,
-                              windowTitle: target.info.title) else {
-                        let message = spec.assignedWindowRef == nil
-                            ? "The assigned app does not have exactly one eligible window. List windows and assign a window reference."
-                            : "The explicitly assigned window is no longer available."
-                        return WorkerResult(workerID: workerID, subtaskID: spec.id, title: spec.title,
-                                            status: .failed, assignedApps: spec.assignedApps, summary: "", errorMessage: message)
-                    }
-                    let memBlock = await capturedMemBuilder.build(MemoryContextRequest(
-                        scopes: [.global, .app],
-                        appName: app,
-                        userPrompt: spec.instruction,
-                        backendID: .fastGUI,
-                        maxBytes: MemoryContextBuilder.defaultStepAppMaxBytes,
-                        includeBuiltInSkill: true
-                    ))?.text
-                    try Task.checkCancellation()
-                    let workerGUI = LiveMacGUIDriver(inputFence: capturedGUI.liveInputFence)
-                    let wExec = VerifiedActionExecutor(
-                        scope: wScope,
-                        approvalGate: capturedGate,
-                        guiDriver: workerGUI,
-                        generationProvider: { await capturedOrch.parentGeneration },
-                        autoApproveSafeActionsProvider: { capturedAutoApprove },
-                        presenceSink: capturedSink,
-                        backendProvider: { .fastGUI },
-                        workerID: workerID,
-                        workerName: spec.title,
-                        allowedResourceClasses: spec.allowedToolClasses,
-                        resourceBroker: capturedBroker,
-                        memoryStore: capturedMemStore,
-                        memoryPreferences: capturedMemPrefs
-                    )
-                    let backend = FastGUIBackend(
-                        executor: wExec,
-                        guiDriver: workerGUI,
-                        provider: provider,
-                        maxSteps: spec.maxSteps,
-                        presenceSink: capturedSink,
-                        memoryStore: capturedMemStore,
-                        memoryPreferences: capturedMemPrefs,
-                        enableAppPreRouter: false,
-                        perceptionMode: capturedPerception,
-                        assignedWindow: assigned,
-                        cachedMemoryBlock: memBlock,
-                        workerID: workerID
-                    )
-                    try await backend.start(session: AgentSessionConfig(
-                        sessionID: UUID(),
-                        generation: generation,
-                        executablePath: FastGUIBackend.sentinelExecutablePath,
-                        profile: capturedProfile,
-                        secret: "",
-                        workspaceURL: capturedWorkspace
-                    ))
-                    try Task.checkCancellation()
-                    try await backend.send(turn: AgentTurnRequest(turnID: UUID(), generation: generation, prompt: spec.instruction))
-                    var outText = ""
-                    var failedMsg: String? = nil
-                    for await ev in backend.events {
-                        if case .terminal(let t) = ev {
-                            switch t.outcome {
-                            case .success(let final):
-                                if t.needsInput {
-                                    failedMsg = final ?? "The assigned worker needs more information."
-                                } else {
-                                    outText = final ?? ""
-                                }
-                            case .failure(_, let msg): failedMsg = msg
-                            case .cancelled: failedMsg = "Cancelled"
-                            case .uncertain(let msg): failedMsg = msg
-                            }
-                            break
-                        }
-                    }
-                    if Task.isCancelled {
-                        await backend.cancelAndDrain()
-                        throw CancellationError()
-                    }
-                    return WorkerResult(
-                        workerID: workerID,
-                        subtaskID: spec.id,
-                        title: spec.title,
-                        status: failedMsg == nil ? .completed : .failed,
-                        assignedApps: spec.assignedApps,
-                        summary: outText,
-                        errorMessage: failedMsg
-                    )
-                }
-                return WorkerResult(workerID: workerID, subtaskID: spec.id, title: spec.title, status: .failed, assignedApps: spec.assignedApps, summary: "",
-                                    errorMessage: "A model provider or assigned application is unavailable.")
-            }
+            let (_, synth) = await runParallelPlanAndSynthesize(plan)
             guard revision == stopRevision else { return }
-            let synth = await SynthesisStep.synthesize(userPrompt: promptContext, results: report.results)
             let turnID = UUID()
+            await coordinator.appendSyntheticTurn(turnID: turnID, prompt: promptContext, response: synth.text, isError: false)
+            await fastGUIBackend?.appendExternalTurn(prompt: promptContext, outcome: synth.text)
             await MainActor.run { [weak self] in
                 guard let self, revision == self.stopRevision else { return }
-                self.transcript.append(TranscriptItem(turnID: turnID, kind: .assistant(text: synth.text, thinking: "", isIncomplete: !synth.missingOrFailedWorkers.isEmpty, receipt: nil)))
+                self.pendingRestoredHistory.append(contentsOf: [
+                    SavedHistoryPair(role: "user", text: "Previous request: \(promptContext)"),
+                    SavedHistoryPair(role: "assistant", text: "Result: \(synth.text)")
+                ])
                 self.status = Localizer.string("status.completed")
+                self.saveCurrentChatIfEnabled()
             }
         }
     }
@@ -1799,6 +1769,7 @@ final class ChatWindowModel: ObservableObject {
 
     func terminateAfterStopping() async {
         await coordinator.stop(clearTranscript: true)
+        userInputTakeoverMonitor.stop()
         mcpBridge?.stop()
         mcpBridge = nil
         NSApp.terminate(nil)
@@ -2097,9 +2068,17 @@ struct ChatWindow: View {
     private var runningPillView: some View {
         let running = model.latestRunningStatus
         let isWaiting = model.pendingApproval != nil || model.pendingPermission != nil
-        let statusText = model.activeWorkerCount > 1
-            ? Localizer.format("parallel.pill.agents_working", model.activeWorkerCount)
-            : running.text
+        let activeWorkerLabel: String? = {
+            if model.activeWorkerCount > 1 {
+                return Localizer.format("parallel.pill.agents_working", model.activeWorkerCount)
+            }
+            if model.activeWorkerCount == 1,
+               let active = model.workers.first(where: { !$0.state.isTerminal }) {
+                return "\(active.title) · \(active.lastStatus)"
+            }
+            return nil
+        }()
+        let statusText = activeWorkerLabel ?? running.text
         return HStack(spacing: 8) {
             // Left slot: Glide mascot replaces close button while running
             GlideMascotView(pose: isWaiting ? .waiting : .working, size: 22)
@@ -2109,30 +2088,36 @@ struct ChatWindow: View {
             // Center slot: Draggable live status line
             HStack(spacing: 4) {
                 Group {
-                    switch running.kind {
-                    case .tool:
-                        Text(running.text)
-                            .font(.system(size: 11, design: .monospaced))
+                    if let activeWorkerLabel {
+                        Text(activeWorkerLabel)
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(FJTheme.textPrimary)
-                    case .message:
-                        MarkdownText(
-                            markdown: running.text,
-                            fontSize: 12,
-                            inline: true,
-                            textColor: FJTheme.textPrimary
-                        )
-                    case .status:
-                        Text(statusText)
-                            .font(.system(size: 12))
-                            .foregroundStyle(FJTheme.textSecondary)
+                    } else {
+                        switch running.kind {
+                        case .tool:
+                            Text(running.text)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(FJTheme.textPrimary)
+                        case .message:
+                            MarkdownText(
+                                markdown: running.text,
+                                fontSize: 12,
+                                inline: true,
+                                textColor: FJTheme.textPrimary
+                            )
+                        case .status:
+                            Text(statusText)
+                                .font(.system(size: 12))
+                                .foregroundStyle(FJTheme.textSecondary)
+                        }
                     }
                 }
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .id(running.text)
+                .id(statusText)
                 .contentTransition(.opacity)
                 .transition(.opacity)
-                .animation(FJMotion.micro, value: running.text)
+                .animation(FJMotion.micro, value: statusText)
                 Spacer(minLength: 2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -2173,7 +2158,7 @@ struct ChatWindow: View {
 
     private var panelLayout: some View {
         let suggestions = SlashCommandParser.suggestions(for: model.draft, snippets: PromptSnippetStore.shared.snippets)
-        let isRunningState = model.busy || model.stopping || model.pendingApproval != nil || model.pendingPermission != nil
+        let isRunningState = model.busy || model.stopping || model.pendingApproval != nil || model.pendingPermission != nil || model.activeWorkerCount > 0 || model.runningPlanCount > 0
         return VStack(spacing: 6) {
             if model.isRecordingWorkflow || model.lockedAppTarget != nil || !model.attachments.isEmpty {
                 HStack(spacing: 5) {
@@ -2274,11 +2259,20 @@ struct ChatWindow: View {
                 panelPermissionCard(perm)
                     .frame(width: 380)
                     .transition(FJMotion.popIn)
+            } else if let plan = model.pendingPlan {
+                SubtaskPlanCard(
+                    plan: plan,
+                    windowLabel: model.windowScope.labelForSelectedWindow,
+                    onApprove: model.approvePlan,
+                    onReject: model.rejectPlan
+                )
+                .frame(width: 380)
+                .transition(FJMotion.popIn)
             } else if model.showMemoryFirstRunNotice {
                 memoryFirstRunNoticeCard(compact: true)
                     .frame(width: 360)
                     .transition(FJMotion.popIn)
-            } else if !model.busy && !model.stopping && !model.dismissedLastResult && !model.latestCompletedMarkdown.isEmpty {
+            } else if !model.busy && !model.stopping && model.activeWorkerCount == 0 && model.runningPlanCount == 0 && model.pendingPlan == nil && !model.dismissedLastResult && !model.latestCompletedMarkdown.isEmpty {
                 CompletedWhisperCard(
                     markdown: model.latestCompletedMarkdown,
                     needsInput: model.needsUserInput,

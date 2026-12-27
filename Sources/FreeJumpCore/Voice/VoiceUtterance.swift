@@ -245,3 +245,76 @@ public enum WakePhrase {
         return wake
     }
 }
+
+public struct VoiceEarlyDecision: Equatable, Sendable {
+    public let addressedToAgent: Bool
+    public let isStopWord: Bool
+    public let looksLikeActionRequest: Bool
+    public let cleanedText: String
+
+    public init(
+        addressedToAgent: Bool,
+        isStopWord: Bool,
+        looksLikeActionRequest: Bool,
+        cleanedText: String
+    ) {
+        self.addressedToAgent = addressedToAgent
+        self.isStopWord = isStopWord
+        self.looksLikeActionRequest = looksLikeActionRequest
+        self.cleanedText = cleanedText
+    }
+}
+
+/// Evaluates partial/early transcripts while the user is still speaking.
+/// Recognizes EN/VI stop words immediately and explicit file/site imperatives
+/// (e.g. "Open report.pdf", "Mở github.com" — FreeFall PR #3487 / Issue #3486).
+public enum VoiceEarlyClassifier {
+    private static let actionVerbs: [String] = [
+        "open ", "close ", "click ", "press ", "type ", "search ", "find ", "check ",
+        "read ", "send ", "save ", "run ", "start ", "switch ", "focus ", "scroll ",
+        "mo ", "dong ", "bam ", "nhan ", "go ", "tim ", "kiem tra ", "doc ", "gui ",
+        "luu ", "chay ", "chuyen ", "cuon ", "xem "
+    ]
+
+    private static let fileOrDomainRegex = try! NSRegularExpression(
+        pattern: #"(?i)\b[a-z0-9][a-z0-9_-]*\.(?:pdf|docx?|xlsx?|pptx?|txt|md|csv|png|jpe?g|zip|json|swift|py|js|ts|com|org|net|io|dev|ai|vn|app|co|gov|edu)\b"#
+    )
+
+    public static func evaluatePartial(
+        _ transcript: String,
+        wakePhrase: String = WakePhrase.defaultPhrase,
+        handsFree: Bool,
+        agentBusy: Bool
+    ) -> VoiceEarlyDecision {
+        let cleaned = VoiceUtterance.cleanTranscript(transcript)
+        guard !cleaned.isEmpty else {
+            return VoiceEarlyDecision(addressedToAgent: false, isStopWord: false, looksLikeActionRequest: false, cleanedText: "")
+        }
+
+        let stopWord = VoiceUtterance.isStop(cleaned)
+        let wakeRest = WakePhrase.strip(cleaned, phrase: wakePhrase)
+        let effective = wakeRest ?? cleaned
+        let normalized = VoiceUtterance.normalise(effective)
+
+        let nsRange = NSRange(effective.startIndex..<effective.endIndex, in: effective)
+        let namesFileOrSite = fileOrDomainRegex.firstMatch(in: effective, range: nsRange) != nil
+        let startsWithAction = actionVerbs.contains(where: { normalized.hasPrefix($0) })
+        let looksLikeAction = startsWithAction || namesFileOrSite
+
+        let addressed: Bool
+        if stopWord && agentBusy {
+            addressed = true
+        } else if handsFree {
+            addressed = (wakeRest != nil)
+        } else {
+            addressed = true
+        }
+
+        return VoiceEarlyDecision(
+            addressedToAgent: addressed,
+            isStopWord: stopWord,
+            looksLikeActionRequest: looksLikeAction,
+            cleanedText: effective
+        )
+    }
+}

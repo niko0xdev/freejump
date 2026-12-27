@@ -3,6 +3,25 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.25] - 2026-12-28
+
+### Added
+- **FreeFall Parity & Hardening — Real-Time Screen Stream, Takeover Safety, Mid-Loop Decider & Partial Voice**:
+  - **Native `ScreenStreamEngine` (`SCStream` 4 FPS) + `FrameGate` + `FrameRing`**: Continuous background screen stream on a dedicated serial queue (zero `@MainActor` blocking, idle auto-stop after 10s per PR `#1698`, bounded auto-restart per PR `#1847`), luma-grid change gate with blinking-caret suppression, inclusive small-crop `changedRect` (PR `#3388`), spinner detection, and cell-level `isPointStale` checks (PR `#2218` / Issues `#3212`, `#3496`).
+  - **`SmartSettleEvaluator`**: Combines `FrameRing` pixel changes with Accessibility table changes for Background mode (PR `#3409`), captures post-confirmation baseline (PR `#3490`), waits on spinners / `AXBusyIndicator`, enforces hard bounds, and triggers fresh-frame refresh on timeout.
+  - **`UserInputTakeoverMonitor` & `UserInputArbiter`**: Listen-only `CGEvent` tap ignoring `FreeJumpEventTag.userData` — **Esc × 2** within 0.65s triggers immediate emergency stop, while touching the mouse/keyboard on the active display pauses cleanly (and keeps main-display work uninterrupted when isolated on the virtual Agent Desktop).
+  - **FreeFall PR Hardening**: Fresh ephemeral `URLSession` on retries after sleep/network drop (PR `#3501`), multi-line `SSEEventAccumulator` JSON reassembly (PR `#3462`), auto-promotion of bare `type`/`paste` to `type #N`/`paste #N` after focusing a listed field (PR `#3477`), friendly `#N` highlighting in Guide mode instead of hard refusals (PR `#3506`), stale-click frontmost-app recovery (PR `#3427`), and expanded `SecretRedactor` credential names (`passwd`, `passphrase`, `passcode`, `pwd` per Issue `#3254`) without over-redacting normal `@` links (PR `#3484`).
+  - **Mid-Loop `OnDeviceFastDecider.evaluateMidLoop` & `VoiceEarlyClassifier`**: Fast `<1ms` mid-loop `pageLoading`/`sheetOpening`/`stepDone`/`riskScore` evaluation (optional macOS 26+ on-device refinement) plus live `partialTranscriptPreview` with early EN/VI stop-word detection and file/site imperative recognition (PR `#3487` / Issue `#3486`).
+
+## [0.7.24] - 2026-12-28
+
+### Added
+- **Full Parallel Multi-Agent Control (`ParallelWorkerRunner`, `FastGUIBackend`, `VerifiedActionExecutor`, `Orchestrator`, `FreeJumpApp`)**:
+  - **Enabled by Default**: `ParallelConfig.default`, `ParallelPreferences`, and Settings default to `isParallelEnabled = true`, `autoRunReadOnlyPlans = true`, and `maxWorkers = 3` (persisting explicit opt-outs safely).
+  - **Autonomous `delegate` Prompting & Non-Blocking Handoff**: `FastGUIBackend` injects parallel delegation instructions when parallel mode is enabled (for non-guide, non-worker sessions), defers `spawn_subtask` execution until the SSE stream ends cleanly (zero blocking), refuses recursive worker delegation, and preserves synthesized results in the single continuous session history for follow-up turns.
+  - **Full Worker Coverage**: `ParallelWorkerRunner` supports `.compute` workers (e.g. `web_search`, memory recall) alongside app-scoped `.backgroundRead`, `.backgroundWrite`, and `.foreground` workers, adds serialized auto-launch for missing apps (`ParallelAppLaunchSerializer`) without violating `ResourceBroker` foreground-before-window lock ordering, selects best-matching windows in multi-window apps, streams live tool calls & summaries into `Orchestrator`, and runs LLM-powered synthesis (12s timeout with deterministic fallback).
+  - **Mode-Aware Approval & Pill UX**: `SubtaskPlan.requiresUserApproval(autoRunReadOnlyEnabled:parentPermissionMode:)` auto-runs write/foreground plans when the parent session is in `.auto` mode while preserving approval cards in `.ask` mode; the floating pill tracks `activeWorkerCount` / `runningPlanCount`, displays live multi-agent progress, and renders `SubtaskPlanCard` in compact mode.
+
 ## [0.7.23] - 2026-12-28
 
 ### Changed

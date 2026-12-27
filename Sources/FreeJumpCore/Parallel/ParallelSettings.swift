@@ -7,16 +7,16 @@ public struct ParallelConfig: Equatable, Sendable {
     public var minFreeMemoryMB: Int
 
     public static let `default` = ParallelConfig(
-        isParallelEnabled: false,
+        isParallelEnabled: true,
         maxWorkers: 3,
-        autoRunReadOnlyPlans: false,
+        autoRunReadOnlyPlans: true,
         minFreeMemoryMB: 1024
     )
 
     public init(
-        isParallelEnabled: Bool = false,
+        isParallelEnabled: Bool = true,
         maxWorkers: Int = 3,
-        autoRunReadOnlyPlans: Bool = false,
+        autoRunReadOnlyPlans: Bool = true,
         minFreeMemoryMB: Int = 1024
     ) {
         self.isParallelEnabled = isParallelEnabled
@@ -42,7 +42,12 @@ public final class ParallelPreferences: @unchecked Sendable {
     }
 
     public var isParallelEnabled: Bool {
-        get { lock.withLock { defaults.bool(forKey: Self.enabledKey) } }
+        get {
+            lock.withLock {
+                guard defaults.object(forKey: Self.enabledKey) != nil else { return true }
+                return defaults.bool(forKey: Self.enabledKey)
+            }
+        }
         set { lock.withLock { defaults.set(newValue, forKey: Self.enabledKey) } }
     }
 
@@ -59,7 +64,12 @@ public final class ParallelPreferences: @unchecked Sendable {
     }
 
     public var autoRunReadOnlyPlans: Bool {
-        get { lock.withLock { defaults.bool(forKey: Self.autoRunReadOnlyKey) } }
+        get {
+            lock.withLock {
+                guard defaults.object(forKey: Self.autoRunReadOnlyKey) != nil else { return true }
+                return defaults.bool(forKey: Self.autoRunReadOnlyKey)
+            }
+        }
         set { lock.withLock { defaults.set(newValue, forKey: Self.autoRunReadOnlyKey) } }
     }
 
@@ -78,9 +88,9 @@ public final class ParallelPreferences: @unchecked Sendable {
     /// Snapshots all parallel settings so changes apply to the next plan, never mid-flight.
     public func currentConfig() -> ParallelConfig {
         lock.withLock {
-            let enabled = defaults.bool(forKey: Self.enabledKey)
+            let enabled = defaults.object(forKey: Self.enabledKey) != nil ? defaults.bool(forKey: Self.enabledKey) : true
             let workers = defaults.object(forKey: Self.maxWorkersKey) != nil ? defaults.integer(forKey: Self.maxWorkersKey) : 3
-            let autoRun = defaults.bool(forKey: Self.autoRunReadOnlyKey)
+            let autoRun = defaults.object(forKey: Self.autoRunReadOnlyKey) != nil ? defaults.bool(forKey: Self.autoRunReadOnlyKey) : true
             let minMem = defaults.object(forKey: Self.minFreeMemoryMBKey) != nil ? defaults.integer(forKey: Self.minFreeMemoryMBKey) : 1024
             return ParallelConfig(
                 isParallelEnabled: enabled,

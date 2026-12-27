@@ -1033,6 +1033,33 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             let outWidth = max(1, Int((logicalWidth * scale).rounded()))
             let outHeight = max(1, Int((logicalHeight * scale).rounded()))
 
+            // Reuse a fresh ScreenStreamEngine frame when capturing a full display without per-window PID filtering.
+            if windowPID == nil,
+               let targetDisplayID = Optional(agentScreen?.displayID ?? CGMainDisplayID()),
+               let fresh = ScreenStreamEngine.shared.latestFreshFrame(maxAgeSeconds: 0.45, matchingDisplayID: targetDisplayID),
+               let jpegData = fresh.jpegData,
+               Self.visibleSecureFieldRects(isTrusted: isAccessibilityTrusted).isEmpty,
+               Self.blockedAppWindowRects(onDisplayBounds: bounds).isEmpty {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+                    "fj-cap-\(UUID().uuidString.prefix(12).lowercased()).jpg"
+                )
+                let imagePath = url.path
+                if (try? jpegData.write(to: url, options: .atomic)) != nil {
+                    _ = chmod(imagePath, 0o600)
+                    return .success(ScreenCaptureResult(
+                        jpegBase64: jpegData.base64EncodedString(),
+                        width: fresh.width,
+                        height: fresh.height,
+                        screenWidth: logicalWidth,
+                        screenHeight: logicalHeight,
+                        frontmostApp: observedApp,
+                        frontmostTitle: observedTitle,
+                        imagePath: imagePath,
+                        mapping: fresh.mapping
+                    ))
+                }
+            }
+
             let config = SCStreamConfiguration()
             config.width = outWidth
             config.height = outHeight

@@ -122,6 +122,24 @@ public struct SubtaskPlan: Codable, Equatable, Sendable {
         if !isReadOnly { return true }
         return !autoRunReadOnlyEnabled
     }
+
+    /// Mode-aware approval check: read-only plans respect `autoRunReadOnlyEnabled`;
+    /// write/foreground plans auto-run only when the parent session is in `.auto` mode.
+    public func requiresUserApproval(
+        autoRunReadOnlyEnabled: Bool,
+        parentPermissionMode: PermissionMode
+    ) -> Bool {
+        if isReadOnly { return !autoRunReadOnlyEnabled }
+        if parentPermissionMode == .auto { return false }
+        return true
+    }
+}
+
+public enum ParallelPlanDispatchOutcome: Equatable, Sendable {
+    case completed(SynthesisOutput)
+    case awaitingApproval(planID: String, subtaskCount: Int)
+    case disabled
+    case failed(String)
 }
 
 public enum SubtaskPlanValidationError: String, Error, Equatable, Sendable {

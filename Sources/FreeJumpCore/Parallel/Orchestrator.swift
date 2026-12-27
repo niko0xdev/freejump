@@ -139,6 +139,30 @@ public actor Orchestrator {
         await notify()
     }
 
+    public func recordWorkerToolCall(workerID: String, toolCall: ToolCallEvent, expectedParentGeneration: UInt64) async {
+        guard expectedParentGeneration == parentGeneration,
+              let session = workersByID[workerID] else { return }
+        let label = toolCall.inputSummary.isEmpty ? toolCall.name : "\(toolCall.name): \(toolCall.inputSummary.prefix(60))"
+        await session.appendTranscriptItem(
+            TranscriptItem(turnID: UUID(), kind: .toolCall(toolCall)),
+            status: label,
+            expectedParentGeneration: expectedParentGeneration
+        )
+        await notify()
+    }
+
+    public func recordWorkerSummary(workerID: String, text: String, expectedParentGeneration: UInt64) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              expectedParentGeneration == parentGeneration,
+              let session = workersByID[workerID] else { return }
+        await session.appendTranscriptItem(
+            TranscriptItem(turnID: UUID(), kind: .assistant(text: String(trimmed.prefix(1200)), thinking: "", isIncomplete: false, receipt: nil)),
+            expectedParentGeneration: expectedParentGeneration
+        )
+        await notify()
+    }
+
     public func runPlan(
         _ plan: SubtaskPlan,
         config: ParallelConfig = .default,

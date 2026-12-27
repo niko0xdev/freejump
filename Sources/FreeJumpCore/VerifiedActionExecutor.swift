@@ -48,6 +48,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
     private let allowedResourceClasses: Set<ToolResourceClass>?
     private let resourceBroker: ResourceBroker?
     private let onPlanProposed: (@Sendable (SubtaskPlan) async -> Void)?
+    private let onPlanRequested: (@Sendable (SubtaskPlan) async -> ParallelPlanDispatchOutcome)?
     private let memoryStore: SharedMemoryStore?
     private let memoryGuard: MemoryWriteGuard?
     private let memoryBuilder: MemoryContextBuilder?
@@ -173,6 +174,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         allowedResourceClasses: Set<ToolResourceClass>? = nil,
         resourceBroker: ResourceBroker? = nil,
         onPlanProposed: (@Sendable (SubtaskPlan) async -> Void)? = nil,
+        onPlanRequested: (@Sendable (SubtaskPlan) async -> ParallelPlanDispatchOutcome)? = nil,
         memoryStore: SharedMemoryStore? = nil,
         memoryGuard: MemoryWriteGuard? = nil,
         memoryBuilder: MemoryContextBuilder? = nil,
@@ -201,6 +203,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         self.allowedResourceClasses = allowedResourceClasses
         self.resourceBroker = resourceBroker
         self.onPlanProposed = onPlanProposed
+        self.onPlanRequested = onPlanRequested
         self.memoryStore = memoryStore
         self.memoryPreferences = memoryPreferences
         self.apiTierDriver = apiTierDriver
@@ -454,6 +457,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
     }
 
     var allowsForegroundTools: Bool { allowedResourceClasses?.contains(.foreground) != false }
+    var allowsBackgroundReadTools: Bool { allowedResourceClasses?.contains(.backgroundRead) != false }
 
     func restrictToAssignedWindow(_ windowRef: String) -> Bool {
         scope.restrictToAssignedWindow(windowRef)
@@ -2001,7 +2005,8 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 toolKind: MacToolName.spawnSubtask.rawValue
             )
             do {
-                let plan = try SubtaskPlanValidator.parseAndValidate(json: planJSON)
+                let currentMode = permissionModeProvider?() ?? .ask
+                let plan = try SubtaskPlanValidator.parseAndValidate(json: planJSON, parentPermissionMode: currentMode)
                 for subtask in plan.subtasks {
                     if let ref = subtask.assignedWindowRef {
                         guard let app = subtask.assignedApps.first, scope.isValidAssignment(windowRef: ref, app: app) else {
@@ -2012,6 +2017,66 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 guard await generationProvider() == startGen, inputStillAllowed else {
                     return (true, ["status": "refused", "error": "stale_generation",
                                    "message": "Session changed or stopped before proposing the plan."])
+                }
+                if let onPlanRequested {
+                    let outcome = await onPlanRequested(plan)
+                    switch outcome {
+                    case .completed(let synth):
+                        await emitPresence(
+                            generation: startGen,
+                            phase: .done,
+                            label: "Completed \(plan.subtasks.count) subtasks",
+                            toolKind: MacToolName.spawnSubtask.rawValue
+                        )
+                        return (false, [
+                            "status": "completed",
+                            "plan_id": plan.planID,
+                            "subtask_count": plan.subtasks.count,
+                            "is_read_only": plan.isReadOnly,
+                            "summary": synth.text,
+                            "cited_workers": synth.citedWorkers,
+                            "missing_workers": synth.missingOrFailedWorkers,
+                            "message": "Completed \(plan.subtasks.count) parallel subtask(s)."
+                        ])
+                    case .awaitingApproval(let planID, let count):
+                        await emitPresence(
+                            generation: startGen,
+                            phase: .done,
+                            label: "Awaiting plan approval",
+                            toolKind: MacToolName.spawnSubtask.rawValue
+                        )
+                        return (false, [
+                            "status": "awaiting_approval",
+                            "plan_id": planID,
+                            "subtask_count": count,
+                            "is_read_only": plan.isReadOnly,
+                            "message": "Proposed parallel plan with \(count) subtask(s); awaiting user approval."
+                        ])
+                    case .disabled:
+                        await emitPresence(
+                            generation: startGen,
+                            phase: .done,
+                            label: "Parallel disabled",
+                            toolKind: MacToolName.spawnSubtask.rawValue
+                        )
+                        return (true, [
+                            "status": "disabled",
+                            "error": "parallel_disabled",
+                            "message": "Parallel execution is disabled in Settings; complete the steps sequentially instead."
+                        ])
+                    case .failed(let msg):
+                        await emitPresence(
+                            generation: startGen,
+                            phase: .failed,
+                            label: "Parallel failed",
+                            toolKind: MacToolName.spawnSubtask.rawValue
+                        )
+                        return (true, [
+                            "status": "failed",
+                            "error": "parallel_failed",
+                            "message": msg
+                        ])
+                    }
                 }
                 if let onPlanProposed {
                     await onPlanProposed(plan)

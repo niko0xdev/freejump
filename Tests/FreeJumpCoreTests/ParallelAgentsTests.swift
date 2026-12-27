@@ -617,13 +617,18 @@ struct SharedMemoryConcurrencyAndPresenceTests {
         #expect(tracker.visibleHighlights().count == 3)
         #expect(tracker.pointerEvent()?.workerID == "w2")
 
-        // ParallelPreferences defaults OFF and persists safely
+        // ParallelPreferences defaults ON and persists explicit opt-out safely
         let dName = "fj.parallel.test.\(UUID().uuidString)"
         let defs = UserDefaults(suiteName: dName)!
         defs.removePersistentDomain(forName: dName)
         let pPrefs = ParallelPreferences(defaults: defs)
-        #expect(pPrefs.currentConfig().isParallelEnabled == false)
+        #expect(pPrefs.currentConfig().isParallelEnabled == true)
+        #expect(pPrefs.currentConfig().autoRunReadOnlyPlans == true)
         #expect(pPrefs.currentConfig().maxWorkers == 3)
+        pPrefs.isParallelEnabled = false
+        pPrefs.autoRunReadOnlyPlans = false
+        #expect(pPrefs.currentConfig().isParallelEnabled == false)
+        #expect(pPrefs.currentConfig().autoRunReadOnlyPlans == false)
         pPrefs.maxWorkers = 99
         #expect(pPrefs.maxWorkers == 4)
     }

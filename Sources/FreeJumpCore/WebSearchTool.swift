@@ -386,7 +386,7 @@ public actor LiveWebSearchDriver: WebSearchDriver {
         }
         var req = URLRequest(url: url)
         req.assumesHTTP3Capable = false
-        req.setValue("FreeJump/0.7.23", forHTTPHeaderField: "User-Agent")
+        req.setValue("FreeJump/0.7.25", forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             return []
@@ -416,7 +416,7 @@ public actor LiveWebSearchDriver: WebSearchDriver {
         }
         var req = URLRequest(url: url)
         req.assumesHTTP3Capable = false
-        req.setValue("FreeJump/0.7.23", forHTTPHeaderField: "User-Agent")
+        req.setValue("FreeJump/0.7.25", forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse, http.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

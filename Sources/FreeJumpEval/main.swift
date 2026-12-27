@@ -584,7 +584,7 @@ func main() async {
     let taskResults = results.filter { $0.suite == "task" }
     let injResults = results.filter { $0.suite == "injection" }
     let report = EvalReport(
-        version: "0.7.23",
+        version: "0.7.25",
         macOS: ProcessInfo.processInfo.operatingSystemVersionString,
         architecture: {
             #if arch(arm64)

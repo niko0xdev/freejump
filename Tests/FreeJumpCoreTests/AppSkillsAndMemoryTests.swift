@@ -451,7 +451,7 @@ struct AppSkillsAndMemoryTests {
             if case .terminal(let t) = ev { terminal = t; break }
         }
         #expect(driver.captureCalls == 0)
-        #expect(box.seenSystemPrompts.first == FastGUIBackend.axOnlySystemPrompt)
+        #expect(box.seenSystemPrompts.first?.hasPrefix(FastGUIBackend.axOnlySystemPrompt) == true)
         #expect(box.seenSystemPrompts.first?.contains("drag X1 Y1") == false)
         #expect(box.seenSystemPrompts.first?.contains("inspect X Y W H") == false)
         #expect(box.seenModelOverrides == ["claude-free", "claude-free"])
