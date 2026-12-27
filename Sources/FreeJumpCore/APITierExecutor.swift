@@ -286,7 +286,7 @@ public actor LiveAPITierDriver: APITierDriver {
             "params": [
                 "protocolVersion": "2024-11-05",
                 "capabilities": [String: Any](),
-                "clientInfo": ["name": "freejump", "version": "0.7.19"]
+                "clientInfo": ["name": "freejump", "version": "0.7.20"]
             ]
         ]
         let initializedMsg: [String: Any] = [

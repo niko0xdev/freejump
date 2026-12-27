@@ -27,11 +27,14 @@ struct ActionSpeedTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let prefs = UserDefaultsActionSpeedPreferences(defaults: defaults)
-        #expect(prefs.speed == .balanced)
-        prefs.speed = .fast
         #expect(prefs.speed == .fast)
-        let reloaded = UserDefaultsActionSpeedPreferences(defaults: defaults)
-        #expect(reloaded.speed == .fast)
+        prefs.speed = .balanced
+        #expect(prefs.speed == .balanced)
+        let reloadedBalanced = UserDefaultsActionSpeedPreferences(defaults: defaults)
+        #expect(reloadedBalanced.speed == .balanced)
+        prefs.speed = .deliberate
+        let reloadedDeliberate = UserDefaultsActionSpeedPreferences(defaults: defaults)
+        #expect(reloadedDeliberate.speed == .deliberate)
     }
 }
 

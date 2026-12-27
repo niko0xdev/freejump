@@ -3,6 +3,12 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.20] - 2026-12-27
+
+### Changed
+- **Default Action Speed = `Fast` (`ActionSpeed`, `RouterSettings`)**: Unset installs now default to `.fast` (`0.55×` settle delays, `0.095 s` cursor glide). `ActionSpeed.balanced` keeps its exact `1.0×` / `0.18 s` multipliers unchanged.
+- **Multi-action turn batching (`FastGUIBackend`)**: Expanded `systemPrompt` and `axOnlySystemPrompt` batching from `6` to up to `12` confident commands per turn on stable screens (e.g., Calculator key sequences, multi-field forms, parallel window reads) to cut multi-step LLM round-trips.
+
 ## [0.7.19] - 2026-12-27
 
 Bug fixes uncovered by the 100-case non-intrusive full E2E test suite.

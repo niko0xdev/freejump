@@ -44,7 +44,7 @@ struct SettingsView: View {
     @AppStorage(AgentPresencePreferences.modeKey) private var presenceModeRaw: String = AgentPresenceMode.cursorAndHighlight.rawValue
     @AppStorage(AgentPresencePreferences.voiceOverKey) private var presenceVoiceOverEnabled: Bool = true
     @AppStorage(ParallelPreferences.enabledKey) private var parallelEnabled: Bool = false
-    @AppStorage(UserDefaultsActionSpeedPreferences.storageKey) private var actionSpeedRaw: String = ActionSpeed.balanced.rawValue
+    @AppStorage(UserDefaultsActionSpeedPreferences.storageKey) private var actionSpeedRaw: String = ActionSpeed.fast.rawValue
     @AppStorage(UserDefaultsScreenPrivacyPreferences.storageKey) private var screenPrivacyRaw: String = ScreenPrivacyMode.sensitivePatterns.rawValue
     @State private var budgetMaxRequests: Int = UserDefaultsUsageBudgetPreferences.shared.config.maxModelRequests
     @State private var budgetMaxSteps: Int = UserDefaultsUsageBudgetPreferences.shared.config.maxSteps
@@ -120,7 +120,7 @@ struct SettingsView: View {
                 }
 
                 Spacer()
-                Text("FreeJump 0.7.19 · Apache-2.0")
+                Text("FreeJump 0.7.20 · Apache-2.0")
                     .font(.system(size: 10.5))
                     .foregroundStyle(FJTheme.textTertiary)
                     .padding(.horizontal, 10)
@@ -861,7 +861,7 @@ struct SettingsView: View {
                     }
                     Spacer()
                     Picker("", selection: Binding(
-                        get: { ActionSpeed(rawValue: actionSpeedRaw) ?? .balanced },
+                        get: { ActionSpeed(rawValue: actionSpeedRaw) ?? .fast },
                         set: { newSpeed in
                             actionSpeedRaw = newSpeed.rawValue
                             UserDefaultsActionSpeedPreferences.shared.speed = newSpeed

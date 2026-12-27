@@ -69,7 +69,7 @@ public final class UserDefaultsActionSpeedPreferences: ActionSpeedPreferences, @
             defer { lock.unlock() }
             guard let raw = defaults.string(forKey: Self.storageKey),
                   let parsed = ActionSpeed(rawValue: raw) else {
-                return .balanced
+                return .fast
             }
             return parsed
         }

@@ -389,7 +389,7 @@ public actor FastGUIBackend: AgentBackend {
     - Prefer fast structured tools when applicable (web_search, open_url, applescript, safari_read, browser_read, recall, windows/read_window) and element commands (#N) over blind pixel clicks.
     - Prefer web_search "query" for live web facts, prices, weather, or news instead of opening a browser.
     - Controls marked (in open menu), (in open popover), (in open sheet), or (in open dialog) are on top and listed first — prefer them over controls behind them.
-    - Emit up to 6 confident commands per turn, and stop after actions that change the screen (open, open_url, focus_window, submit, dialog) so you can observe the new state.
+    - Batch aggressively for speed: emit up to 12 confident commands in a SINGLE turn whenever controls stay on the same stable screen (e.g. clicking multiple Calculator digits/operators + "=", filling multiple form fields, or reading multiple windows/refs together). Only end the turn early after actions that open a new window/page/dialog (open, open_url, focus_window, submit) so you observe the new state.
     - If a step fails, nothing changes, a popup blocks you, or a page is still loading: adapt immediately! Try wait, press escape, a keyboard shortcut, scrolling, windows/read_window, open_url, another element, or look to inspect the screen. Do not give up after a single attempt.
     - Never finish with done "..." until you have verified the requested data or action result on screen/output.
     - For plain factual, math, translation, or coding questions that do NOT ask to open or interact with an app, answer immediately with: done "your answer".
@@ -473,7 +473,7 @@ public actor FastGUIBackend: AgentBackend {
     - Prefer fast structured tools when applicable (web_search, open_url, applescript, safari_read, browser_read, recall, windows/read_window) and element commands (#N).
     - Prefer web_search "query" for live web facts, prices, weather, or news instead of opening a browser.
     - Controls marked (in open menu), (in open popover), (in open sheet), or (in open dialog) are on top and listed first — prefer them over controls behind them.
-    - Emit up to 6 confident commands per turn, and stop after actions that change the screen (open, open_url, focus_window, submit, dialog) so you can observe the new state.
+    - Batch aggressively for speed: emit up to 12 confident commands in a SINGLE turn whenever controls stay on the same stable screen (e.g. clicking multiple Calculator digits/operators + "=", filling multiple form fields, or reading multiple windows/refs together). Only end the turn early after actions that open a new window/page/dialog (open, open_url, focus_window, submit) so you observe the new state.
     - If a step fails, nothing changes, a popup blocks you, or a page is still loading: adapt immediately! Try wait, press escape, a keyboard shortcut, scrolling, windows/read_window, open_url, or another element. Do not give up after a single attempt.
     - Never finish with done "..." until you have verified the requested data or action result.
     - For plain factual, math, translation, or coding questions that do NOT ask to open or interact with an app, answer immediately with: done "your answer".
@@ -2792,7 +2792,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.19", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.20", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:
