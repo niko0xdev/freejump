@@ -7,6 +7,8 @@ import SwiftUI
 final class MemorySettingsViewModel: ObservableObject {
     @Published var isMemoryEnabled: Bool
     @Published var isDiscoveryHookEnabled: Bool
+    @Published var isAutoLearningEnabled: Bool
+    @Published var requireSkillApproval: Bool
     @Published var backendEnabled: [MemoryBackendID: Bool]
     @Published var searchQuery: String = ""
     @Published var globalEntries: [MemoryEntry] = []
@@ -14,6 +16,10 @@ final class MemorySettingsViewModel: ObservableObject {
     @Published var pendingEntries: [MemoryEntry] = []
     @Published var appSeenOnly: [AppSeenRecord] = []
     @Published var frequentWorkspaceApps: [AppSeenRecord] = []
+    @Published var routineApps: [AppRoutineStat] = []
+    @Published var appTransitions: [AppTransitionStat] = []
+    @Published var proceduralSkills: [ProceduralSkill] = []
+    @Published var recentEpisodes: [SessionEpisode] = []
     @Published var corruptionWarning: String?
     @Published var statusMessage: String?
     @Published var statusIsError: Bool = false
@@ -28,6 +34,7 @@ final class MemorySettingsViewModel: ObservableObject {
     @Published var skillPacks: [AppSkillPack] = []
 
     let store: SharedMemoryStore
+    let skillStore: ProceduralSkillStore
     let preferences: UserDefaultsMemoryPreferences
     let writeGuard: MemoryWriteGuard
 
@@ -36,10 +43,13 @@ final class MemorySettingsViewModel: ObservableObject {
         preferences: UserDefaultsMemoryPreferences = .shared
     ) {
         self.store = store
+        self.skillStore = ProceduralSkillStore.storeForMemoryStore(store)
         self.preferences = preferences
         self.writeGuard = MemoryWriteGuard(store: store, preferences: preferences)
         self.isMemoryEnabled = preferences.isMemoryEnabled
         self.isDiscoveryHookEnabled = preferences.isDiscoveryHookEnabled
+        self.isAutoLearningEnabled = preferences.isAutoLearningEnabled
+        self.requireSkillApproval = preferences.requireSkillApproval
         var map: [MemoryBackendID: Bool] = [:]
         for b in MemoryBackendID.allCases {
             map[b] = preferences.isBackendEnabled(b)
@@ -56,6 +66,16 @@ final class MemorySettingsViewModel: ObservableObject {
     func setDiscoveryHookEnabled(_ enabled: Bool) {
         isDiscoveryHookEnabled = enabled
         preferences.isDiscoveryHookEnabled = enabled
+    }
+
+    func setAutoLearningEnabled(_ enabled: Bool) {
+        isAutoLearningEnabled = enabled
+        preferences.isAutoLearningEnabled = enabled
+    }
+
+    func setRequireSkillApproval(_ enabled: Bool) {
+        requireSkillApproval = enabled
+        preferences.requireSkillApproval = enabled
     }
 
     func setBackendEnabled(_ backend: MemoryBackendID, enabled: Bool) {
@@ -79,6 +99,11 @@ final class MemorySettingsViewModel: ObservableObject {
             let pending = try await store.listEntries(status: .pending, includeDeleted: false)
             let seen = try await store.listAppSeen()
             let frequent = (try? await store.topFrequentApps(limit: 8, minSeenCount: 2)) ?? []
+            let bucket = TimeOfDayBucket.from(date: Date())
+            let routines = (try? await store.topAppsForTimeBucket(bucket, limit: 6, minCount: 2)) ?? []
+            let transitions = (try? await store.topAppTransitions(limit: 6, minCount: 2)) ?? []
+            let procSkills = await skillStore.listSkills()
+            let episodes = (try? await store.listRecentEpisodes(limit: 12)) ?? []
             let seenByKey = Dictionary(uniqueKeysWithValues: seen.map { ($0.appKey, $0) })
 
             let globals = activeEntries.filter { $0.scope == .global && $0.kind != .customInstruction }
@@ -104,6 +129,10 @@ final class MemorySettingsViewModel: ObservableObject {
             self.pendingEntries = pending
             self.appSeenOnly = unseenApps
             self.frequentWorkspaceApps = frequent
+            self.routineApps = routines
+            self.appTransitions = transitions
+            self.proceduralSkills = procSkills
+            self.recentEpisodes = episodes
         } catch {
             self.statusMessage = error.localizedDescription
             self.statusIsError = true
@@ -259,9 +288,69 @@ final class MemorySettingsViewModel: ObservableObject {
         }
     }
 
+    func approveProceduralSkill(_ skill: ProceduralSkill) {
+        Task {
+            _ = try? await skillStore.approvePendingSkill(id: skill.id)
+            await refresh()
+        }
+    }
+
+    func rejectProceduralSkill(_ skill: ProceduralSkill) {
+        Task {
+            try? await skillStore.rejectPendingSkill(id: skill.id)
+            await refresh()
+        }
+    }
+
+    func toggleProceduralSkillStatus(_ skill: ProceduralSkill) {
+        Task {
+            let next: ProceduralSkillStatus = (skill.status == .active) ? .disabled : .active
+            _ = try? await skillStore.setStatus(id: skill.id, status: next)
+            await refresh()
+        }
+    }
+
+    func saveEditedProceduralSkill(id: String, markdown: String) async -> String? {
+        guard let parsed = ProceduralSkill.parse(markdown: markdown, fallbackID: id) else {
+            return "Invalid SKILL.md format (requires YAML frontmatter + body)."
+        }
+        do {
+            _ = try await skillStore.saveSkill(parsed)
+            await refresh()
+            return nil
+        } catch let err as ProceduralSkillValidationError {
+            return "Rejected: \(err)"
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func deleteProceduralSkill(_ skill: ProceduralSkill) {
+        Task {
+            try? await skillStore.deleteSkill(id: skill.id)
+            await refresh()
+        }
+    }
+
+    func openProceduralSkillsFolder() {
+        Task {
+            try? await skillStore.ensureDirectories()
+            let url = await skillStore.directoryURL
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func deleteEpisode(_ episode: SessionEpisode) {
+        Task {
+            try? await store.deleteEpisode(id: episode.id)
+            await refresh()
+        }
+    }
+
     func forgetEverything() {
         Task {
             try? await store.forgetEverything()
+            try? await skillStore.forgetAll()
             statusMessage = Localizer.string("memory.status.forgot_all")
             statusIsError = false
             await refresh()
@@ -337,6 +426,9 @@ struct MemorySettingsPane: View {
     @State private var editingEntry: MemoryEntry?
     @State private var editDraft = ""
     @State private var editError: String?
+    @State private var editingSkill: ProceduralSkill?
+    @State private var skillMarkdownDraft = ""
+    @State private var skillEditError: String?
 
     init(store: SharedMemoryStore = .shared, preferences: UserDefaultsMemoryPreferences = .shared) {
         _vm = StateObject(wrappedValue: MemorySettingsViewModel(store: store, preferences: preferences))
@@ -394,6 +486,20 @@ struct MemorySettingsPane: View {
                 .font(.system(size: 12.5))
                 .disabled(!vm.isMemoryEnabled)
                 .accessibilityLabel(Localizer.string("memory.discovery_toggle"))
+
+                Toggle("Auto-learn behavior, corrections & procedural skills", isOn: Binding(
+                    get: { vm.isAutoLearningEnabled },
+                    set: { vm.setAutoLearningEnabled($0) }
+                ))
+                .font(.system(size: 12.5))
+                .disabled(!vm.isMemoryEnabled)
+
+                Toggle("Review newly learned skills before activating", isOn: Binding(
+                    get: { vm.requireSkillApproval },
+                    set: { vm.setRequireSkillApproval($0) }
+                ))
+                .font(.system(size: 12))
+                .disabled(!vm.isMemoryEnabled || !vm.isAutoLearningEnabled)
 
                 Text(Localizer.string("memory.backends_title"))
                     .font(.system(size: 11.5, weight: .semibold))
@@ -549,6 +655,131 @@ struct MemorySettingsPane: View {
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            if !vm.routineApps.isEmpty || !vm.appTransitions.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Learned Routine Profile (\(TimeOfDayBucket.from(date: Date()).displayName))")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                    if !vm.routineApps.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(vm.routineApps) { stat in
+                                    Text("\(stat.appName) ×\(stat.count)")
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(FJTheme.textPrimary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(FJTheme.bgBody.opacity(0.8), in: Capsule())
+                                }
+                            }
+                        }
+                    }
+                    if !vm.appTransitions.isEmpty {
+                        Text("Common flows: " + vm.appTransitions.map { "\($0.fromAppName) → \($0.toAppName) (×\($0.count))" }.joined(separator: " · "))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(FJTheme.textSecondary)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Learned Procedural Skills (Markdown)")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                    Spacer()
+                    Button("Open Folder") {
+                        vm.openProceduralSkillsFolder()
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                }
+                if vm.proceduralSkills.isEmpty {
+                    Text("No distilled skills yet. Complete multi-step workflows and FreeJump will turn them into editable .md skills.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(FJTheme.textTertiary)
+                } else {
+                    ForEach(vm.proceduralSkills) { skill in
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(skill.name)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(FJTheme.textPrimary)
+                                    FJStatusBadge(
+                                        text: skill.status == .pending ? "Pending" : (skill.source == .refined ? "Refined v\(skill.version)" : skill.source.rawValue.capitalized),
+                                        tone: skill.status == .pending ? .warning : (skill.status == .active ? .success : .neutral)
+                                    )
+                                }
+                                Text("\(skill.description) · uses \(skill.useCount) (\(skill.successCount) ok)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(FJTheme.textSecondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                            if skill.status == .pending {
+                                Button("Approve") { vm.approveProceduralSkill(skill) }
+                                    .buttonStyle(FJPrimaryButtonStyle())
+                                Button("Reject") { vm.rejectProceduralSkill(skill) }
+                                    .buttonStyle(FJSecondaryButtonStyle())
+                            } else {
+                                Button(skill.status == .active ? "Pause" : "Enable") {
+                                    vm.toggleProceduralSkillStatus(skill)
+                                }
+                                .font(.system(size: 11))
+                                .buttonStyle(.borderless)
+                                Button {
+                                    editingSkill = skill
+                                    skillMarkdownDraft = skill.toMarkdown()
+                                    skillEditError = nil
+                                } label: {
+                                    Image(systemName: "doc.text").font(.system(size: 11))
+                                }
+                                .buttonStyle(.borderless)
+                                Button(role: .destructive) {
+                                    vm.deleteProceduralSkill(skill)
+                                } label: {
+                                    Image(systemName: "trash").font(.system(size: 11))
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                        .padding(8)
+                        .fjInteractiveCard(selected: false, cornerRadius: FJTheme.radiusElement)
+                    }
+                }
+            }
+
+            if !vm.recentEpisodes.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Recent Episodic Memory")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(FJTheme.textPrimary)
+                    ForEach(vm.recentEpisodes.prefix(6)) { ep in
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(ep.prompt)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(FJTheme.textPrimary)
+                                    .lineLimit(1)
+                                Text(ep.outcomeSummary)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(FJTheme.textSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                vm.deleteEpisode(ep)
+                            } label: {
+                                Image(systemName: "trash").font(.system(size: 11))
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        .padding(6)
+                        .background(FJTheme.bgBody.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                 }
             }
@@ -729,6 +960,42 @@ struct MemorySettingsPane: View {
                 editDraft = entry.text
                 editError = nil
             }
+        }
+        .sheet(item: $editingSkill) { skill in
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Edit Skill — \(skill.id).md")
+                    .font(.system(size: 15, weight: .semibold))
+                TextEditor(text: $skillMarkdownDraft)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(minHeight: 240)
+                    .background(FJTheme.bgInput, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                if let skillEditError {
+                    Text(skillEditError)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(FJTheme.statusError)
+                }
+                HStack {
+                    Spacer()
+                    Button(Localizer.string("action.cancel")) {
+                        editingSkill = nil
+                        skillEditError = nil
+                    }
+                    .buttonStyle(FJSecondaryButtonStyle())
+                    Button(Localizer.string("settings.fast_gui.save")) {
+                        Task {
+                            if let err = await vm.saveEditedProceduralSkill(id: skill.id, markdown: skillMarkdownDraft) {
+                                skillEditError = err
+                            } else {
+                                editingSkill = nil
+                                skillEditError = nil
+                            }
+                        }
+                    }
+                    .buttonStyle(FJPrimaryButtonStyle())
+                }
+            }
+            .padding(20)
+            .frame(width: 560, height: 380)
         }
     }
 

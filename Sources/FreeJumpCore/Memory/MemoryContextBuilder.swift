@@ -32,12 +32,20 @@ public struct MemoryContextResult: Equatable, Sendable {
     public let text: String
     public let usedEntryIDs: [String]
     public let includedBuiltInSkillID: String?
+    public let matchedProceduralSkillID: String?
     public let byteCount: Int
 
-    public init(text: String, usedEntryIDs: [String], includedBuiltInSkillID: String?, byteCount: Int) {
+    public init(
+        text: String,
+        usedEntryIDs: [String],
+        includedBuiltInSkillID: String?,
+        matchedProceduralSkillID: String? = nil,
+        byteCount: Int
+    ) {
         self.text = text
         self.usedEntryIDs = usedEntryIDs
         self.includedBuiltInSkillID = includedBuiltInSkillID
+        self.matchedProceduralSkillID = matchedProceduralSkillID
         self.byteCount = byteCount
     }
 }
@@ -53,15 +61,18 @@ public final class MemoryContextBuilder: @unchecked Sendable {
     private let store: SharedMemoryStore
     private let preferences: any MemoryPreferencesProvider
     private let skillPackStore: AppSkillPackStore
+    private let proceduralSkillStore: ProceduralSkillStore
 
     public init(
         store: SharedMemoryStore = .shared,
         preferences: any MemoryPreferencesProvider = UserDefaultsMemoryPreferences.shared,
-        skillPackStore: AppSkillPackStore = .shared
+        skillPackStore: AppSkillPackStore = .shared,
+        proceduralSkillStore: ProceduralSkillStore? = nil
     ) {
         self.store = store
         self.preferences = preferences
         self.skillPackStore = skillPackStore
+        self.proceduralSkillStore = proceduralSkillStore ?? ProceduralSkillStore.storeForMemoryStore(store)
     }
 
     public func build(_ request: MemoryContextRequest, now: Date = Date()) async -> MemoryContextResult? {
@@ -166,6 +177,7 @@ public final class MemoryContextBuilder: @unchecked Sendable {
         var usedBytes = 0
         var includedContent = false
         var includedSkillID: String? = nil
+        var matchedProceduralSkillID: String? = nil
         var usedEntryIDs: [String] = []
 
         // 1. User-authored custom instructions ALWAYS come first within budget.
@@ -231,6 +243,67 @@ public final class MemoryContextBuilder: @unchecked Sendable {
             }
         }
 
+        if queryScopes.contains(.global) && preferences.isEffectiveAutoLearningEnabled {
+            if let profileLine = await UserProfileSynthesizer.synthesizeCompactLine(store: store, now: now) {
+                let line = "- [global/user_profile] \"\(Self.sanitizeLine(profileLine))\""
+                let added = 1 + line.utf8.count
+                if usedBytes + refHeaderOverhead + added <= request.maxBytes {
+                    refLines.append(line)
+                    usedBytes += refHeaderOverhead + added
+                    refHeaderOverhead = 0
+                    refIncluded = true
+                    includedContent = true
+                }
+            }
+
+            if !trimmedPrompt.isEmpty,
+               let matchedSkill = await proceduralSkillStore.matchRelevantSkill(forPrompt: trimmedPrompt, activeAppName: request.appName) {
+                let summary = "\(Self.sanitizeLine(matchedSkill.name)): \(Self.sanitizeLine(matchedSkill.compactOneLineSteps(maxChars: 240)))"
+                let line = "- [skill/procedure:\(matchedSkill.id)] \"\(summary)\""
+                let added = 1 + line.utf8.count
+                if usedBytes + refHeaderOverhead + added <= request.maxBytes {
+                    refLines.append(line)
+                    usedBytes += refHeaderOverhead + added
+                    refHeaderOverhead = 0
+                    refIncluded = true
+                    includedContent = true
+                    matchedProceduralSkillID = matchedSkill.id
+                }
+            }
+
+            let compactIndex = await proceduralSkillStore.buildCompactIndex(maxBytes: 280)
+            if !compactIndex.isEmpty {
+                let line = "- [skills/index] \"\(Self.sanitizeLine(compactIndex))\""
+                let added = 1 + line.utf8.count
+                if usedBytes + refHeaderOverhead + added <= request.maxBytes {
+                    refLines.append(line)
+                    usedBytes += refHeaderOverhead + added
+                    refHeaderOverhead = 0
+                    refIncluded = true
+                    includedContent = true
+                }
+            }
+
+            if !trimmedPrompt.isEmpty && Self.looksLikePastSessionReference(trimmedPrompt) {
+                let hits = (try? await store.searchEpisodes(query: trimmedPrompt, limit: 2)) ?? []
+                let episodes: [SessionEpisode] = hits.isEmpty
+                    ? ((try? await store.listRecentEpisodes(limit: 2)) ?? [])
+                    : hits.map(\.episode)
+                for ep in episodes {
+                    let snippet = "\(Self.sanitizeLine(String(ep.prompt.prefix(70)))) -> \(Self.sanitizeLine(String(ep.outcomeSummary.prefix(110))))"
+                    let line = "- [episodic/past_session] \"\(snippet)\""
+                    let added = 1 + line.utf8.count
+                    if usedBytes + refHeaderOverhead + added <= request.maxBytes {
+                        refLines.append(line)
+                        usedBytes += refHeaderOverhead + added
+                        refHeaderOverhead = 0
+                        refIncluded = true
+                        includedContent = true
+                    }
+                }
+            }
+        }
+
         for entry in ranked {
             let scopeLabel: String
             if entry.scope == .global {
@@ -270,8 +343,19 @@ public final class MemoryContextBuilder: @unchecked Sendable {
             text: output,
             usedEntryIDs: usedEntryIDs,
             includedBuiltInSkillID: includedSkillID,
+            matchedProceduralSkillID: matchedProceduralSkillID,
             byteCount: output.utf8.count
         )
+    }
+
+    public static func looksLikePastSessionReference(_ prompt: String) -> Bool {
+        let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cues = [
+            "lần trước", "lan truoc", "hôm qua", "hom qua", "trước đó", "truoc do",
+            "vừa rồi", "vua roi", "vừa hỏi", "vua hoi", "đã làm gì", "da lam gi",
+            "last time", "yesterday", "earlier", "previously", "past session", "what did we"
+        ]
+        return cues.contains { lower.contains($0) }
     }
 
     private static func sanitizeLabel(_ raw: String) -> String {

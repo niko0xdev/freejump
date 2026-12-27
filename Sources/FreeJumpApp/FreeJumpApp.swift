@@ -330,6 +330,7 @@ final class ChatWindowModel: ObservableObject {
     nonisolated(unsafe) private var axDistributedObserver: NSObjectProtocol?
     nonisolated(unsafe) private var workspaceActivateObserver: NSObjectProtocol?
     private var lastObservedAppAt: [String: Date] = [:]
+    private var lastActivatedApp: (name: String, bundleID: String?)? = nil
 
     init() {
         presencePreferences.migrateIfNeeded()
@@ -489,10 +490,22 @@ final class ChatWindowModel: ObservableObject {
         if let last = lastObservedAppAt[canonical], now.timeIntervalSince(last) < 30.0 {
             return
         }
+        let previousApp = lastActivatedApp
+        lastActivatedApp = (name: appName, bundleID: bundleIdentifier)
         lastObservedAppAt[canonical] = now
         let store = memoryStore
+        let autoLearn = memoryPreferences.isEffectiveAutoLearningEnabled
         Task {
             _ = try? await store.upsertAppSeen(appName: appName, bundleIdentifier: bundleIdentifier, at: now)
+            if autoLearn {
+                try? await store.recordAppBehaviorEvent(
+                    appName: appName,
+                    bundleIdentifier: bundleIdentifier,
+                    previousAppName: previousApp?.name,
+                    previousBundleIdentifier: previousApp?.bundleID,
+                    at: now
+                )
+            }
         }
     }
 
@@ -908,7 +921,7 @@ final class ChatWindowModel: ObservableObject {
             }
         }
         let snapshot = ReadinessSnapshot(
-            version: "0.7.21",
+            version: "0.7.22",
             activeBackend: useFastGUIEngine ? "fast-gui" : selectedAgentKind.rawValue,
             permissionMode: defaultPermissionMode.rawValue,
             summonShortcut: SummonShortcutPreferences.shared.shortcut.displayString,

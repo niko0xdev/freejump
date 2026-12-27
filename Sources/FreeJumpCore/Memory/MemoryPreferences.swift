@@ -25,13 +25,22 @@ public enum MemoryBackendID: String, CaseIterable, Codable, Identifiable, Sendab
 public protocol MemoryPreferencesProvider: Sendable {
     var isMemoryEnabled: Bool { get }
     var isDiscoveryHookEnabled: Bool { get }
+    var isAutoLearningEnabled: Bool { get }
+    var requireSkillApproval: Bool { get }
     var hasShownFirstRunNotice: Bool { get }
     func isBackendEnabled(_ backend: MemoryBackendID) -> Bool
 }
 
 public extension MemoryPreferencesProvider {
+    var isAutoLearningEnabled: Bool { true }
+    var requireSkillApproval: Bool { false }
+
     var isEffectiveDiscoveryHookEnabled: Bool {
         isMemoryEnabled && isDiscoveryHookEnabled
+    }
+
+    var isEffectiveAutoLearningEnabled: Bool {
+        isMemoryEnabled && isAutoLearningEnabled
     }
 
     func isEffectiveBackendEnabled(_ backend: MemoryBackendID) -> Bool {
@@ -46,6 +55,8 @@ public final class UserDefaultsMemoryPreferences: MemoryPreferencesProvider, @un
 
     public static let masterEnabledKey = "io.github.niko0xdev.freejump.memory.enabled"
     public static let discoveryHookEnabledKey = "io.github.niko0xdev.freejump.memory.discovery-hook-enabled"
+    public static let autoLearningEnabledKey = "io.github.niko0xdev.freejump.memory.auto-learning-enabled"
+    public static let requireSkillApprovalKey = "io.github.niko0xdev.freejump.memory.require-skill-approval"
     public static let firstRunNoticeShownKey = "io.github.niko0xdev.freejump.memory.first-run-notice-shown"
     public static let backendKeyPrefix = "io.github.niko0xdev.freejump.memory.backend."
 
@@ -75,6 +86,26 @@ public final class UserDefaultsMemoryPreferences: MemoryPreferencesProvider, @un
         }
     }
 
+    public var isAutoLearningEnabled: Bool {
+        get {
+            guard defaults.object(forKey: Self.autoLearningEnabledKey) != nil else { return true }
+            return defaults.bool(forKey: Self.autoLearningEnabledKey)
+        }
+        set {
+            defaults.set(newValue, forKey: Self.autoLearningEnabledKey)
+        }
+    }
+
+    public var requireSkillApproval: Bool {
+        get {
+            guard defaults.object(forKey: Self.requireSkillApprovalKey) != nil else { return false }
+            return defaults.bool(forKey: Self.requireSkillApprovalKey)
+        }
+        set {
+            defaults.set(newValue, forKey: Self.requireSkillApprovalKey)
+        }
+    }
+
     public var hasShownFirstRunNotice: Bool {
         get {
             defaults.bool(forKey: Self.firstRunNoticeShownKey)
@@ -101,17 +132,23 @@ public final class InMemoryMemoryPreferences: MemoryPreferencesProvider, @unchec
     private let lock = NSLock()
     private var _isMemoryEnabled: Bool
     private var _isDiscoveryHookEnabled: Bool
+    private var _isAutoLearningEnabled: Bool
+    private var _requireSkillApproval: Bool
     private var _hasShownFirstRunNotice: Bool
     private var _backendEnabled: [MemoryBackendID: Bool]
 
     public init(
         isMemoryEnabled: Bool = true,
         isDiscoveryHookEnabled: Bool = true,
+        isAutoLearningEnabled: Bool = true,
+        requireSkillApproval: Bool = false,
         hasShownFirstRunNotice: Bool = false,
         backendEnabled: [MemoryBackendID: Bool] = [:]
     ) {
         self._isMemoryEnabled = isMemoryEnabled
         self._isDiscoveryHookEnabled = isDiscoveryHookEnabled
+        self._isAutoLearningEnabled = isAutoLearningEnabled
+        self._requireSkillApproval = requireSkillApproval
         self._hasShownFirstRunNotice = hasShownFirstRunNotice
         self._backendEnabled = backendEnabled
     }
@@ -124,6 +161,16 @@ public final class InMemoryMemoryPreferences: MemoryPreferencesProvider, @unchec
     public var isDiscoveryHookEnabled: Bool {
         get { lock.withLock { _isDiscoveryHookEnabled } }
         set { lock.withLock { _isDiscoveryHookEnabled = newValue } }
+    }
+
+    public var isAutoLearningEnabled: Bool {
+        get { lock.withLock { _isAutoLearningEnabled } }
+        set { lock.withLock { _isAutoLearningEnabled = newValue } }
+    }
+
+    public var requireSkillApproval: Bool {
+        get { lock.withLock { _requireSkillApproval } }
+        set { lock.withLock { _requireSkillApproval = newValue } }
     }
 
     public var hasShownFirstRunNotice: Bool {

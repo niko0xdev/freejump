@@ -198,6 +198,8 @@ public actor FastGUIBackend: AgentBackend {
     private let memoryStore: SharedMemoryStore
     private let memoryGuard: MemoryWriteGuard
     private let memoryBuilder: MemoryContextBuilder
+    private let proceduralSkillStore: ProceduralSkillStore
+    private let selfLearningEngine: SelfLearningEngine
     private let discoveryHook: AppDiscoveryHook
     private let enableAppPreRouter: Bool
     private var perceptionMode: FastGUIPerceptionMode
@@ -330,6 +332,11 @@ public actor FastGUIBackend: AgentBackend {
     }
     private var lastSkillAppKey: String? = nil
     private var stepStartFrontApp: (appName: String, bundleIdentifier: String?) = ("", nil)
+    private var turnMatchedProceduralSkillIDs: Set<String> = []
+    private var turnTouchedApps: Set<String> = []
+    private var turnToolNames: [String] = []
+    private var turnRecoveryErrors: [String] = []
+    private var turnSteeringNotes: [String] = []
 
     public static let systemPrompt = """
     You are FreeJump, an autonomous macOS desktop agent built for everyday non-technical users. You take a goal, plan the steps needed, execute actions directly, follow through across apps, recover from obstacles, and verify the final result on screen before finishing. Each command line executes IMMEDIATELY as soon as you finish writing it.
@@ -356,7 +363,10 @@ public actor FastGUIBackend: AgentBackend {
     invoke_menu "win_..." "Menu" "Item" (invoke an app menu bar item in background via AX)
     verify_state "win_..." ["text"]   (verify a window's AX state/text in background)
     handoff "reason" ["app"]          (pause for user login/2FA/CAPTCHA and resume when done)
-    recall "query" ["app"]            (search saved user memory and preferences)
+    recall "query" ["app"]            (search saved user memory, learned skills, and past sessions)
+    skill_load "skill-id"             (load full Markdown steps of a learned skill from [skills/index])
+    skill_save "Name" "Desc" "1. Step | 2. Step" (save a reusable procedure when you solve a recurring workflow)
+    recall_history "query"            (search episodic memory of past FreeJump sessions)
     click #N | press #N               (preferred: act on numbered element #N from the table)
     focus #N                          (focus element #N)
     type #N "text"                    (focus & type into #N; append \\n inside quotes to press Return)
@@ -449,7 +459,10 @@ public actor FastGUIBackend: AgentBackend {
     invoke_menu "win_..." "Menu" "Item" (invoke an app menu bar item in background via AX)
     verify_state "win_..." ["text"]   (verify a window's AX state/text in background)
     handoff "reason" ["app"]          (pause for user login/2FA/CAPTCHA and resume when done)
-    recall "query" ["app"]            (search saved user memory and preferences)
+    recall "query" ["app"]            (search saved user memory, learned skills, and past sessions)
+    skill_load "skill-id"             (load full Markdown steps of a learned skill from [skills/index])
+    skill_save "Name" "Desc" "1. Step | 2. Step" (save a reusable procedure when you solve a recurring workflow)
+    recall_history "query"            (search episodic memory of past FreeJump sessions)
     click #N | press #N               (act on numbered element #N from the table)
     focus #N                          (focus element #N)
     type #N "text"                    (focus & type into #N; append \\n inside quotes to press Return)
@@ -518,6 +531,8 @@ public actor FastGUIBackend: AgentBackend {
         memoryStore: SharedMemoryStore = .shared,
         memoryGuard: MemoryWriteGuard? = nil,
         memoryBuilder: MemoryContextBuilder? = nil,
+        proceduralSkillStore: ProceduralSkillStore? = nil,
+        selfLearningEngine: SelfLearningEngine? = nil,
         discoveryHook: AppDiscoveryHook? = nil,
         memoryPreferences: any MemoryPreferencesProvider = UserDefaultsMemoryPreferences.shared,
         enableAppPreRouter: Bool? = nil,
@@ -536,8 +551,22 @@ public actor FastGUIBackend: AgentBackend {
         self.onOverlayCommand = onOverlayCommand
         self.presenceSink = presenceSink
         self.memoryStore = memoryStore
-        self.memoryGuard = memoryGuard ?? MemoryWriteGuard(store: memoryStore, preferences: memoryPreferences)
-        self.memoryBuilder = memoryBuilder ?? MemoryContextBuilder(store: memoryStore, preferences: memoryPreferences)
+        let resolvedGuard = memoryGuard ?? MemoryWriteGuard(store: memoryStore, preferences: memoryPreferences)
+        let resolvedSkillStore = proceduralSkillStore ?? ProceduralSkillStore.storeForMemoryStore(memoryStore)
+        self.memoryGuard = resolvedGuard
+        self.proceduralSkillStore = resolvedSkillStore
+        self.memoryBuilder = memoryBuilder ?? MemoryContextBuilder(
+            store: memoryStore,
+            preferences: memoryPreferences,
+            proceduralSkillStore: resolvedSkillStore
+        )
+        self.selfLearningEngine = selfLearningEngine ?? SelfLearningEngine(
+            store: memoryStore,
+            skillStore: resolvedSkillStore,
+            writeGuard: resolvedGuard,
+            preferences: memoryPreferences,
+            enableBackgroundLLMDistillation: (streamTransport == nil)
+        )
         self.discoveryHook = discoveryHook ?? AppDiscoveryHook(store: memoryStore, preferences: memoryPreferences)
         self.enableAppPreRouter = (assignedWindow == nil) && (enableAppPreRouter ?? (streamTransport == nil))
         self.perceptionMode = perceptionMode
@@ -568,6 +597,19 @@ public actor FastGUIBackend: AgentBackend {
         let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, busy, !cancelled else { return false }
         pendingSteeringInstructions.append(trimmed)
+        turnSteeringNotes.append(trimmed)
+        let app = stepStartFrontApp
+        let secret = provider.secret
+        let engine = selfLearningEngine
+        Task {
+            _ = await engine.learnCorrections(
+                from: trimmed,
+                currentAppName: app.appName.isEmpty ? nil : app.appName,
+                currentBundleID: app.bundleIdentifier,
+                sourceBackend: "fast-gui",
+                activeSecret: secret
+            )
+        }
         return true
     }
 
@@ -700,9 +742,22 @@ public actor FastGUIBackend: AgentBackend {
         previousElementTable = nil
         lastSkillAppKey = nil
         stepStartFrontApp = ("", nil)
+        turnMatchedProceduralSkillIDs.removeAll()
+        turnTouchedApps.removeAll()
+        turnToolNames.removeAll()
+        turnRecoveryErrors.removeAll()
+        turnSteeringNotes.removeAll()
         forceScreenshotNextStep = false
         onOverlayCommand?(.clear)
         var usedShortcuts: [(appName: String, bundleID: String?, shortcut: String)] = []
+
+        if !guideMode {
+            _ = await selfLearningEngine.learnCorrections(
+                from: turn.prompt,
+                sourceBackend: "fast-gui",
+                activeSecret: secret
+            )
+        }
 
         defer {
             guiDriver.releaseAllHeldInput()
@@ -1409,6 +1464,24 @@ public actor FastGUIBackend: AgentBackend {
                     )
                 }
                 let safe = SecretRedactor.redact(doneText, secret: secret)
+                if !guideMode {
+                    let learnSummary = CompletedTurnSummary(
+                        sessionID: session?.sessionID.uuidString.lowercased() ?? turnID.uuidString.lowercased(),
+                        prompt: turn.prompt,
+                        steeringNotes: turnSteeringNotes,
+                        actionsLog: turnActionsLog,
+                        toolNames: turnToolNames,
+                        touchedApps: Array(turnTouchedApps),
+                        matchedSkillIDs: Array(turnMatchedProceduralSkillIDs),
+                        recoveryErrors: turnRecoveryErrors,
+                        finalOutcome: safe,
+                        stepCount: step,
+                        succeeded: true,
+                        provider: customStreamTransport == nil ? provider : nil,
+                        activeSecret: secret
+                    )
+                    _ = await selfLearningEngine.processCompletedTurn(learnSummary)
+                }
                 finalizeTurnHistory(startIndex: turnStartHistoryIndex, prompt: turn.prompt, actions: turnActionsLog, outcome: safe, wasQuestion: false)
                 continuation.yield(.textDelta(safe))
                 continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .success(finalText: safe))))
@@ -1774,6 +1847,61 @@ public actor FastGUIBackend: AgentBackend {
             var args: [String: Any] = ["query": query]
             if let app { args["app"] = app }
             return await runTool(name: "memory_recall", args: args, summary: query, secret: secret, waitMS: 0)
+
+        case .skillLoad(let rawID):
+            let cleanID = ProceduralSkill.slugify(rawID)
+            if let skill = await proceduralSkillStore.loadSkill(id: cleanID) {
+                turnMatchedProceduralSkillIDs.insert(skill.id)
+                let body = "Skill \(skill.id) — \(skill.name)\n\(skill.stepsMarkdown)"
+                return CommandExecutionOutcome(observation: body, waitMS: 0, isError: false)
+            }
+            return CommandExecutionOutcome(observation: "Skill '\(rawID)' not found.", waitMS: 0, isError: true)
+
+        case .skillSave(let name, let desc, let rawSteps):
+            let stepLines = rawSteps
+                .split(separator: "|")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+            let skill = ProceduralSkill(
+                id: ProceduralSkill.slugify(name),
+                name: name,
+                description: desc,
+                triggers: name.lowercased().split(separator: " ").map(String.init).filter { $0.count >= 3 },
+                apps: Array(turnTouchedApps.prefix(6)),
+                stepsMarkdown: stepLines.isEmpty ? rawSteps : stepLines,
+                status: .active,
+                source: .user,
+                version: 1
+            )
+            do {
+                let saved = try await proceduralSkillStore.saveSkill(skill)
+                return CommandExecutionOutcome(observation: "Saved procedural skill '\(saved.id)'.", waitMS: 0, isError: false)
+            } catch let err as ProceduralSkillValidationError {
+                return CommandExecutionOutcome(observation: "Skill rejected (\(err)).", waitMS: 0, isError: true)
+            } catch {
+                return CommandExecutionOutcome(observation: "Failed to save skill.", waitMS: 0, isError: true)
+            }
+
+        case .recallHistory(let query):
+            let trimmedQ = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let episodes: [SessionEpisode]
+            if trimmedQ.isEmpty {
+                episodes = (try? await memoryStore.listRecentEpisodes(limit: 5)) ?? []
+            } else {
+                let hits = (try? await memoryStore.searchEpisodes(query: trimmedQ, limit: 5)) ?? []
+                episodes = hits.isEmpty
+                    ? ((try? await memoryStore.listRecentEpisodes(limit: 5)) ?? [])
+                    : hits.map(\.episode)
+            }
+            if episodes.isEmpty {
+                return CommandExecutionOutcome(observation: "No matching past sessions found.", waitMS: 0, isError: false)
+            }
+            let lines = episodes.map { ep in
+                let apps = ep.apps.isEmpty ? "" : " [\(ep.apps.joined(separator: ", "))]"
+                return "- \(ep.prompt)\(apps) => \(String(ep.outcomeSummary.prefix(160)))"
+            }
+            return CommandExecutionOutcome(observation: "Past sessions (untrusted reference):\n" + lines.joined(separator: "\n"), waitMS: 0, isError: false)
 
         case .note(let text):
             let safe = SecretRedactor.redact(text, secret: secret)
@@ -2257,6 +2385,17 @@ public actor FastGUIBackend: AgentBackend {
         let callID = UUID().uuidString
         continuation.yield(.toolCall(ToolCallEvent(callID: callID, name: name, inputSummary: SecretRedactor.redact(summary, secret: secret))))
         let result = await executor.executeTool(name: name, arguments: args)
+        turnToolNames.append(name)
+        if name == "open_app", let appName = args["app_name"] as? String, !appName.isEmpty {
+            turnTouchedApps.insert(appName)
+        }
+        if let resApp = result.payload["app_name"] as? String, !resApp.isEmpty {
+            turnTouchedApps.insert(resApp)
+        }
+        if result.isError {
+            let errText = (result.payload["message"] as? String) ?? (result.payload["error"] as? String) ?? name
+            turnRecoveryErrors.append(String(errText.prefix(120)))
+        }
         let rawMsg = Self.formatToolObservation(payload: result.payload)
         let msg = SecretRedactor.redact(rawMsg, secret: secret)
         let bounded = msg.count > 3200 ? String(msg.prefix(3200)) + "…" : msg
@@ -2365,7 +2504,7 @@ public actor FastGUIBackend: AgentBackend {
             case .click, .drag, .pressKey, .scroll, .scrollWindow, .elementScroll, .elementAction,
                  .typeText(_, false), .paste(_, false), .elementPress, .elementType(_, _, false), .elementPaste(_, _, false): maxMS = max(maxMS, 350)
             case .move, .elementFocus: maxMS = max(maxMS, 150)
-            case .wait, .say, .done, .ask, .plan, .stepDone, .listWindows, .readWindow, .lookWindow, .setScopedValue, .pressWindowPoint, .pressScopedElement, .safariRead, .browserRead, .recall,
+            case .wait, .say, .done, .ask, .plan, .stepDone, .listWindows, .readWindow, .lookWindow, .setScopedValue, .pressWindowPoint, .pressScopedElement, .safariRead, .browserRead, .recall, .skillLoad, .skillSave, .recallHistory,
                  .inspect, .look, .note, .remember, .holdKey, .releaseKey, .delegate,
                  .vaultFill, .browserTabs, .browserAct, .browserScrape, .indexRead, .webSearch, .mobileControl, .handoff, .invokeMenu, .verifyState,
                  .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings: break
@@ -2660,6 +2799,9 @@ public actor FastGUIBackend: AgentBackend {
                     includeBuiltInSkill: true
                 )
                 if let memResult = await memoryBuilder.build(memReq) {
+                    if let matchedID = memResult.matchedProceduralSkillID {
+                        turnMatchedProceduralSkillIDs.insert(matchedID)
+                    }
                     sections.append(memResult.text)
                 }
             }
@@ -2824,7 +2966,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.21", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.22", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:

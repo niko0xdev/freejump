@@ -39,6 +39,9 @@ public enum FastGUICommand: Equatable, Sendable {
     case browserRead(port: Int?)
     case browserNavigate(url: String, port: Int?)
     case recall(query: String, app: String?)
+    case skillLoad(id: String)
+    case skillSave(name: String, description: String, steps: String)
+    case recallHistory(query: String)
     case drawBox(x: Double, y: Double, w: Double, h: Double, label: String?)
     case drawElementBox(id: Int, label: String?)
     case drawArrow(x1: Double, y1: Double, x2: Double, y2: Double, label: String?)
@@ -72,6 +75,7 @@ public enum FastGUICommand: Equatable, Sendable {
             return true
         case .inspect, .look, .note, .remember, .plan, .stepDone, .ask,
              .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .browserScrape, .indexRead, .webSearch, .recall,
+             .skillLoad, .skillSave, .recallHistory,
              .delegate, .handoff, .verifyState, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
              .wait, .say, .done:
             return false
@@ -80,7 +84,7 @@ public enum FastGUICommand: Equatable, Sendable {
 
     public var isNonVisualDigestOnly: Bool {
         switch self {
-        case .webSearch, .recall, .safariRead, .browserRead, .browserScrape, .indexRead,
+        case .webSearch, .recall, .skillLoad, .skillSave, .recallHistory, .safariRead, .browserRead, .browserScrape, .indexRead,
              .listWindows, .readWindow, .verifyState,
              .note, .remember, .plan, .stepDone, .say:
             return true
@@ -92,7 +96,7 @@ public enum FastGUICommand: Equatable, Sendable {
     public func continuesAutonomousLoop(isAXOnly: Bool) -> Bool {
         if isMutating { return true }
         switch self {
-        case .wait, .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .browserScrape, .indexRead, .webSearch, .recall, .delegate, .handoff, .verifyState:
+        case .wait, .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .browserScrape, .indexRead, .webSearch, .recall, .skillLoad, .skillSave, .recallHistory, .delegate, .handoff, .verifyState:
             return true
         case .look, .inspect:
             return !isAXOnly
@@ -615,6 +619,28 @@ public struct FastGUICommandParser: Sendable {
             guard !query.isEmpty else { return nil }
             let app = strings.count >= 2 ? ElementTextHygiene.clean(strings[1], maxLength: 120) : nil
             return .recall(query: query, app: (app?.isEmpty == false) ? app : nil)
+
+        case "skill_load":
+            let strings = parseQuotedStrings(rest)
+            guard let rawID = strings.first ?? (rest.isEmpty ? nil : rest),
+                  !rawID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .skillLoad(id: rawID.trimmingCharacters(in: .whitespacesAndNewlines))
+
+        case "skill_save":
+            let strings = parseQuotedStrings(rest)
+            guard strings.count >= 3 else {
+                proseLines.append(rawLine)
+                return nil
+            }
+            return .skillSave(name: strings[0], description: strings[1], steps: strings[2])
+
+        case "recall_history":
+            let strings = parseQuotedStrings(rest)
+            let query = strings.first ?? rest
+            return .recallHistory(query: query.trimmingCharacters(in: .whitespacesAndNewlines))
 
         case "box", "highlight":
             let label = parseQuotedStrings(rest).first

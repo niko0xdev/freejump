@@ -3,6 +3,16 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.22] - 2026-12-28
+
+### Added
+- **Hermes-style Closed Learning Loop (`SelfLearningEngine`, `ProceduralSkillStore`, `SharedMemoryStore` schema v2)**:
+  - **Episodic Session Memory (`session_episode` + `session_episode_fts`)**: Redacts secrets/PII, indexes completed sessions with FTS5 BM25 (plus LIKE fallback), retains the latest 500 episodes, and supports automatic recall (`recall_history`) when the user references earlier sessions.
+  - **User Behavioral Modeling (`app_routine_bucket` + `app_transition`)**: Passively tracks time-of-day app routines (Morning / Afternoon / Evening / Night) and common app transition flows (`A → B`), synthesized into `[global/user_profile]` within the memory byte budget.
+  - **Self-Distilling Markdown Procedural Skills (`SKILL.md`-style)**: Stores validated, human-readable YAML-frontmatter Markdown skills under `~/Library/Application Support/FreeJump/procedural-skills/` (`0600`) with executable/injection/secret blocking, progressive disclosure (`[skills/index]` + matched `[skill/procedure:<id>]`), `skill_load` / `skill_save`, optional approval staging (`pending/`), and outcome refinement (`## Learned Notes`).
+  - **Automatic Correction Learning (`CorrectionDetector`)**: Detects explicit VI/EN preference and correction cues in prompts and mid-turn steering messages while strictly rejecting prompt-injection wrappers and secrets.
+  - **Transparent Memory UI (`MemorySettingsPane`)**: Adds toggles for auto-learning and skill approval, Learned Routine Profile chips & flows, Learned Procedural Skills cards (Approve / Reject / Pause / Edit `.md` / Open Folder / Delete), and Recent Episodic Memory list.
+
 ## [0.7.21] - 2026-12-28
 
 ### Added

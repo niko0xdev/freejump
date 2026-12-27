@@ -1819,6 +1819,25 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 includeBuiltInSkill: targetApp != nil
             )
             let result = await memoryBuilder.build(request)
+            var matchedProcedures: [[String: Any]] = []
+            if let procStore = Optional(ProceduralSkillStore.storeForMemoryStore(memoryStore ?? .shared)),
+               let matched = await procStore.matchRelevantSkill(forPrompt: query, activeAppName: targetApp) {
+                matchedProcedures.append([
+                    "id": matched.id,
+                    "name": matched.name,
+                    "description": matched.description,
+                    "steps": matched.compactOneLineSteps(maxChars: 300)
+                ])
+            }
+            let memDB = memoryStore ?? .shared
+            let episodeHits = (try? await memDB.searchEpisodes(query: query, limit: 3)) ?? []
+            let pastSessions: [[String: Any]] = episodeHits.map { hit in
+                [
+                    "prompt": hit.episode.prompt,
+                    "outcome": hit.episode.outcomeSummary,
+                    "apps": hit.episode.apps
+                ]
+            }
             await emitPresence(
                 generation: startGen,
                 phase: .done,
@@ -1827,11 +1846,18 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 appName: targetApp,
                 bundleIdentifier: targetBundle
             )
-            return (false, [
+            var recallPayload: [String: Any] = [
                 "status": "ok",
                 "memory": result?.text ?? "",
                 "entry_count": result?.usedEntryIDs.count ?? 0
-            ])
+            ]
+            if !matchedProcedures.isEmpty {
+                recallPayload["procedural_skills"] = matchedProcedures
+            }
+            if !pastSessions.isEmpty {
+                recallPayload["past_sessions"] = pastSessions
+            }
+            return (false, recallPayload)
 
         case .memoryRemember(let scopeStr, let kindStr, let text, let app):
             let startGen = await generationProvider()

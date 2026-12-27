@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.21"><img src="https://img.shields.io/badge/release-v0.7.21-6366F1?style=flat-square" alt="Release v0.7.21" /></a>
+  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.22"><img src="https://img.shields.io/badge/release-v0.7.22-6366F1?style=flat-square" alt="Release v0.7.22" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.21)</strong></a> ·
+  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.22)</strong></a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/PARALLEL_AGENTS.md">Parallel Agents</a> ·
   <a href="docs/MEMORY.md">Memory</a> ·
@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/social-preview.png" alt="FreeJump v0.7.21 — minimalist floating pill, Glide mascot, and supported agent CLIs" width="820" />
+  <img src="docs/assets/social-preview.png" alt="FreeJump v0.7.22 — minimalist floating pill, Glide mascot, and supported agent CLIs" width="820" />
 </p>
 
 ## Screenshots

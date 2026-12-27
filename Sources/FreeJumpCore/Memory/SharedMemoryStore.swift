@@ -131,6 +131,114 @@ public struct MemorySearchResult: Equatable, Sendable {
     }
 }
 
+public enum TimeOfDayBucket: String, Codable, CaseIterable, Sendable {
+    case morning
+    case afternoon
+    case evening
+    case night
+
+    public static func from(date: Date, calendar: Calendar = .current) -> TimeOfDayBucket {
+        let hour = calendar.component(.hour, from: date)
+        switch hour {
+        case 5..<12: return .morning
+        case 12..<18: return .afternoon
+        case 18..<23: return .evening
+        default: return .night
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .morning: return "Morning"
+        case .afternoon: return "Afternoon"
+        case .evening: return "Evening"
+        case .night: return "Night"
+        }
+    }
+}
+
+public struct SessionEpisode: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public let sessionID: String
+    public let prompt: String
+    public let outcomeSummary: String
+    public let apps: [String]
+    public let tools: [String]
+    public let stepCount: Int
+    public let succeeded: Bool
+    public let createdAt: Date
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        sessionID: String,
+        prompt: String,
+        outcomeSummary: String,
+        apps: [String] = [],
+        tools: [String] = [],
+        stepCount: Int = 1,
+        succeeded: Bool = true,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.sessionID = sessionID
+        self.prompt = prompt
+        self.outcomeSummary = outcomeSummary
+        self.apps = apps
+        self.tools = tools
+        self.stepCount = max(1, stepCount)
+        self.succeeded = succeeded
+        self.createdAt = createdAt
+    }
+}
+
+public struct EpisodicSearchResult: Equatable, Sendable {
+    public let episode: SessionEpisode
+    public let score: Double
+
+    public init(episode: SessionEpisode, score: Double) {
+        self.episode = episode
+        self.score = score
+    }
+}
+
+public struct AppRoutineStat: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { "\(appKey)|\(bucket.rawValue)" }
+    public let appKey: String
+    public let appName: String
+    public let bundleID: String?
+    public let bucket: TimeOfDayBucket
+    public let count: Int
+    public let lastAt: Date
+
+    public init(appKey: String, appName: String, bundleID: String?, bucket: TimeOfDayBucket, count: Int, lastAt: Date) {
+        self.appKey = appKey
+        self.appName = appName
+        self.bundleID = bundleID
+        self.bucket = bucket
+        self.count = count
+        self.lastAt = lastAt
+    }
+}
+
+public struct AppTransitionStat: Identifiable, Codable, Equatable, Sendable {
+    public var id: String { "\(fromAppKey)->\(toAppKey)" }
+    public let fromAppKey: String
+    public let fromAppName: String
+    public let toAppKey: String
+    public let toAppName: String
+    public let count: Int
+    public let lastAt: Date
+
+    public init(fromAppKey: String, fromAppName: String, toAppKey: String, toAppName: String, count: Int, lastAt: Date) {
+        self.fromAppKey = fromAppKey
+        self.fromAppName = fromAppName
+        self.toAppKey = toAppKey
+        self.toAppName = toAppName
+        self.count = count
+        self.lastAt = lastAt
+    }
+}
+
 public struct SharedMemoryInsertOutcome: Equatable, Sendable {
     public let entry: MemoryEntry
     public let isDuplicate: Bool
@@ -316,66 +424,117 @@ public actor SharedMemoryStore {
     }
 
     private func migrateSchemaIfNeeded(_ handle: OpaquePointer) throws {
-        let currentVersion = queryUserVersion(handle)
-        guard currentVersion < 1 else { return }
-
-        try runInTransaction(handle) {
-            try execChecked(handle, """
-                CREATE TABLE IF NOT EXISTS memory_entry (
-                    id TEXT PRIMARY KEY,
-                    scope TEXT NOT NULL,
-                    scope_key TEXT NOT NULL,
-                    app_name TEXT,
-                    kind TEXT NOT NULL,
-                    text TEXT NOT NULL,
-                    source_backend TEXT NOT NULL,
-                    source TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'active',
-                    created_at REAL NOT NULL,
-                    updated_at REAL NOT NULL,
-                    last_used_at REAL,
-                    use_count INTEGER NOT NULL DEFAULT 0,
-                    pinned INTEGER NOT NULL DEFAULT 0,
-                    deleted_at REAL
-                );
-                """)
-            try execChecked(handle, """
-                CREATE INDEX IF NOT EXISTS idx_memory_entry_scope_key
-                ON memory_entry(scope, scope_key, status, deleted_at);
-                """)
-            try execChecked(handle, """
-                CREATE TABLE IF NOT EXISTS app_alias (
-                    alias_key TEXT PRIMARY KEY,
-                    canonical_key TEXT NOT NULL,
-                    updated_at REAL NOT NULL
-                );
-                """)
-            try execChecked(handle, """
-                CREATE TABLE IF NOT EXISTS app_seen (
-                    app_key TEXT PRIMARY KEY,
-                    app_name TEXT NOT NULL,
-                    bundle_id TEXT,
-                    first_seen_at REAL NOT NULL,
-                    last_seen_at REAL NOT NULL,
-                    seen_count INTEGER NOT NULL DEFAULT 0,
-                    tip_count INTEGER NOT NULL DEFAULT 0,
-                    hint_state TEXT NOT NULL DEFAULT 'none',
-                    last_hint_at REAL
-                );
-                """)
-            try execChecked(handle, """
-                CREATE TABLE IF NOT EXISTS memory_meta (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL
-                );
-                """)
-            if fts5Available {
+        var currentVersion = queryUserVersion(handle)
+        if currentVersion < 1 {
+            try runInTransaction(handle) {
                 try execChecked(handle, """
-                    CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts
-                    USING fts5(text, entry_id UNINDEXED, tokenize='unicode61 remove_diacritics 2');
+                    CREATE TABLE IF NOT EXISTS memory_entry (
+                        id TEXT PRIMARY KEY,
+                        scope TEXT NOT NULL,
+                        scope_key TEXT NOT NULL,
+                        app_name TEXT,
+                        kind TEXT NOT NULL,
+                        text TEXT NOT NULL,
+                        source_backend TEXT NOT NULL,
+                        source TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'active',
+                        created_at REAL NOT NULL,
+                        updated_at REAL NOT NULL,
+                        last_used_at REAL,
+                        use_count INTEGER NOT NULL DEFAULT 0,
+                        pinned INTEGER NOT NULL DEFAULT 0,
+                        deleted_at REAL
+                    );
                     """)
+                try execChecked(handle, """
+                    CREATE INDEX IF NOT EXISTS idx_memory_entry_scope_key
+                    ON memory_entry(scope, scope_key, status, deleted_at);
+                    """)
+                try execChecked(handle, """
+                    CREATE TABLE IF NOT EXISTS app_alias (
+                        alias_key TEXT PRIMARY KEY,
+                        canonical_key TEXT NOT NULL,
+                        updated_at REAL NOT NULL
+                    );
+                    """)
+                try execChecked(handle, """
+                    CREATE TABLE IF NOT EXISTS app_seen (
+                        app_key TEXT PRIMARY KEY,
+                        app_name TEXT NOT NULL,
+                        bundle_id TEXT,
+                        first_seen_at REAL NOT NULL,
+                        last_seen_at REAL NOT NULL,
+                        seen_count INTEGER NOT NULL DEFAULT 0,
+                        tip_count INTEGER NOT NULL DEFAULT 0,
+                        hint_state TEXT NOT NULL DEFAULT 'none',
+                        last_hint_at REAL
+                    );
+                    """)
+                try execChecked(handle, """
+                    CREATE TABLE IF NOT EXISTS memory_meta (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL
+                    );
+                    """)
+                if fts5Available {
+                    try execChecked(handle, """
+                        CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts
+                        USING fts5(text, entry_id UNINDEXED, tokenize='unicode61 remove_diacritics 2');
+                        """)
+                }
+                try execChecked(handle, "PRAGMA user_version = 1;")
             }
-            try execChecked(handle, "PRAGMA user_version = 1;")
+            currentVersion = 1
+        }
+        if currentVersion < 2 {
+            try runInTransaction(handle) {
+                try execChecked(handle, """
+                    CREATE TABLE IF NOT EXISTS session_episode (
+                        id TEXT PRIMARY KEY,
+                        session_id TEXT NOT NULL,
+                        prompt TEXT NOT NULL,
+                        outcome_summary TEXT NOT NULL,
+                        apps_csv TEXT NOT NULL DEFAULT '',
+                        tools_csv TEXT NOT NULL DEFAULT '',
+                        step_count INTEGER NOT NULL DEFAULT 1,
+                        succeeded INTEGER NOT NULL DEFAULT 1,
+                        created_at REAL NOT NULL
+                    );
+                    """)
+                try execChecked(handle, """
+                    CREATE INDEX IF NOT EXISTS idx_session_episode_created
+                    ON session_episode(created_at DESC);
+                    """)
+                if fts5Available {
+                    try execChecked(handle, """
+                        CREATE VIRTUAL TABLE IF NOT EXISTS session_episode_fts
+                        USING fts5(prompt, outcome_summary, apps_csv, episode_id UNINDEXED, tokenize='unicode61 remove_diacritics 2');
+                        """)
+                }
+                try execChecked(handle, """
+                    CREATE TABLE IF NOT EXISTS app_routine_bucket (
+                        app_key TEXT NOT NULL,
+                        bucket TEXT NOT NULL,
+                        app_name TEXT NOT NULL,
+                        bundle_id TEXT,
+                        count INTEGER NOT NULL DEFAULT 1,
+                        last_at REAL NOT NULL,
+                        PRIMARY KEY (app_key, bucket)
+                    );
+                    """)
+                try execChecked(handle, """
+                    CREATE TABLE IF NOT EXISTS app_transition (
+                        from_app_key TEXT NOT NULL,
+                        to_app_key TEXT NOT NULL,
+                        from_app_name TEXT NOT NULL,
+                        to_app_name TEXT NOT NULL,
+                        count INTEGER NOT NULL DEFAULT 1,
+                        last_at REAL NOT NULL,
+                        PRIMARY KEY (from_app_key, to_app_key)
+                    );
+                    """)
+                try execChecked(handle, "PRAGMA user_version = 2;")
+            }
         }
     }
 
@@ -667,6 +826,12 @@ public actor SharedMemoryStore {
             }
             try execChecked(db, "DELETE FROM app_seen;")
             try execChecked(db, "DELETE FROM app_alias;")
+            try execChecked(db, "DELETE FROM session_episode;")
+            if fts5Available {
+                try execChecked(db, "DELETE FROM session_episode_fts;")
+            }
+            try execChecked(db, "DELETE FROM app_routine_bucket;")
+            try execChecked(db, "DELETE FROM app_transition;")
         }
         enforceFilePermissions()
     }
@@ -1037,6 +1202,399 @@ public actor SharedMemoryStore {
             guard sqlite3_step(stmt) == SQLITE_DONE else { throw lastError(db) }
         }
         enforceFilePermissions()
+    }
+
+    // MARK: - Episodic Memory (Schema v2)
+
+    @discardableResult
+    public func recordEpisode(
+        sessionID: String,
+        prompt: String,
+        outcomeSummary: String,
+        apps: [String] = [],
+        tools: [String] = [],
+        stepCount: Int = 1,
+        succeeded: Bool = true,
+        activeSecret: String = "",
+        at: Date = Date()
+    ) throws -> SessionEpisode {
+        try ensureOpen()
+        dbTouchCounter += 1
+        guard let db else { throw SharedMemoryStoreError.openFailed(-1, "Database closed") }
+
+        let (piiRedactedPrompt, _) = MemoryWriteGuard.redactSensitive(prompt, activeSecret: activeSecret)
+        let safePrompt = String(
+            MemoryWriteGuard.stripControlAndBidi(
+                VaultValueRedactor.shared.redact(
+                    SecretRedactor.redact(SecretRedactor.redactPatterns(piiRedactedPrompt), secret: activeSecret)
+                )
+            ).prefix(240)
+        )
+        let (piiRedactedOutcome, _) = MemoryWriteGuard.redactSensitive(outcomeSummary, activeSecret: activeSecret)
+        let safeOutcome = String(
+            MemoryWriteGuard.stripControlAndBidi(
+                VaultValueRedactor.shared.redact(
+                    SecretRedactor.redact(SecretRedactor.redactPatterns(piiRedactedOutcome), secret: activeSecret)
+                )
+            ).prefix(480)
+        )
+        let cleanApps = Array(Set(
+            apps
+                .map { MemoryWriteGuard.stripControlAndBidi($0) }
+                .filter { !$0.isEmpty && !Self.excludedFrequentAppKeys.contains($0.lowercased()) && !WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: nil, appName: $0) }
+        )).sorted()
+        let cleanTools = Array(Set(
+            tools
+                .map { MemoryWriteGuard.stripControlAndBidi($0) }
+                .filter { !$0.isEmpty }
+        )).sorted()
+        let episode = SessionEpisode(
+            id: UUID().uuidString.lowercased(),
+            sessionID: String(MemoryWriteGuard.stripControlAndBidi(sessionID).prefix(80)),
+            prompt: safePrompt,
+            outcomeSummary: safeOutcome,
+            apps: cleanApps,
+            tools: cleanTools,
+            stepCount: max(1, stepCount),
+            succeeded: succeeded,
+            createdAt: at
+        )
+        let appsCSV = cleanApps.joined(separator: ", ")
+        let toolsCSV = cleanTools.joined(separator: ", ")
+
+        try runInTransaction(db) {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, """
+                INSERT INTO session_episode(id, session_id, prompt, outcome_summary, apps_csv, tools_csv, step_count, succeeded, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+                throw lastError(db)
+            }
+            defer { sqlite3_finalize(stmt) }
+            bindText(stmt, 1, episode.id)
+            bindText(stmt, 2, episode.sessionID)
+            bindText(stmt, 3, episode.prompt)
+            bindText(stmt, 4, episode.outcomeSummary)
+            bindText(stmt, 5, appsCSV)
+            bindText(stmt, 6, toolsCSV)
+            sqlite3_bind_int(stmt, 7, Int32(episode.stepCount))
+            sqlite3_bind_int(stmt, 8, episode.succeeded ? 1 : 0)
+            sqlite3_bind_double(stmt, 9, episode.createdAt.timeIntervalSince1970)
+            guard sqlite3_step(stmt) == SQLITE_DONE else { throw lastError(db) }
+
+            if fts5Available {
+                var ftsStmt: OpaquePointer?
+                guard sqlite3_prepare_v2(db, """
+                    INSERT INTO session_episode_fts(prompt, outcome_summary, apps_csv, episode_id)
+                    VALUES (?, ?, ?, ?);
+                    """, -1, &ftsStmt, nil) == SQLITE_OK, let ftsStmt else {
+                    throw lastError(db)
+                }
+                defer { sqlite3_finalize(ftsStmt) }
+                bindText(ftsStmt, 1, episode.prompt)
+                bindText(ftsStmt, 2, episode.outcomeSummary)
+                bindText(ftsStmt, 3, appsCSV)
+                bindText(ftsStmt, 4, episode.id)
+                guard sqlite3_step(ftsStmt) == SQLITE_DONE else { throw lastError(db) }
+            }
+
+            // Retain only latest 500 episodes.
+            var oldIDs: [String] = []
+            var oldStmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, "SELECT id FROM session_episode ORDER BY created_at DESC LIMIT -1 OFFSET 500;", -1, &oldStmt, nil) == SQLITE_OK, let oldStmt {
+                defer { sqlite3_finalize(oldStmt) }
+                while sqlite3_step(oldStmt) == SQLITE_ROW {
+                    if let cID = sqlite3_column_text(oldStmt, 0) {
+                        oldIDs.append(String(cString: cID))
+                    }
+                }
+            }
+            for oldID in oldIDs {
+                try deleteEpisodeLocked(db, id: oldID)
+            }
+        }
+        enforceFilePermissions()
+        return episode
+    }
+
+    public func listRecentEpisodes(limit: Int = 20) throws -> [SessionEpisode] {
+        try ensureOpen()
+        dbTouchCounter += 1
+        guard let db else { throw SharedMemoryStoreError.openFailed(-1, "Database closed") }
+        let safeLimit = max(1, min(limit, 200))
+        let sql = """
+            SELECT id, session_id, prompt, outcome_summary, apps_csv, tools_csv, step_count, succeeded, created_at
+            FROM session_episode
+            ORDER BY created_at DESC, id ASC
+            LIMIT ?;
+            """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw lastError(db)
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, Int32(safeLimit))
+        var out: [SessionEpisode] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            out.append(decodeEpisode(stmt))
+        }
+        return out
+    }
+
+    public func deleteEpisode(id: String) throws {
+        try ensureOpen()
+        dbTouchCounter += 1
+        guard let db else { throw SharedMemoryStoreError.openFailed(-1, "Database closed") }
+        try runInTransaction(db) {
+            try deleteEpisodeLocked(db, id: id)
+        }
+        enforceFilePermissions()
+    }
+
+    public func searchEpisodes(query: String, limit: Int = 5) throws -> [EpisodicSearchResult] {
+        try ensureOpen()
+        dbTouchCounter += 1
+        guard let db else { throw SharedMemoryStoreError.openFailed(-1, "Database closed") }
+        let safeLimit = max(1, min(limit, 50))
+        let candidates = try listRecentEpisodes(limit: 200)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !candidates.isEmpty else {
+            return candidates.prefix(safeLimit).map { EpisodicSearchResult(episode: $0, score: 0) }
+        }
+
+        var scores: [String: Double] = [:]
+        if fts5Available, let ftsQuery = Self.buildFTSQuery(from: trimmed) {
+            let sql = "SELECT episode_id, -bm25(session_episode_fts) AS rank FROM session_episode_fts WHERE session_episode_fts MATCH ?;"
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
+                defer { sqlite3_finalize(stmt) }
+                bindText(stmt, 1, ftsQuery)
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    if let cID = sqlite3_column_text(stmt, 0) {
+                        scores[String(cString: cID)] = max(0.01, sqlite3_column_double(stmt, 1))
+                    }
+                }
+            }
+        }
+        if scores.isEmpty {
+            let tokens = Self.searchTokens(from: trimmed)
+            for ep in candidates {
+                let hay = (ep.prompt + " " + ep.outcomeSummary + " " + ep.apps.joined(separator: " ")).lowercased()
+                var hits = 0.0
+                for tok in tokens where hay.contains(tok) { hits += 1.0 }
+                if hits > 0 { scores[ep.id] = hits }
+            }
+        }
+        return candidates
+            .compactMap { ep -> EpisodicSearchResult? in
+                guard let score = scores[ep.id] else { return nil }
+                return EpisodicSearchResult(episode: ep, score: score)
+            }
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.episode.createdAt > rhs.episode.createdAt
+            }
+            .prefix(safeLimit)
+            .map { $0 }
+    }
+
+    // MARK: - Behavioral Modeling (Schema v2)
+
+    public func recordAppBehaviorEvent(
+        appName: String,
+        bundleIdentifier: String?,
+        previousAppName: String? = nil,
+        previousBundleIdentifier: String? = nil,
+        at: Date = Date(),
+        calendar: Calendar = .current
+    ) throws {
+        let cleanName = MemoryWriteGuard.stripControlAndBidi(appName)
+        guard !cleanName.isEmpty else { return }
+        let lowerName = cleanName.lowercased()
+        let lowerBid = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if Self.excludedFrequentAppKeys.contains(lowerName)
+            || (lowerBid.map { Self.excludedFrequentAppKeys.contains($0) } ?? false)
+            || WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleIdentifier, appName: cleanName) {
+            return
+        }
+
+        try ensureOpen()
+        dbTouchCounter += 1
+        guard let db else { throw SharedMemoryStoreError.openFailed(-1, "Database closed") }
+        let bucket = TimeOfDayBucket.from(date: at, calendar: calendar)
+        let ts = at.timeIntervalSince1970
+
+        try runInTransaction(db) {
+            let appKey = resolveCanonicalKeyLocked(db, appName: cleanName, bundleIdentifier: bundleIdentifier)
+            guard !appKey.isEmpty, !Self.excludedFrequentAppKeys.contains(appKey) else { return }
+
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, """
+                INSERT INTO app_routine_bucket(app_key, bucket, app_name, bundle_id, count, last_at)
+                VALUES (?, ?, ?, ?, 1, ?)
+                ON CONFLICT(app_key, bucket) DO UPDATE SET
+                    app_name = excluded.app_name,
+                    bundle_id = COALESCE(excluded.bundle_id, app_routine_bucket.bundle_id),
+                    count = app_routine_bucket.count + 1,
+                    last_at = excluded.last_at;
+                """, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+                throw lastError(db)
+            }
+            defer { sqlite3_finalize(stmt) }
+            bindText(stmt, 1, appKey)
+            bindText(stmt, 2, bucket.rawValue)
+            bindText(stmt, 3, cleanName)
+            bindOptionalText(stmt, 4, lowerBid)
+            sqlite3_bind_double(stmt, 5, ts)
+            guard sqlite3_step(stmt) == SQLITE_DONE else { throw lastError(db) }
+
+            if let prevRaw = previousAppName.map({ MemoryWriteGuard.stripControlAndBidi($0) }),
+               !prevRaw.isEmpty,
+               !Self.excludedFrequentAppKeys.contains(prevRaw.lowercased()),
+               !WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: previousBundleIdentifier, appName: prevRaw) {
+                let prevKey = resolveCanonicalKeyLocked(db, appName: prevRaw, bundleIdentifier: previousBundleIdentifier)
+                if !prevKey.isEmpty && prevKey != appKey && !Self.excludedFrequentAppKeys.contains(prevKey) {
+                    var trStmt: OpaquePointer?
+                    guard sqlite3_prepare_v2(db, """
+                        INSERT INTO app_transition(from_app_key, to_app_key, from_app_name, to_app_name, count, last_at)
+                        VALUES (?, ?, ?, ?, 1, ?)
+                        ON CONFLICT(from_app_key, to_app_key) DO UPDATE SET
+                            from_app_name = excluded.from_app_name,
+                            to_app_name = excluded.to_app_name,
+                            count = app_transition.count + 1,
+                            last_at = excluded.last_at;
+                        """, -1, &trStmt, nil) == SQLITE_OK, let trStmt else {
+                        throw lastError(db)
+                    }
+                    defer { sqlite3_finalize(trStmt) }
+                    bindText(trStmt, 1, prevKey)
+                    bindText(trStmt, 2, appKey)
+                    bindText(trStmt, 3, prevRaw)
+                    bindText(trStmt, 4, cleanName)
+                    sqlite3_bind_double(trStmt, 5, ts)
+                    guard sqlite3_step(trStmt) == SQLITE_DONE else { throw lastError(db) }
+                }
+            }
+        }
+        enforceFilePermissions()
+    }
+
+    public func topAppsForTimeBucket(_ bucket: TimeOfDayBucket, limit: Int = 5, minCount: Int = 2) throws -> [AppRoutineStat] {
+        try ensureOpen()
+        dbTouchCounter += 1
+        guard let db else { throw SharedMemoryStoreError.openFailed(-1, "Database closed") }
+        let sql = """
+            SELECT app_key, app_name, bundle_id, bucket, count, last_at
+            FROM app_routine_bucket
+            WHERE bucket = ? AND count >= ?
+            ORDER BY count DESC, last_at DESC, app_key ASC
+            LIMIT ?;
+            """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw lastError(db)
+        }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, bucket.rawValue)
+        sqlite3_bind_int(stmt, 2, Int32(max(1, minCount)))
+        sqlite3_bind_int(stmt, 3, Int32(max(1, limit * 2)))
+        var out: [AppRoutineStat] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let key = String(cString: sqlite3_column_text(stmt, 0))
+            let name = String(cString: sqlite3_column_text(stmt, 1))
+            let bid = sqlite3_column_text(stmt, 2).map { String(cString: $0) }
+            let count = Int(sqlite3_column_int(stmt, 4))
+            let lastAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5))
+            guard !Self.excludedFrequentAppKeys.contains(key.lowercased()),
+                  !Self.excludedFrequentAppKeys.contains(name.lowercased()),
+                  !WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bid, appName: name) else {
+                continue
+            }
+            out.append(AppRoutineStat(appKey: key, appName: name, bundleID: bid, bucket: bucket, count: count, lastAt: lastAt))
+            if out.count >= max(1, limit) { break }
+        }
+        return out
+    }
+
+    public func topAppTransitions(limit: Int = 5, minCount: Int = 2) throws -> [AppTransitionStat] {
+        try ensureOpen()
+        dbTouchCounter += 1
+        guard let db else { throw SharedMemoryStoreError.openFailed(-1, "Database closed") }
+        let sql = """
+            SELECT from_app_key, from_app_name, to_app_key, to_app_name, count, last_at
+            FROM app_transition
+            WHERE count >= ?
+            ORDER BY count DESC, last_at DESC, from_app_key ASC, to_app_key ASC
+            LIMIT ?;
+            """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw lastError(db)
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, Int32(max(1, minCount)))
+        sqlite3_bind_int(stmt, 2, Int32(max(1, limit * 2)))
+        var out: [AppTransitionStat] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let fromKey = String(cString: sqlite3_column_text(stmt, 0))
+            let fromName = String(cString: sqlite3_column_text(stmt, 1))
+            let toKey = String(cString: sqlite3_column_text(stmt, 2))
+            let toName = String(cString: sqlite3_column_text(stmt, 3))
+            let count = Int(sqlite3_column_int(stmt, 4))
+            let lastAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5))
+            guard !Self.excludedFrequentAppKeys.contains(fromKey.lowercased()),
+                  !Self.excludedFrequentAppKeys.contains(toKey.lowercased()),
+                  !WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: nil, appName: fromName),
+                  !WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: nil, appName: toName) else {
+                continue
+            }
+            out.append(AppTransitionStat(fromAppKey: fromKey, fromAppName: fromName, toAppKey: toKey, toAppName: toName, count: count, lastAt: lastAt))
+            if out.count >= max(1, limit) { break }
+        }
+        return out
+    }
+
+    private func deleteEpisodeLocked(_ handle: OpaquePointer, id: String) throws {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "DELETE FROM session_episode WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw lastError(handle)
+        }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, id)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw lastError(handle) }
+        if fts5Available {
+            var ftsStmt: OpaquePointer?
+            if sqlite3_prepare_v2(handle, "DELETE FROM session_episode_fts WHERE episode_id = ?;", -1, &ftsStmt, nil) == SQLITE_OK, let ftsStmt {
+                defer { sqlite3_finalize(ftsStmt) }
+                bindText(ftsStmt, 1, id)
+                _ = sqlite3_step(ftsStmt)
+            }
+        }
+    }
+
+    private func decodeEpisode(_ stmt: OpaquePointer) -> SessionEpisode {
+        let id = String(cString: sqlite3_column_text(stmt, 0))
+        let sessionID = String(cString: sqlite3_column_text(stmt, 1))
+        let prompt = String(cString: sqlite3_column_text(stmt, 2))
+        let outcome = String(cString: sqlite3_column_text(stmt, 3))
+        let appsCSV = sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? ""
+        let toolsCSV = sqlite3_column_text(stmt, 5).map { String(cString: $0) } ?? ""
+        let steps = Int(sqlite3_column_int(stmt, 6))
+        let succeeded = sqlite3_column_int(stmt, 7) != 0
+        let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8))
+        let apps = appsCSV.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let tools = toolsCSV.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return SessionEpisode(
+            id: id,
+            sessionID: sessionID,
+            prompt: prompt,
+            outcomeSummary: outcome,
+            apps: apps,
+            tools: tools,
+            stepCount: steps,
+            succeeded: succeeded,
+            createdAt: createdAt
+        )
     }
 
     // MARK: - Internal Locked Helpers
