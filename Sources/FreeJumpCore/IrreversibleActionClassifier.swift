@@ -75,7 +75,10 @@ public enum IrreversibleActionClassifier {
     ]
 
     private static let searchOrNavigationKeywords: [String] = [
-        "search", "find", "filter", "tìm", "quick switcher", "jump to", "address", "url", "location", "omnibox"
+        "search", "find", "filter", "tìm", "tìm kiếm", "quick switcher", "jump to",
+        "address", "url", "location", "omnibox",
+        "địa chỉ", "thanh địa chỉ", "nhập địa chỉ",
+        "adresse", "adressleiste", "dirección", "アドレス", "地址"
     ]
 
     private static let categorizedRules: [(category: IrreversibleActionCategory, keywords: [String], reason: String)] = [

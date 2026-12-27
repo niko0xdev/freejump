@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Content-free readiness snapshot written to `~/Library/Application Support/FreeJump/readiness.json` (`0600`).
@@ -62,5 +63,20 @@ public enum ReadinessStatusWriter {
         } catch {
             return nil
         }
+    }
+
+    /// Reads `readiness.json` safely after verifying it is a regular file within `maxBytes`
+    /// via `lstat`, preventing hangs on named pipes (FIFOs) or special files (FreeFall Issue #3453).
+    public static func readSafe(from url: URL? = nil, maxBytes: Int = 65_536) -> ReadinessSnapshot? {
+        let target = url ?? defaultURL()
+        var st = stat()
+        guard lstat(target.path, &st) == 0 else { return nil }
+        guard (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+        guard st.st_size >= 0, st.st_size <= maxBytes else { return nil }
+        guard let data = try? Data(contentsOf: target, options: .mappedIfSafe),
+              data.count <= maxBytes else {
+            return nil
+        }
+        return try? JSONDecoder().decode(ReadinessSnapshot.self, from: data)
     }
 }

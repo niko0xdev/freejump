@@ -923,7 +923,8 @@ public final class LiveAXWindowDriver: WindowScopeDriver {
                 let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
                 let alpha = (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1.0
                 if layer == 0 && alpha > 0,
-                   let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value {
+                   let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                   pid > 0 {
                     visibleStandardPIDs.insert(pid)
                 }
             }

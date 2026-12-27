@@ -320,4 +320,101 @@ struct FreeFallParityTests {
         let chatter = VoiceEarlyClassifier.evaluatePartial("how was lunch", handsFree: true, agentBusy: false)
         #expect(chatter.addressedToAgent == false)
     }
+
+    @Test("Round 3 audit: non-ASCII URLs, Authorization scheme redaction, credential floor, localized address bar, FIFO-safe readiness, and MCP expected_frame_seq")
+    func round3AuditRegressions() async throws {
+        // 1. Non-ASCII URL support (FreeFall PR #3364)
+        let viURL = try MacToolContractValidator.validateURLString("https://vi.wikipedia.org/wiki/Hà_Nội")
+        #expect(viURL.hasPrefix("https://vi.wikipedia.org/wiki/"))
+        #expect(URL(string: viURL) != nil)
+        #expect(throws: MacToolContractError.invalidURL) {
+            try MacToolContractValidator.validateURLString("javascript:alert(1)")
+        }
+
+        // 2. Unknown Authorization scheme redaction (FreeFall PR #93)
+        let authHeader = "Authorization: ApiKey super-secret-xyz123; see Basic guide"
+        let redactedAuth = SecretRedactor.redactPatterns(authHeader)
+        #expect(!redactedAuth.contains("super-secret-xyz123"))
+        #expect(redactedAuth.contains("Basic guide"))
+
+        // 3. Credential name floor in MemoryWriteGuard & ProceduralSkillStore (FreeFall Issue #3254)
+        let memURL = FileManager.default.temporaryDirectory.appendingPathComponent("fj-r3-mem-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: memURL) }
+        let memStore = SharedMemoryStore(databaseURL: memURL)
+        let memPrefs = InMemoryMemoryPreferences(isMemoryEnabled: true, isDiscoveryHookEnabled: false)
+        let guardObj = MemoryWriteGuard(store: memStore, preferences: memPrefs)
+        let passRes = await guardObj.write(scope: .global, appName: nil, bundleIdentifier: nil, kind: .fact, text: "My passphrase is alpha beta gamma", sourceBackend: "test", source: .agent)
+        if case .rejected = passRes {} else { Issue.record("Expected passphrase to be rejected by MemoryWriteGuard") }
+
+        let badSkill = ProceduralSkill(
+            id: "bad-passcode-skill",
+            name: "Bad Skill",
+            description: "Contains passcode",
+            triggers: ["login"],
+            stepsMarkdown: "1. Enter passcode 123456"
+        )
+        #expect(throws: (any Error).self) {
+            try ProceduralSkillValidator.validate(badSkill)
+        }
+
+        // 4. Localized browser address bar Return allowed (FreeFall Issues #2684 / #2048)
+        let viAddressReturn = IrreversibleActionClassifier.classify(
+            call: .pressKey(combo: "return"),
+            elementRole: "AXTextField",
+            elementLabel: "Thanh địa chỉ",
+            appName: "Messages"
+        )
+        #expect(viAddressReturn == nil)
+
+        // 5. FIFO-safe readiness.json reader rejects named pipes (FreeFall Issue #3453)
+        let fifoURL = FileManager.default.temporaryDirectory.appendingPathComponent("fj-r3-fifo-\(UUID().uuidString)")
+        defer { unlink(fifoURL.path) }
+        #expect(mkfifo(fifoURL.path, 0o600) == 0)
+        #expect(ReadinessStatusWriter.readSafe(from: fifoURL) == nil)
+
+        let regularURL = FileManager.default.temporaryDirectory.appendingPathComponent("fj-r3-ok-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: regularURL) }
+        let snap = ReadinessSnapshot(
+            version: "0.7.26",
+            activeBackend: "fast-gui",
+            permissionMode: "auto",
+            summonShortcut: "opt+space",
+            voiceShortcut: "ctrl+space",
+            externalMCPEnabled: false,
+            permissions: [:],
+            problems: []
+        )
+        ReadinessStatusWriter.write(snap, to: regularURL)
+        #expect(ReadinessStatusWriter.readSafe(from: regularURL)?.version == "0.7.26")
+
+        // 6. MCP click expected_frame_seq refuses stale clicks (FreeFall Issue #3494)
+        let validatedClick = try MacToolContractValidator.validate(
+            toolName: "click",
+            arguments: ["x": 1270, "y": 10, "button": "left", "clicks": 1, "expected_frame_seq": 1]
+        )
+        guard case .click(_, _, _, _, let seq) = validatedClick else {
+            Issue.record("Expected validated .click")
+            return
+        }
+        #expect(seq == 1)
+
+        ScreenStreamEngine.shared.ring.reset()
+        defer { ScreenStreamEngine.shared.ring.reset() }
+        let mapping = ScreenMapping(shotWidth: 1280, shotHeight: 800, displayOriginX: 0, displayOriginY: 0, displayWidthPt: 1280, displayHeightPt: 800)
+        let f1 = ScreenStreamEngine.shared.ring.push(StreamedScreenFrame(
+            seq: 0, capturedAt: 1.0, width: 1280, height: 800, displayID: 1,
+            mapping: mapping, changed: true, diffScore: 10, changedCells: [],
+            changedRect: CGRect(x: 0, y: 0, width: 1280, height: 800)
+        ))
+        _ = ScreenStreamEngine.shared.ring.push(StreamedScreenFrame(
+            seq: 0, capturedAt: 1.2, width: 1280, height: 800, displayID: 1,
+            mapping: mapping, changed: true, diffScore: 1.0,
+            changedCells: [FrameCell(col: 63, row: 0)],
+            changedRect: CGRect(x: 1260, y: 0, width: 20, height: 20)
+        ))
+        let exec = VerifiedActionExecutor(scope: WindowScopeManager(), approvalGate: ApprovalGate(), guiDriver: ParityFakeGUIDriver(), generationProvider: { 1 }, autoApproveSafeActionsProvider: { true })
+        let staleClick = await exec.executeTool(name: "click", arguments: ["x": 1270, "y": 10, "expected_frame_seq": Int(f1.seq)])
+        #expect(staleClick.isError == true)
+        #expect(staleClick.payload["error"] as? String == "stale_target")
+    }
 }

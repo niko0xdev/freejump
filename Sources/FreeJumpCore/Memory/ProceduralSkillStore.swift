@@ -244,6 +244,8 @@ public enum ProceduralSkillValidator {
 
     private static let secretMarkers: [String] = [
         "sk-", "sk_", "ghp_", "gho_", "xoxb-", "xoxp-", "password", "passwd",
+        "passphrase", "passcode", "pass_word", "pass-word",
+        "pass_phrase", "pass-phrase", "pass_code", "pass-code",
         "api_key", "apikey", "private key", "begin rsa", "begin private key",
         "mật khẩu", "mat khau", "bearer "
     ]

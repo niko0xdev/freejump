@@ -77,8 +77,19 @@ public enum PCMWave {
 
 public typealias SpeechHTTPSender = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
 
+private let loopbackSpeechSession: URLSession = {
+    let cfg = URLSessionConfiguration.ephemeral
+    cfg.connectionProxyDictionary = [:]
+    cfg.timeoutIntervalForRequest = 30
+    cfg.timeoutIntervalForResource = 60
+    return URLSession(configuration: cfg)
+}()
+
 public let defaultSpeechHTTPSender: SpeechHTTPSender = { request in
-    let (data, response) = try await URLSession.shared.data(for: request)
+    // FreeFall PR #79: bypass environment proxies for loopback Whisper/STT servers.
+    let isLoopback = request.url?.host.map(RouterProfileV2.isLoopbackHost) == true
+    let session: URLSession = isLoopback ? loopbackSpeechSession : .shared
+    let (data, response) = try await session.data(for: request)
     guard let http = response as? HTTPURLResponse else { throw SpeechToTextError.badResponse }
     return (data, http)
 }

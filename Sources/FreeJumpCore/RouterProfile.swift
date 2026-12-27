@@ -549,7 +549,8 @@ public struct SecretRedactor: Sendable {
     private static let secretPatternRegexes: [NSRegularExpression] = [
         #"\b(?:sk-|sk_|ghp_|gho_|ghu_|ghs_|ghr_|xoxb-|xoxp-|xoxa-|AKIA|AIza)[A-Za-z0-9_-]{8,}\b"#,
         #"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"#,
-        #"(?i)\b(?:bearer|token|api[_-]?key|password|passwd|pass[-_ ]?phrase|pass[-_ ]?code|pwd|secret)\s*[:=]\s*[^\s"']{6,}"#
+        #"(?i)\b(?:bearer|token|api[_-]?key|password|passwd|pass[-_ ]?phrase|pass[-_ ]?code|pwd|secret)\s*[:=]\s*[^\s"']{6,}"#,
+        #"(?i)\bauthorization\s*:\s*[A-Za-z0-9._-]+\s+[^\s"']{6,}"#
     ].compactMap { try? NSRegularExpression(pattern: $0) }
 
     /// Redacts well-known API keys, JWTs, bearer tokens, and optional active secret.

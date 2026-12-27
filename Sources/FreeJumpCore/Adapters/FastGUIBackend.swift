@@ -3262,7 +3262,7 @@ public actor FastGUIBackend: AgentBackend {
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("FreeJump/0.7.25", forHTTPHeaderField: "User-Agent")
+        request.setValue("FreeJump/0.7.26", forHTTPHeaderField: "User-Agent")
 
         switch modelReq.provider.authMode {
         case .bearer:
@@ -3357,6 +3357,9 @@ public actor FastGUIBackend: AgentBackend {
         let session: URLSession
         if freshConnection {
             let cfg = URLSessionConfiguration.ephemeral
+            if url.host.map(RouterProfileV2.isLoopbackHost) == true {
+                cfg.connectionProxyDictionary = [:]
+            }
             cfg.timeoutIntervalForRequest = 60
             cfg.timeoutIntervalForResource = 120
             cfg.urlCache = nil

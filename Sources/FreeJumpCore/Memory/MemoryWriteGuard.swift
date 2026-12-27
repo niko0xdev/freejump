@@ -69,7 +69,9 @@ public final class MemoryWriteGuard: @unchecked Sendable {
     ]
 
     private static let secretDeclarationMarkers: [String] = [
-        "password", "passwd", "api_key", "apikey", "api key", "secret_key", "secret key",
+        "password", "passwd", "passphrase", "passcode", "pass_word", "pass-word",
+        "pass_phrase", "pass-phrase", "pass_code", "pass-code",
+        "api_key", "apikey", "api key", "secret_key", "secret key",
         "private key", "begin rsa", "begin private key", "begin openssh",
         "sk_", "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "xoxb-", "xoxp-", "xoxa-",
         "akia", "bearer ", "mật khẩu", "mat khau"

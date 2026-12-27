@@ -1216,6 +1216,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                         "status": "ok",
                         "changed": true,
                         "frame_hash": cap.frameHash,
+                        "frame_seq": ScreenStreamEngine.shared.ring.newest()?.seq ?? 0,
                         "frontmost_app": cap.frontmostApp,
                         "frontmost_title": cap.frontmostTitle,
                         "width": cap.width,
@@ -1242,7 +1243,15 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": err.rawValue, "message": "Screen capture failed: \(err.rawValue)."])
             }
 
-        case .click(let x, let y, let button, let clicks):
+        case .click(let x, let y, let button, let clicks, let expectedFrameSeq):
+            if let expectedFrameSeq, expectedFrameSeq > 0,
+               ScreenStreamEngine.shared.ring.isPointStale(globalX: x, globalY: y, since: expectedFrameSeq) {
+                return (true, [
+                    "status": "refused",
+                    "error": "stale_target",
+                    "message": "Screen changed at (\(Int(x)), \(Int(y))) since frame \(expectedFrameSeq). Re-observe before clicking."
+                ])
+            }
             let startGen = await generationProvider()
             let front = guiDriver.frontmostAppInfo()
             let hitElement = guiDriver.elementSummaryAt(x: x, y: y)

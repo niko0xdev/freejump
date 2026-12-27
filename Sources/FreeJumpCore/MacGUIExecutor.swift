@@ -2270,7 +2270,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             if layer != 0 { continue }
             if let alpha = (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha <= 0 { continue }
             let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? -1
-            if pid == ownPID { continue }
+            if pid <= 0 || pid == ownPID { continue }
             let owner = (row[kCGWindowOwnerName as String] as? String) ?? ""
             let bundleID = pid > 0 ? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier : nil
             if WindowScopeManager.isBlockedByPolicyOrDefault(bundleIdentifier: bundleID, appName: owner) { continue }

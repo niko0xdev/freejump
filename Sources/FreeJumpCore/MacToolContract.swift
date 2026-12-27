@@ -218,6 +218,10 @@ public enum MacToolName: String, CaseIterable, Codable, Sendable {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 2
+                    ],
+                    "expected_frame_seq": [
+                        "type": "integer",
+                        "minimum": 0
                     ]
                 ],
                 "required": ["x", "y"]
@@ -648,7 +652,7 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
     case openApp(appName: String)
     case openURL(url: String, appName: String?)
     case captureScreen(windowRef: String?, maxWidth: Int, previousFrameHash: String? = nil)
-    case click(x: Double, y: Double, button: String, clicks: Int)
+    case click(x: Double, y: Double, button: String, clicks: Int, expectedFrameSeq: UInt64? = nil)
     case typeText(text: String, submit: Bool)
     case pasteText(text: String, submit: Bool)
     case pressKey(combo: String)
@@ -724,7 +728,9 @@ public enum ValidatedMacToolCall: Equatable, Sendable {
         case .openApp(let name): return "app_name=\(name)"
         case .openURL(let url, let appName): return "url=\(url)|app_name=\(appName ?? "")"
         case .captureScreen(let windowRef, let maxWidth, let prevHash): return "window_ref=\(windowRef ?? "")|max_width=\(maxWidth)|prev=\(prevHash ?? "")"
-        case .click(let x, let y, let button, let clicks): return "x=\(x)|y=\(y)|button=\(button)|clicks=\(clicks)"
+        case .click(let x, let y, let button, let clicks, let expectedFrameSeq):
+            let seqTag = expectedFrameSeq.map { "|seq=\($0)" } ?? ""
+            return "x=\(x)|y=\(y)|button=\(button)|clicks=\(clicks)\(seqTag)"
         case .typeText(let text, let submit): return "text=\(text)|submit=\(submit)"
         case .pasteText(let text, let submit): return "paste=\(text)|submit=\(submit)"
         case .pressKey(let combo): return "combo=\(combo)"
@@ -988,7 +994,7 @@ public enum MacToolContractValidator {
             return .captureScreen(windowRef: windowRef, maxWidth: maxWidth, previousFrameHash: previousFrameHash)
 
         case .click:
-            let allowed = Set(["x", "y", "button", "clicks"])
+            let allowed = Set(["x", "y", "button", "clicks", "expected_frame_seq"])
             if !Set(arguments.keys).isSubset(of: allowed) {
                 throw MacToolContractError.unexpectedField
             }
@@ -1018,7 +1024,14 @@ public enum MacToolContractValidator {
                 }
                 clicks = c
             }
-            return .click(x: x, y: y, button: button, clicks: clicks)
+            var expectedFrameSeq: UInt64? = nil
+            if let rawSeq = arguments["expected_frame_seq"] {
+                guard let s = extractExactInt(rawSeq), s >= 0 else {
+                    throw MacToolContractError.invalidArguments
+                }
+                expectedFrameSeq = UInt64(s)
+            }
+            return .click(x: x, y: y, button: button, clicks: clicks, expectedFrameSeq: expectedFrameSeq)
 
         case .typeText, .pasteText:
             let allowed = Set(["text", "submit"])
@@ -1601,6 +1614,23 @@ public enum MacToolContractValidator {
         return trimmed
     }
 
+    /// Safely percent-encodes ONLY non-ASCII UTF-8 bytes (`>= 0x80`) for Unicode URLs (FreeFall PR #3364).
+    private static func percentEncodeNonASCII(_ raw: String) -> String {
+        var out = String()
+        out.reserveCapacity(raw.utf8.count)
+        let hex = Array("0123456789ABCDEF".utf8)
+        for byte in raw.utf8 {
+            if byte < 0x80 {
+                out.append(Character(UnicodeScalar(byte)))
+            } else {
+                out.append("%")
+                out.append(Character(UnicodeScalar(hex[Int(byte >> 4)])))
+                out.append(Character(UnicodeScalar(hex[Int(byte & 0x0F)])))
+            }
+        }
+        return out
+    }
+
     public static func validateURLString(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -1615,7 +1645,18 @@ public enum MacToolContractValidator {
         if trimmed.contains("\\") || trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
             throw MacToolContractError.invalidURL
         }
-        guard let components = URLComponents(string: trimmed),
+        let encodedCandidate: String
+        let usedNonASCIIEncoding: Bool
+        if URLComponents(string: trimmed) != nil {
+            encodedCandidate = trimmed
+            usedNonASCIIEncoding = false
+        } else if trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://") {
+            encodedCandidate = percentEncodeNonASCII(trimmed)
+            usedNonASCIIEncoding = true
+        } else {
+            throw MacToolContractError.invalidURL
+        }
+        guard let components = URLComponents(string: encodedCandidate),
               let scheme = components.scheme?.lowercased(),
               scheme == "http" || scheme == "https" || scheme == "mailto" else {
             throw MacToolContractError.invalidURL
@@ -1633,7 +1674,7 @@ public enum MacToolContractValidator {
             guard let host = components.host, !host.isEmpty else {
                 throw MacToolContractError.invalidURL
             }
-            if let netloc = trimmed.components(separatedBy: "://").dropFirst().first?.components(separatedBy: "/").first,
+            if let netloc = encodedCandidate.components(separatedBy: "://").dropFirst().first?.components(separatedBy: "/").first,
                netloc.contains("@") || netloc.contains("%") {
                 throw MacToolContractError.invalidURL
             }
@@ -1641,10 +1682,10 @@ public enum MacToolContractValidator {
                 throw MacToolContractError.invalidURL
             }
         }
-        guard components.url != nil else {
+        guard let finalURL = components.url else {
             throw MacToolContractError.invalidURL
         }
-        return trimmed
+        return usedNonASCIIEncoding ? finalURL.absoluteString : trimmed
     }
 
     public static func validateKeyCombo(_ raw: String) throws -> String {

@@ -3,6 +3,18 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.26] - 2026-12-28
+
+### Fixed
+- **Round 3 FreeFall PR/Issue Audit Hardening**:
+  - **Non-ASCII URL Support (`MacToolContract`)**: Percent-encodes UTF-8 non-ASCII bytes in `http`/`https` URLs (e.g. Vietnamese Wikipedia/search links) while preserving strict scheme, userinfo, port, and control-char validation (FreeFall PR `#3364`).
+  - **Loopback Proxy Bypass (`SpeechToText`, `FastGUIBackend`)**: Bypasses environment proxies for loopback Whisper/STT servers and one-shot `freshConnection` SSE retries (FreeFall PR `#79`).
+  - **Unknown `Authorization` Scheme Redaction (`RouterProfile`)**: Redacts `Authorization: <Scheme> <Token>` headers regardless of scheme name without over-redacting prose (FreeFall PR `#93`).
+  - **Credential Name Floor (`MemoryWriteGuard`, `ProceduralSkillStore`)**: Blocks `passphrase`, `passcode`, `pass_word`, `pass-word`, `pass_phrase`, `pass-phrase`, `pass_code`, and `pass-code` (FreeFall Issue `#3254`).
+  - **Localized Address Bar Return (`IrreversibleActionClassifier`)**: Recognizes Vietnamese and multilingual browser address bar labels (`địa chỉ`, `thanh địa chỉ`, `nhập địa chỉ`, `tìm kiếm`, `adresse`, `adressleiste`, `dirección`, `アドレス`, `地址`) so Return never falsely prompts for Send confirmation (FreeFall Issues `#2684`, `#2048`).
+  - **Safe `readiness.json` Reader & MCP Stale-Click Check (`ReadinessStatus`, `MacToolContract`, `VerifiedActionExecutor`)**: Adds `lstat`-guarded `ReadinessStatusWriter.readSafe` rejecting FIFOs/non-regular/oversized files (FreeFall Issue `#3453`), returns `frame_seq` on `capture_screen`, and accepts optional `expected_frame_seq` on MCP `click` to refuse stale clicks via `FrameRing.isPointStale` (FreeFall Issue `#3494`).
+  - **Invalid PID Guard (`WindowScope`, `MacGUIExecutor`)**: Rejects `pid <= 0` window rows (e.g. Device Hub `pid=-1`, FreeFall Issue `#2704`).
+
 ## [0.7.25] - 2026-12-28
 
 ### Added
