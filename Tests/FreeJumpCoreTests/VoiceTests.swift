@@ -372,4 +372,8 @@ struct VoiceMicButtonPresentationTests {
     #expect(try transcriber.validatedEndpoint().path == "/inference")
     #expect(try OpenAICompatibleTranscriber.endpoint(for: "https://service.example/inference",
                                                       allowWhisperInference: true).path == "/inference/v1/audio/transcriptions")
+    let request = try transcriber.makeRequest(pcm: Data(), sampleRate: 16_000, language: "", boundary: "B")
+    let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
+    let systemCode = Locale.current.language.languageCode?.identifier ?? "en"
+    #expect(body.contains("name=\"language\"\r\n\r\n\(systemCode)\r\n--B"))
 }

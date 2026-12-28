@@ -183,7 +183,10 @@ public struct OpenAICompatibleTranscriber: SpeechTranscribing {
         }
         field("model", model.isEmpty ? "whisper-1" : model)
         field("response_format", "json")
-        let code = speechLanguageCode(language)
+        var code = speechLanguageCode(language)
+        if code.isEmpty, loopbackOnly, url.path == "/inference" {
+            code = Locale.current.language.languageCode?.identifier ?? "en"
+        }
         if !code.isEmpty { field("language", code) }
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
         body.append(PCMWave.wav(pcm: pcm, sampleRate: sampleRate))

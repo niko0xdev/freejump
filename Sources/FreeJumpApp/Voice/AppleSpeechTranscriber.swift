@@ -28,6 +28,7 @@ struct AppleSpeechTranscriber: SpeechTranscribing {
     }
 
     func transcribe(pcm: Data, sampleRate: Int, language: String) async throws -> String {
+        try Task.checkCancellation()
         guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
             throw SpeechToTextError.permissionDenied
         }
@@ -54,6 +55,7 @@ struct AppleSpeechTranscriber: SpeechTranscribing {
     }
 
     private func legacy(pcm: Data, sampleRate: Int, locale: Locale) async throws -> String {
+        try Task.checkCancellation()
         guard let recognizer = SFSpeechRecognizer(locale: locale) else {
             throw SpeechToTextError.unsupportedLanguage(locale.identifier)
         }
@@ -74,60 +76,74 @@ struct AppleSpeechTranscriber: SpeechTranscribing {
         request.append(buffer)
         request.endAudio()
 
-        final class Once: @unchecked Sendable {
+        final class RecognitionCompletion: @unchecked Sendable {
             private let lock = NSLock()
-            private var done = false
+            private var finished = false
+            private var continuation: CheckedContinuation<String, Error>?
             private var task: SFSpeechRecognitionTask?
-            func claim() -> Bool {
-                lock.lock(); defer { lock.unlock() }
-                if done { return false }
-                done = true
+
+            func register(_ continuation: CheckedContinuation<String, Error>) -> Bool {
+                lock.lock()
+                guard !finished else {
+                    lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return false
+                }
+                self.continuation = continuation
+                lock.unlock()
                 return true
             }
-            func setTask(_ newTask: SFSpeechRecognitionTask?) {
-                lock.lock(); defer { lock.unlock() }
-                if done {
-                    newTask?.cancel()
-                } else {
-                    task = newTask
-                }
-            }
-            func cancelTask() {
+
+            func setTask(_ newTask: SFSpeechRecognitionTask) {
                 lock.lock()
-                let current = task
+                guard !finished else {
+                    lock.unlock()
+                    newTask.cancel()
+                    return
+                }
+                task = newTask
+                lock.unlock()
+            }
+
+            func finish(_ result: Result<String, Error>, cancelTask: Bool = false) {
+                lock.lock()
+                guard !finished else {
+                    lock.unlock()
+                    return
+                }
+                finished = true
+                let continuation = self.continuation
+                let taskToCancel = cancelTask ? task : nil
+                self.continuation = nil
                 task = nil
                 lock.unlock()
-                current?.cancel()
+                taskToCancel?.cancel()
+                continuation?.resume(with: result)
             }
         }
-        let once = Once()
+        let completion = RecognitionCompletion()
         let text: String = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                once.setTask(recognizer.recognitionTask(with: request) { result, error in
+                guard completion.register(continuation) else { return }
+                completion.setTask(recognizer.recognitionTask(with: request) { result, error in
                     if let result, result.isFinal {
-                        if once.claim() { continuation.resume(returning: result.bestTranscription.formattedString) }
+                        completion.finish(.success(result.bestTranscription.formattedString))
                     } else if let error {
                         let nsError = error as NSError
                         // 1110: no speech detected.
-                        if once.claim() {
-                            if nsError.code == 1110 {
-                                continuation.resume(returning: "")
-                            } else {
-                                continuation.resume(throwing: SpeechToTextError.unavailable(nsError.domain))
-                            }
-                        }
+                        completion.finish(nsError.code == 1110
+                            ? .success("")
+                            : .failure(SpeechToTextError.unavailable(nsError.domain)))
                     }
                 })
-                DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
-                    if once.claim() {
-                        once.cancelTask()
-                        continuation.resume(throwing: SpeechToTextError.timedOut)
-                    }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 30) { [weak completion] in
+                    completion?.finish(.failure(SpeechToTextError.timedOut), cancelTask: true)
                 }
             }
         } onCancel: {
-            once.cancelTask()
+            completion.finish(.failure(CancellationError()), cancelTask: true)
         }
+        try Task.checkCancellation()
         return text
     }
 }
