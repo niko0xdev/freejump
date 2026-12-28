@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 public enum FastGUIPerceptionMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case axOnly = "ax_only"
@@ -167,6 +168,13 @@ public final class ProviderCapabilityCache: @unchecked Sendable {
 }
 
 public actor FastGUIBackend: AgentBackend {
+    private static let latencyLogger = Logger(subsystem: "io.github.niko0xdev.freejump", category: "Latency")
+
+    private static func recordLatency(_ phase: String, since start: TimeInterval?, turnID: UUID, step: Int) {
+        guard let start else { return }
+        let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+        latencyLogger.info("turn=\(turnID.uuidString, privacy: .public) step=\(step) phase=\(phase, privacy: .public) ms=\(elapsed)")
+    }
     public typealias StreamTransport = @Sendable (
         _ request: FastGUIModelRequest,
         _ onDelta: @escaping @Sendable (String) async -> Void
@@ -215,6 +223,8 @@ public actor FastGUIBackend: AgentBackend {
     private var activeTaskPlan = AgentTaskPlan(goal: "")
     private var activeEphemeralTargetWindow: AssignedWindowTarget? = nil
     private var pendingSteeringInstructions: [String] = []
+    private var steeringRevision: UInt64 = 0
+    private var activeModelStream: Task<Void, Error>?
     private var heldKeyNames: Set<String> = []
     private var activeTask: Task<Void, Never>?
     private var busy = false
@@ -647,7 +657,13 @@ public actor FastGUIBackend: AgentBackend {
         let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, busy, !cancelled else { return false }
         pendingSteeringInstructions.append(trimmed)
+        steeringRevision &+= 1
+        activeModelStream?.cancel()
         turnSteeringNotes.append(trimmed)
+        pendingScopedView = nil
+        pendingInspectJPEG = nil
+        guiDriver.releaseAllHeldInput()
+        heldKeyNames.removeAll()
         let app = stepStartFrontApp
         let secret = provider.secret
         let engine = selfLearningEngine
@@ -726,6 +742,8 @@ public actor FastGUIBackend: AgentBackend {
         cancelled = true
         busy = false
         activeTask?.cancel()
+        activeModelStream?.cancel()
+        pendingSteeringInstructions.removeAll()
         activeTask = nil
         if let cont = pendingHandoffContinuation {
             pendingHandoffID = nil
@@ -833,6 +851,7 @@ public actor FastGUIBackend: AgentBackend {
             verifiedPressReadsForNextStep.removeAll()
             pendingScopedView = nil
             activeScopedView = nil
+            pendingSteeringInstructions.removeAll()
             busy = false
             activeTask = nil
         }
@@ -943,13 +962,16 @@ public actor FastGUIBackend: AgentBackend {
             }
         }
 
-        for step in 1...maxSteps {
+        let traceLatency = AuditLogPreferences.shared.isEnabled
+        stepLoop: for step in 1...maxSteps {
             if Task.isCancelled || cancelled {
                 continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .cancelled)))
                 return
             }
 
-            let forceFullRefresh = (previousStepHadError || repeatNoOpStreak >= 2 || consecutiveAllRefusedSteps >= 1)
+            let observationStarted = traceLatency ? ProcessInfo.processInfo.systemUptime : nil
+            let forceFullRefresh = previousStepHadError || repeatNoOpStreak >= 2
+                || consecutiveAllRefusedSteps >= 1 || !pendingSteeringInstructions.isEmpty
             if forceFullRefresh {
                 self.previousElementTable = nil
             }
@@ -1002,8 +1024,11 @@ public actor FastGUIBackend: AgentBackend {
             )
             let preActionSignature = screenContext.signature
             var userSections: [String] = []
+            Self.recordLatency("observation", since: observationStarted, turnID: turnID, step: step)
+            let stepSteeringRevision = steeringRevision
             let steeringItems = drainSteeringInstructions()
             if !steeringItems.isEmpty {
+                activeTaskPlan = AgentTaskPlan(goal: turn.prompt)
                 let merged = steeringItems.joined(separator: "\n- ")
                 userSections.append("[USER STEERING UPDATE — HIGHEST PRIORITY]\nThe user sent updated instructions while you were working. Follow these immediately, overriding any conflicting earlier plan:\n- \(merged)")
             }
@@ -1201,7 +1226,12 @@ public actor FastGUIBackend: AgentBackend {
                         return
                     }
                 }
-                if let result = await actor.handleCommand(cmd, guideMode: guideMode, backgroundOnly: backgroundOnly, backgroundReadOnly: backgroundReadOnly, turnID: turnID, secret: secret) {
+                let commandStarted = traceLatency ? ProcessInfo.processInfo.systemUptime : nil
+                defer { Self.recordLatency("dispatch", since: commandStarted, turnID: turnID, step: step) }
+                if let result = await actor.handleStreamCommand(
+                    cmd, revision: stepSteeringRevision, guideMode: guideMode, backgroundOnly: backgroundOnly,
+                    backgroundReadOnly: backgroundReadOnly, turnID: turnID, secret: secret
+                ) {
                     await execQueue.record(
                         command: cmd,
                         observation: result.observation,
@@ -1230,36 +1260,47 @@ public actor FastGUIBackend: AgentBackend {
 
             let runStream: (FastGUIModelRequest, Bool) async throws -> Void = { req, useFreshConnection in
                 let streamGuard = StreamGuardBox()
+                let requested = traceLatency ? ProcessInfo.processInfo.systemUptime : nil
+                defer { Self.recordLatency("stream", since: requested, turnID: turnID, step: step) }
                 let onDelta: @Sendable (String) async -> Void = { delta in
-                    let fresh = await streamGuard.feed(delta)
+                    let (fresh, first) = await streamGuard.feed(delta)
                     guard !fresh.isEmpty else { return }
+                    if first {
+                        Self.recordLatency("first_delta", since: requested, turnID: turnID, step: step)
+                    }
                     let cmds = await execQueue.ingest(fresh)
                     await actor.appendStepRaw(fresh, into: execQueue)
                     for cmd in cmds {
                         await executeSingleCommand(cmd)
                     }
                 }
-                if let custom = self.customStreamTransport {
-                    try await custom(req, onDelta)
-                } else {
-                    try await Self.runLiveSSE(
-                        request: req,
-                        onDelta: onDelta,
-                        onThinking: { thinking in
-                            let safeThinking = SecretRedactor.redact(thinking, secret: secret)
-                            if !safeThinking.isEmpty {
-                                cont.yield(.thinkingDelta(safeThinking))
-                            }
-                        },
-                        onUsage: { usage in
-                            if let inputToks = usage.inputTokens, inputToks > 0 {
-                                Task { await actor.recordReportedInputTokens(inputToks) }
-                            }
-                            cont.yield(.usage(usage))
-                        },
-                        freshConnection: useFreshConnection
-                    )
+                guard self.steeringRevision == stepSteeringRevision, !self.cancelled else { throw CancellationError() }
+                let task = Task {
+                    if let custom = self.customStreamTransport {
+                        try await custom(req, onDelta)
+                    } else {
+                        try await Self.runLiveSSE(
+                            request: req,
+                            onDelta: onDelta,
+                            onThinking: { thinking in
+                                let safeThinking = SecretRedactor.redact(thinking, secret: secret)
+                                if !safeThinking.isEmpty {
+                                    cont.yield(.thinkingDelta(safeThinking))
+                                }
+                            },
+                            onUsage: { usage in
+                                if let inputToks = usage.inputTokens, inputToks > 0 {
+                                    Task { await actor.recordReportedInputTokens(inputToks) }
+                                }
+                                cont.yield(.usage(usage))
+                            },
+                            freshConnection: useFreshConnection
+                        )
+                    }
                 }
+                self.activeModelStream = task
+                defer { self.activeModelStream = nil }
+                try await task.value
             }
 
             // Capture post-confirmation baseline right before actions run (FreeFall PR #3490).
@@ -1272,6 +1313,7 @@ public actor FastGUIBackend: AgentBackend {
                     try await runStream(currentRequest, retryAttempt > 0)
                     streamSucceeded = true
                 } catch let err as FastGUIStreamError {
+                    if steeringRevision != stepSteeringRevision { break }
                     if Task.isCancelled || cancelled {
                         continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .cancelled)))
                         return
@@ -1358,6 +1400,7 @@ public actor FastGUIBackend: AgentBackend {
                             try await runStream(textOnlyReq, true)
                             streamSucceeded = true
                         } catch {
+                            if steeringRevision != stepSteeringRevision { break }
                             if Task.isCancelled || cancelled {
                                 continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .cancelled)))
                                 return
@@ -1393,6 +1436,7 @@ public actor FastGUIBackend: AgentBackend {
                         return
                     }
                 } catch {
+                    if steeringRevision != stepSteeringRevision { break }
                     if Task.isCancelled || cancelled {
                         continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .cancelled)))
                         return
@@ -1414,6 +1458,13 @@ public actor FastGUIBackend: AgentBackend {
                     continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .failure(code: .modelFailure, message: msg))))
                     return
                 }
+            }
+
+            if steeringRevision != stepSteeringRevision, !cancelled, !Task.isCancelled {
+                lastObservations = await execQueue.actionObservations()
+                turnActionsLog.append(contentsOf: lastObservations)
+                forceScreenshotNextStep = true
+                continue stepLoop
             }
 
             var flushed = await execQueue.flush()
@@ -1457,6 +1508,12 @@ public actor FastGUIBackend: AgentBackend {
                 do {
                     try await runStream(retryReq, true)
                 } catch {
+                    if steeringRevision != stepSteeringRevision, !cancelled, !Task.isCancelled {
+                        lastObservations = await execQueue.actionObservations()
+                        turnActionsLog.append(contentsOf: lastObservations)
+                        forceScreenshotNextStep = true
+                        continue stepLoop
+                    }
                     if Task.isCancelled || cancelled {
                         continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .cancelled)))
                         return
@@ -1483,6 +1540,12 @@ public actor FastGUIBackend: AgentBackend {
                 return
             }
 
+            if steeringRevision != stepSteeringRevision {
+                lastObservations = summary.observations
+                turnActionsLog.append(contentsOf: lastObservations)
+                forceScreenshotNextStep = true
+                continue stepLoop
+            }
             if await execQueue.didExecuteMutating() { attemptedMutation = true }
             let stepAssistantRaw = summary.rawText
             let stepCommands = summary.commands
@@ -1717,7 +1780,9 @@ public actor FastGUIBackend: AgentBackend {
                     continue
                 }
                 if actionSettleOverride == nil {
+                    let settleStarted = traceLatency ? ProcessInfo.processInfo.systemUptime : nil
                     await smartSettleAfterActions(stepCommands, previousSignature: preActionSignature)
+                    Self.recordLatency("settle", since: settleStarted, turnID: turnID, step: step)
                 } else {
                     let settleMS = max(longestWaitMS, defaultSettleMS(for: stepCommands))
                     if settleMS > 0 {
@@ -1837,6 +1902,15 @@ public actor FastGUIBackend: AgentBackend {
     private func mapPoint(x: Double, y: Double) -> (x: Double, y: Double) {
         guard let mapping = latestMapping else { return (x, y) }
         return mapping.toGlobal(shotX: x, shotY: y)
+    }
+
+    private func handleStreamCommand(
+        _ command: FastGUICommand, revision: UInt64, guideMode: Bool,
+        backgroundOnly: Bool, backgroundReadOnly: Bool, turnID: UUID, secret: String
+    ) async -> CommandExecutionOutcome? {
+        guard steeringRevision == revision, !Task.isCancelled, !cancelled else { return nil }
+        return await handleCommand(command, guideMode: guideMode, backgroundOnly: backgroundOnly,
+                                   backgroundReadOnly: backgroundReadOnly, turnID: turnID, secret: secret)
     }
 
     private func handleCommand(_ cmd: FastGUICommand, guideMode: Bool, backgroundOnly: Bool, backgroundReadOnly: Bool, turnID: UUID, secret: String) async -> CommandExecutionOutcome? {
@@ -3522,8 +3596,9 @@ public struct SSEEventAccumulator: Sendable {
 private actor StreamGuardBox {
     private var guardState = StreamGuard()
 
-    func feed(_ delta: String) -> String {
-        guardState.feed(delta)
+    func feed(_ delta: String) -> (String, Bool) {
+        let first = guardState.emittedText.isEmpty
+        return (guardState.feed(delta), first)
     }
 }
 

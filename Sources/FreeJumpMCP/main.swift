@@ -12,7 +12,8 @@ struct FreeJumpMCPServer {
         var socketPath = env["FREEJUMP_MCP_SOCKET"] ?? ""
         var token = env["FREEJUMP_MCP_TOKEN"] ?? ""
 
-        if args.contains("--external") {
+        let external = args.contains("--external")
+        if external {
             if socketPath.isEmpty {
                 socketPath = ExternalMCPPreferences.shared.socketPath
             }
@@ -42,7 +43,7 @@ struct FreeJumpMCPServer {
                 buffer.removeSubrange(...nl)
                 let trimmed = line.filter { $0 != 13 }
                 guard !trimmed.isEmpty else { continue }
-                if let reply = handleMessage(trimmed, socketPath: socketPath, token: token),
+                if let reply = handleMessage(trimmed, socketPath: socketPath, token: token, external: external),
                    var data = try? JSONSerialization.data(withJSONObject: reply, options: [.withoutEscapingSlashes]) {
                     data.append(10)
                     stdout.write(data)
@@ -51,7 +52,7 @@ struct FreeJumpMCPServer {
         }
     }
 
-    private static func handleMessage(_ line: Data, socketPath: String, token: String) -> [String: Any]? {
+    private static func handleMessage(_ line: Data, socketPath: String, token: String, external: Bool) -> [String: Any]? {
         guard let msg = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
             return [
                 "jsonrpc": "2.0",
@@ -103,7 +104,7 @@ struct FreeJumpMCPServer {
                 "jsonrpc": "2.0",
                 "id": responseID,
                 "result": [
-                    "tools": MacToolContractValidator.toolDefinitions()
+                    "tools": MacToolContractValidator.toolDefinitions() + (external ? ExternalMCPTaskCall.toolDefinitions() : [])
                 ]
             ]
 
@@ -120,7 +121,11 @@ struct FreeJumpMCPServer {
 
             // Validate strictly before crossing the socket.
             do {
-                _ = try MacToolContractValidator.validate(toolName: toolName, arguments: args)
+                if external, ExternalMCPTaskCall.recognizes(toolName) {
+                    _ = try ExternalMCPTaskCall.parse(toolName, arguments: args)
+                } else {
+                    _ = try MacToolContractValidator.validate(toolName: toolName, arguments: args)
+                }
             } catch let error as MacToolContractError {
                 return toolResult(id: responseID, isError: true, payload: [
                     "status": "refused",

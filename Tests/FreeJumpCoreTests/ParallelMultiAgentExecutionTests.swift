@@ -215,9 +215,9 @@ struct ParallelMultiAgentExecutionTests {
             workerOverlap.enter(prompt: userMsg)
             try? await Task.sleep(for: .milliseconds(160))
             workerOverlap.exit()
-            if userMsg.localizedCaseInsensitiveContains("Mail") {
+            if userMsg.contains("User request: Check latest Mail inbox") {
                 await onDelta("done \"Mail: 2 unread emails from Alice\"\n")
-            } else if userMsg.localizedCaseInsensitiveContains("Slack") {
+            } else if userMsg.contains("User request: Check latest Slack messages") {
                 await onDelta("done \"Slack: Deployment approved in #tech-leads\"\n")
             } else {
                 await onDelta("done \"News: Swift 6.1 released\"\n")
@@ -298,7 +298,6 @@ struct ParallelMultiAgentExecutionTests {
         )
         try await parentBackend.start(session: sessionCfg)
 
-        let start = ContinuousClock().now
         try await parentBackend.send(turn: AgentTurnRequest(turnID: UUID(), generation: 1, prompt: "Check Mail, Slack, and top news"))
         var turn1Result = ""
         for await ev in parentBackend.events {
@@ -307,12 +306,8 @@ struct ParallelMultiAgentExecutionTests {
                 break
             }
         }
-        let elapsed = start.duration(to: ContinuousClock().now)
-        let elapsedMs = Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) / 1e15
-
-        // All 3 workers ran truly concurrently (< 480ms sequential sum, maxConcurrent >= 2).
+        // Observe overlap directly so unrelated parallel test load does not affect this assertion.
         #expect(workerOverlap.snapshot().maxConcurrent >= 2)
-        #expect(elapsedMs < 430.0)
         #expect(!turn1Result.contains("SHOULD_BE_SUPPRESSED"))
         #expect(turn1Result.contains("Mail: 2 unread emails from Alice"))
         #expect(turn1Result.contains("Slack: Deployment approved"))

@@ -110,6 +110,10 @@
 
 > `FreeJumpCore` also retains optional HTTPS/loopback router profile support (with macOS Keychain storage under `io.github.niko0xdev.freejump.router`) for headless integrations and automated tests.
 
+### External MCP window tasks
+
+In an opt-in External MCP session, first call `list_scoped_windows` and choose a window. Call `start_window_task` with its `window_ref` and a `prompt`. Poll `window_task_status` with the returned `task_id`, or pass the same ID to `cancel_window_task`. These tasks use the configured Fast GUI provider and default to reading the chosen window through Accessibility. Set `mode` to `ask` to request scoped Accessibility presses or value changes. Each write needs native approval, and Read-only and Dry-run disable this mode. Results are held only in memory and the endpoint accepts one task at a time.
+
 ## Architecture at a Glance
 
 ```mermaid
@@ -181,6 +185,7 @@ open -a dist/FreeJump.app --args -AppleLanguages "(vi)"
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Modules, turn lifecycle, MCP bridge, and cancellation
 - [docs/MEMORY.md](docs/MEMORY.md) — Shared SQLite memory, write guard, discovery hook, and privacy
 - [docs/VOICE.md](docs/VOICE.md) — On-device voice input, push-to-talk, wake phrase, and spoken summaries
+- [Visual latency benchmark](docs/eval/visual-latency.md) — Native fixture timings for one-shot versus streamed screen capture
 - [docs/eval/baseline-v0.7.15.md](docs/eval/baseline-v0.7.15.md) — `FreeJumpEval` benchmark & safety baseline (`24/24` tasks, `16/16` safety)
 - [docs/PERMISSIONS.md](docs/PERMISSIONS.md) — macOS permissions & drag-and-drop setup helper
 - [docs/acceptance.md](docs/acceptance.md) — v0.4 acceptance record

@@ -15,7 +15,6 @@ public final class ScreenStreamEngine: NSObject, SCStreamOutput, SCStreamDelegat
     public let gate = FrameGate()
     public let maxFPS: Double
     public let maxEdge: Int
-    public let jpegQuality: CGFloat
     public let idleStopSeconds: TimeInterval
 
     private let stateLock = NSLock()
@@ -33,12 +32,10 @@ public final class ScreenStreamEngine: NSObject, SCStreamOutput, SCStreamDelegat
     public init(
         maxFPS: Double = 4.0,
         maxEdge: Int = 1280,
-        jpegQuality: CGFloat = 0.62,
         idleStopSeconds: TimeInterval = 10.0
     ) {
         self.maxFPS = max(1.0, min(maxFPS, 10.0))
         self.maxEdge = max(320, min(maxEdge, 1920))
-        self.jpegQuality = max(0.3, min(jpegQuality, 0.9))
         self.idleStopSeconds = max(1.0, idleStopSeconds)
         super.init()
     }
@@ -82,20 +79,6 @@ public final class ScreenStreamEngine: NSObject, SCStreamOutput, SCStreamDelegat
         idleStopWorkItem = item
         stateLock.unlock()
         sampleQueue.asyncAfter(deadline: .now() + idleStopSeconds, execute: item)
-    }
-
-    public func latestFreshFrame(
-        maxAgeSeconds: TimeInterval = 0.45,
-        matchingDisplayID: CGDirectDisplayID
-    ) -> StreamedScreenFrame? {
-        guard let newest = ring.newest(), newest.displayID == matchingDisplayID else {
-            return nil
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard (now - newest.verifiedAt) <= maxAgeSeconds, newest.jpegData != nil else {
-            return nil
-        }
-        return newest
     }
 
     public func lastError() -> String? {
@@ -150,7 +133,7 @@ public final class ScreenStreamEngine: NSObject, SCStreamOutput, SCStreamDelegat
 
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
+            guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) else {
                 stateLock.withLock {
                     isStarting = false
                     lastErrorMessage = "No shareable display found."
@@ -158,15 +141,14 @@ public final class ScreenStreamEngine: NSObject, SCStreamOutput, SCStreamDelegat
                 return
             }
 
-            let ownBundleID = Bundle.main.bundleIdentifier?.lowercased()
-            let excludedWindows = content.windows.filter { win in
-                guard let app = win.owningApplication else { return false }
-                let bid = app.bundleIdentifier.lowercased()
-                if let ownBundleID, bid == ownBundleID { return true }
-                return WindowScopeManager.isBlockedApp(bundleIdentifier: app.bundleIdentifier, appName: app.applicationName)
+            let ownPID = ProcessInfo.processInfo.processIdentifier
+            let excludedApps = content.applications.filter {
+                $0.processID == ownPID || WindowScopeManager.isBlockedByPolicyOrDefault(
+                    bundleIdentifier: $0.bundleIdentifier, appName: $0.applicationName
+                )
             }
 
-            let filter = SCContentFilter(display: scDisplay, excludingWindows: excludedWindows)
+            let filter = SCContentFilter(display: scDisplay, excludingApplications: excludedApps, exceptingWindows: [])
             let bounds = CGDisplayBounds(scDisplay.displayID)
             let scale = min(1.0, Double(maxEdge) / max(1.0, Double(bounds.width)))
             let outW = max(1, Int((Double(bounds.width) * scale).rounded()))
@@ -184,8 +166,9 @@ public final class ScreenStreamEngine: NSObject, SCStreamOutput, SCStreamDelegat
             try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
             try await newStream.startCapture()
 
-            gate.reset()
             stateLock.withLock {
+                gate.reset()
+                ring.reset()
                 self.stream = newStream
                 self.activeDisplayID = scDisplay.displayID
                 self.activeBounds = bounds
@@ -202,11 +185,18 @@ public final class ScreenStreamEngine: NSObject, SCStreamOutput, SCStreamDelegat
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sampleBuffer.isValid else { return }
+        guard type == .screen, sampleBuffer.isValid,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
+                as? [[SCStreamFrameInfo: Any]],
+              attachments.first?[.status] as? Int == SCFrameStatus.complete.rawValue else { return }
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
         let now = ProcessInfo.processInfo.systemUptime
-        let (displayID, bounds) = stateLock.withLock { (activeDisplayID, activeBounds) }
+        let target: (CGDirectDisplayID, CGRect)? = stateLock.withLock {
+            guard self.stream === stream else { return nil }
+            return (activeDisplayID, activeBounds)
+        }
+        guard let (displayID, bounds) = target else { return }
 
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         let extent = ciImage.extent
@@ -214,6 +204,9 @@ public final class ScreenStreamEngine: NSObject, SCStreamOutput, SCStreamDelegat
         guard let cgImage = ciContext.createCGImage(ciImage, from: extent) else { return }
         guard let lumaGrid = FrameGate.extractLumaGrid(from: cgImage, cols: gate.gridCols, rows: gate.gridRows) else { return }
 
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard self.stream === stream else { return }
         let gateRes = gate.check(
             lumaGrid: lumaGrid,
             width: cgImage.width,
@@ -228,7 +221,6 @@ public final class ScreenStreamEngine: NSObject, SCStreamOutput, SCStreamDelegat
         }
 
         autoreleasepool {
-            let jpegData = SetOfMarkAnnotator.encodeHighClarityJPEG(cgImage: cgImage, quality: jpegQuality)
             let mapping = ScreenMapping(
                 shotWidth: cgImage.width,
                 shotHeight: cgImage.height,
@@ -251,8 +243,7 @@ public final class ScreenStreamEngine: NSObject, SCStreamOutput, SCStreamDelegat
                 changedRect: gateRes.changedRect,
                 isSpinnerActive: gateRes.isSpinnerActive,
                 gridCols: gate.gridCols,
-                gridRows: gate.gridRows,
-                jpegData: jpegData
+                gridRows: gate.gridRows
             )
             ring.push(frame)
         }

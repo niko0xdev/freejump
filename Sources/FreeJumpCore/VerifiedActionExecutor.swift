@@ -46,6 +46,8 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
     private let workerName: String?
     private let workerColorIndex: Int?
     private let allowedResourceClasses: Set<ToolResourceClass>?
+    private let allowedToolNames: Set<MacToolName>?
+    private let requireApprovalForMutations: Bool
     private let resourceBroker: ResourceBroker?
     private let onPlanProposed: (@Sendable (SubtaskPlan) async -> Void)?
     private let onPlanRequested: (@Sendable (SubtaskPlan) async -> ParallelPlanDispatchOutcome)?
@@ -172,6 +174,8 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         workerName: String? = nil,
         workerColorIndex: Int? = nil,
         allowedResourceClasses: Set<ToolResourceClass>? = nil,
+        allowedToolNames: Set<MacToolName>? = nil,
+        requireApprovalForMutations: Bool = false,
         resourceBroker: ResourceBroker? = nil,
         onPlanProposed: (@Sendable (SubtaskPlan) async -> Void)? = nil,
         onPlanRequested: (@Sendable (SubtaskPlan) async -> ParallelPlanDispatchOutcome)? = nil,
@@ -201,6 +205,8 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         self.workerName = workerName
         self.workerColorIndex = workerColorIndex
         self.allowedResourceClasses = allowedResourceClasses
+        self.allowedToolNames = allowedToolNames
+        self.requireApprovalForMutations = requireApprovalForMutations
         self.resourceBroker = resourceBroker
         self.onPlanProposed = onPlanProposed
         self.onPlanRequested = onPlanRequested
@@ -364,6 +370,9 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             return .denied(reason: "Dry-run preview mode: action '\(operationLabel)' was previewed and not executed.")
         }
 
+        if requireApprovalForMutations, baseMode == .readOnly, call.name.isMutating {
+            return .denied(reason: "The session is read-only.")
+        }
         if let effectiveMode {
             if effectiveMode == .readOnly && call.name.isMutating {
                 return .denied(reason: "App '\(appName)' is set to Read-only in App Trust Policy.")
@@ -382,7 +391,8 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             focusedLabel: focusedLabel,
             secondaryActionName: secondaryActionName
         )
-        let autoAllowed = (effectiveMode == .auto) && (classification == nil)
+        let autoAllowed = effectiveMode == .auto && classification == nil
+            && !(requireApprovalForMutations && call.name.isMutating)
         if autoAllowed {
             guard await generationProvider() == startGen, inputStillAllowed else {
                 return .invalidated
@@ -559,6 +569,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             return (true, ["status": "refused", "error": "invalid_arguments", "message": "Invalid tool arguments."])
         }
 
+        if let allowedToolNames, !allowedToolNames.contains(call.name) {
+            return (true, ["status": "refused", "error": "tool_not_allowed_for_worker",
+                           "message": "This tool is outside the window task's allow-list."])
+        }
+
         // Enforce per-worker tool resource class allow-list.
         if let allowedResourceClasses, !allowedResourceClasses.contains(call.name.resourceClass) {
             return (true, [
@@ -600,22 +615,24 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
 
         case .readWindow(let windowRef, let query, let changesOnly):
             let startGen = await generationProvider()
-            let targetRect = scope.windowFrame(windowRef: windowRef)
+            let targetRect = presenceSink == nil ? nil : scope.windowFrame(windowRef: windowRef)
             let resolvedInfo = try? scope.resolveWindow(windowRef: windowRef)
-            let lookLabel = PresenceLabelSanitiser.label(
-                actionVerb: "Reading",
-                appName: resolvedInfo?.info.appName,
-                bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
-            )
-            await emitPresence(
-                generation: startGen,
-                phase: .looking,
-                targetRect: targetRect,
-                label: lookLabel.isEmpty ? "Reading window" : lookLabel,
-                toolKind: MacToolName.readWindow.rawValue,
-                appName: resolvedInfo?.info.appName,
-                bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
-            )
+            if presenceSink != nil {
+                let lookLabel = PresenceLabelSanitiser.label(
+                    actionVerb: "Reading",
+                    appName: resolvedInfo?.info.appName,
+                    bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
+                )
+                await emitPresence(
+                    generation: startGen,
+                    phase: .looking,
+                    targetRect: targetRect,
+                    label: lookLabel.isEmpty ? "Reading window" : lookLabel,
+                    toolKind: MacToolName.readWindow.rawValue,
+                    appName: resolvedInfo?.info.appName,
+                    bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
+                )
+            }
             do {
                 let filtered = try scope.readWindowFiltered(windowRef: windowRef, query: query, changesOnly: changesOnly)
                 let snapshot = filtered.snapshot
@@ -659,20 +676,22 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                     }
                 }
                 let result: (isError: Bool, payload: [String: Any]) = (false, payload)
-                let doneLabel = PresenceLabelSanitiser.label(
-                    actionVerb: "Read",
-                    appName: snapshot.appName,
-                    bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
-                )
-                await emitPresence(
-                    generation: startGen,
-                    phase: .done,
-                    targetRect: targetRect,
-                    label: doneLabel.isEmpty ? "Read window" : doneLabel,
-                    toolKind: MacToolName.readWindow.rawValue,
-                    appName: snapshot.appName,
-                    bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
-                )
+                if presenceSink != nil {
+                    let doneLabel = PresenceLabelSanitiser.label(
+                        actionVerb: "Read",
+                        appName: snapshot.appName,
+                        bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
+                    )
+                    await emitPresence(
+                        generation: startGen,
+                        phase: .done,
+                        targetRect: targetRect,
+                        label: doneLabel.isEmpty ? "Read window" : doneLabel,
+                        toolKind: MacToolName.readWindow.rawValue,
+                        appName: snapshot.appName,
+                        bundleIdentifier: resolvedInfo?.identity.bundleIdentifier
+                    )
+                }
                 let front = guiDriver.frontmostAppInfo()
                 return await attachDiscoveryHintIfNeeded(to: result, appName: snapshot.appName, bundleIdentifier: front.appName == snapshot.appName ? front.bundleIdentifier : nil)
             } catch let error as WindowScopeError {
