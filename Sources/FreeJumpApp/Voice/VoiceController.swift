@@ -40,6 +40,7 @@ final class VoiceController: ObservableObject {
     private let recorder = MicrophoneRecorder()
     private let synthesizer = AVSpeechSynthesizer()
     private var speechDelegate: SpeechDelegate?
+    private var activeUtterance: ObjectIdentifier?
     private var cancellables: Set<AnyCancellable> = []
     private var noteTask: Task<Void, Never>?
 
@@ -78,8 +79,8 @@ final class VoiceController: ObservableObject {
         recorder.onWindow = { [weak self] window, level in
             Task { @MainActor [weak self] in self?.receive(window, level: level) }
         }
-        let delegate = SpeechDelegate { [weak self] in
-            Task { @MainActor [weak self] in self?.speechFinished() }
+        let delegate = SpeechDelegate { [weak self] id in
+            Task { @MainActor [weak self] in self?.speechFinished(id) }
         }
         speechDelegate = delegate
         synthesizer.delegate = delegate
@@ -176,6 +177,13 @@ final class VoiceController: ObservableObject {
             note = nil
         } else if mode == .pushToTalk {
             cancelPushToTalk()
+        } else if phase == .transcribing {
+            transcription?.cancel()
+            transcription = nil
+            phase = .idle
+            partialTranscriptPreview = ""
+            note = nil
+            resumeHandsFreeIfNeeded()
         } else if phase == .speaking {
             stopSpeaking()
         }
@@ -301,18 +309,24 @@ final class VoiceController: ObservableObject {
                 var text: String?
                 // Only valid when nothing but quiet followed the early cut.
                 if let early, earlyCount != nil,
-                   let earlyText = try? await early.value,
+                   let earlyText = try? await withTaskCancellationHandler(operation: {
+                       try await early.value
+                   }, onCancel: { early.cancel() }),
                    !VoiceUtterance.cleanTranscript(earlyText).isEmpty {
                     text = earlyText
                 }
+                try Task.checkCancellation()
                 if text == nil {
                     text = try await self.makeTranscriber().transcribe(pcm: pcm, sampleRate: VoicePCM.sampleRate, language: self.settings.language)
                 }
+                try Task.checkCancellation()
                 self.handle(text ?? "", controlWords: false)
             } catch {
+                guard !Task.isCancelled else { return }
                 self.phase = .idle
                 self.show(Self.message(for: error))
             }
+            self.transcription = nil
             self.resumeHandsFreeIfNeeded()
         }
     }
@@ -343,8 +357,9 @@ final class VoiceController: ObservableObject {
                 let wakePhrase = settings.wakePhrase
                 earlyTask = Task { [weak self] in
                     let raw = try await transcriber.transcribe(pcm: Data(head), sampleRate: VoicePCM.sampleRate, language: language)
+                    try Task.checkCancellation()
                     await MainActor.run { [weak self] in
-                        guard let self else { return }
+                        guard let self, self.mode == .pushToTalk, !Task.isCancelled else { return }
                         let cleaned = VoiceUtterance.cleanTranscript(raw)
                         if !cleaned.isEmpty {
                             self.partialTranscriptPreview = cleaned
@@ -544,8 +559,8 @@ final class VoiceController: ObservableObject {
     // MARK: - Spoken replies
 
     private func turnFinished() {
-        guard settings.speakReplies, let model, !model.stopping,
-              let summary = SpokenSummary.make(from: model.latestCompletedMarkdown) else { return }
+        guard settings.speakReplies, !isStarting, mode != .pushToTalk, phase != .transcribing,
+              let model, !model.stopping, let summary = SpokenSummary.make(from: model.latestCompletedMarkdown) else { return }
         speak(summary)
     }
 
@@ -555,20 +570,24 @@ final class VoiceController: ObservableObject {
         let language = settings.language.isEmpty
             ? (Locale.current.language.languageCode?.identifier ?? "en")
             : settings.language
-        utterance.voice = AVSpeechSynthesisVoice(language: language)
-            ?? AVSpeechSynthesisVoice(language: speechLanguageCode(language))
+        utterance.voice = SpokenReplyLanguage.preferredTags(for: text, fallback: language)
+            .lazy.compactMap { AVSpeechSynthesisVoice(language: $0) }.first
+        activeUtterance = ObjectIdentifier(utterance)
         phase = .speaking
         synthesizer.speak(utterance)
     }
 
     func stopSpeaking() {
+        activeUtterance = nil
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
         if phase == .speaking { phase = .idle }
     }
 
-    private func speechFinished() {
+    private func speechFinished(_ id: ObjectIdentifier) {
+        guard activeUtterance == id else { return }
+        activeUtterance = nil
         if phase == .speaking { phase = .idle }
     }
 
@@ -586,8 +605,12 @@ final class VoiceController: ObservableObject {
 }
 
 private final class SpeechDelegate: NSObject, AVSpeechSynthesizerDelegate {
-    let onFinish: () -> Void
-    init(onFinish: @escaping () -> Void) { self.onFinish = onFinish }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { onFinish() }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { onFinish() }
+    let onFinish: (ObjectIdentifier) -> Void
+    init(onFinish: @escaping (ObjectIdentifier) -> Void) { self.onFinish = onFinish }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        onFinish(ObjectIdentifier(utterance))
+    }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        onFinish(ObjectIdentifier(utterance))
+    }
 }

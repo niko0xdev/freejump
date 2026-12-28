@@ -11,6 +11,22 @@ struct AppleSpeechTranscriber: SpeechTranscribing {
     var label: String { "Apple speech on this Mac" }
     var staysOnDevice: Bool { true }
 
+    static func availabilityKey(language: String) async -> String {
+        let locale = language.isEmpty ? Locale.current : Locale(identifier: language)
+        if #available(macOS 26, *), let supported = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
+            let transcriber = DictationTranscriber(locale: supported, preset: .shortDictation)
+            switch await AssetInventory.status(forModules: [transcriber]) {
+            case .installed: return "voice.engine.apple_installed"
+            case .supported, .downloading: return "voice.engine.apple_downloadable"
+            default: break
+            }
+        }
+        if SFSpeechRecognizer(locale: locale)?.supportsOnDeviceRecognition == true {
+            return "voice.engine.apple_installed"
+        }
+        return "voice.engine.apple_unavailable"
+    }
+
     func transcribe(pcm: Data, sampleRate: Int, language: String) async throws -> String {
         guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
             throw SpeechToTextError.permissionDenied

@@ -5329,6 +5329,54 @@
         }
       }
     },
+    "voice.engine.apple_installed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device recognition is available for this language."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy hỗ trợ nhận dạng cục bộ cho ngôn ngữ này."
+          }
+        }
+      }
+    },
+    "voice.engine.apple_downloadable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple downloads the on-device model the first time you use this language."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sẽ tải mô hình cục bộ vào lần đầu dùng ngôn ngữ này."
+          }
+        }
+      }
+    },
+    "voice.engine.apple_unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple on-device recognition is unavailable for this language. Local Whisper can use a multilingual model."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple chưa hỗ trợ nhận dạng cục bộ cho ngôn ngữ này. Bạn có thể dùng Whisper cục bộ với mô hình đa ngôn ngữ."
+          }
+        }
+      }
+    },
     "voice.engine.apple_hint": {
       "localizations": {
         "en": {

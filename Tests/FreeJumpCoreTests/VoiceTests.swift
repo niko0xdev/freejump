@@ -340,3 +340,21 @@ struct VoiceMicButtonPresentationTests {
         #expect(extreme[2] == 0.15)
     }
 }
+
+
+@Test func bilingualSpokenReplyUsesTheMatchingLocale() {
+    let english = "The requested report is ready and the window is open."
+    let vietnamese = "Tôi đã mở cửa sổ cài đặt và tìm thấy tùy chọn giọng nói."
+    #expect(SpokenReplyLanguage.preferredTags(for: english, fallback: "en-GB").first == "en-GB")
+    #expect(SpokenReplyLanguage.preferredTags(for: vietnamese, fallback: "en-US").first == "vi-VN")
+    #expect(SpokenReplyLanguage.preferredTags(for: english, fallback: "vi-VN").first == "en-US")
+    #expect(SpokenReplyLanguage.preferredTags(for: "OK", fallback: "vi-VN").first == "vi-VN")
+}
+
+@Test func localWhisperSupportsTheNativeServerPath() throws {
+    let transcriber = OpenAICompatibleTranscriber(baseURLString: "http://127.0.0.1:8080/inference",
+                                                   model: "whisper-1", apiKey: nil, loopbackOnly: true)
+    #expect(try transcriber.validatedEndpoint().path == "/inference")
+    #expect(try OpenAICompatibleTranscriber.endpoint(for: "https://service.example/inference",
+                                                      allowWhisperInference: true).path == "/inference/v1/audio/transcriptions")
+}
