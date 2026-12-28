@@ -357,7 +357,6 @@ struct VoiceMicButtonPresentationTests {
     }
 }
 
-
 @Test func bilingualSpokenReplyUsesTheMatchingLocale() {
     let english = "The requested report is ready and the window is open."
     let vietnamese = "Tôi đã mở cửa sổ cài đặt và tìm thấy tùy chọn giọng nói."

@@ -88,11 +88,15 @@ struct VoiceSettingsPane: View {
                 .font(.system(size: 13))
             hint(Localizer.string("voice.settings.speak_replies_hint"))
             HStack(spacing: 8) {
-                Button("English") { voice.speak("FreeJump is ready to read replies on this Mac.") }
-                Button("Tiếng Việt") { voice.speak("FreeJump sẵn sàng đọc câu trả lời trên máy Mac này.") }
+                Button("English") {
+                    voice.speak("FreeJump is ready to read replies on this Mac.", previewLanguage: "en-US")
+                }
+                Button("Tiếng Việt") {
+                    voice.speak("FreeJump sẵn sàng đọc câu trả lời trên máy Mac này.", previewLanguage: "vi-VN")
+                }
             }
             .buttonStyle(FJSecondaryButtonStyle())
-            .disabled(voice.phase == .listening || voice.phase == .transcribing)
+            .disabled(voice.isStarting || voice.phase == .listening || voice.phase == .transcribing)
 
             Toggle(Localizer.string("voice.settings.barge_in"), isOn: $voice.settings.bargeInEnabled)
                 .font(.system(size: 13))

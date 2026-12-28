@@ -54,7 +54,7 @@ final class VoiceController: ObservableObject {
 
     // Hands-free
     private var vad = EnergyVAD()
-    private var handsFreeBusy = false
+    private var handsFreeTranscription: Task<Void, Never>?
     private var bargeIn = VoiceBargeInDetector()
     private var bargeInStartedAt = Date()
 
@@ -249,7 +249,7 @@ final class VoiceController: ObservableObject {
         guard await ensureMicrophone(), await ensureSpeechRecognition() else { return }
         // Pause hands-free while the talk keys are held; one owner of the mic.
         let resumeHandsFree = handsFreeActive
-        if resumeHandsFree { recorder.stop() }
+        if resumeHandsFree { stopHandsFree() }
         recording = Data()
         overflow = false
         pause = TrailingPauseTracker()
@@ -284,18 +284,24 @@ final class VoiceController: ObservableObject {
         resetLevels()
 
         if overflow {
+            early?.cancel()
+            partialTranscriptPreview = ""
             phase = .idle
             show(Self.message(for: SpeechToTextError.tooLong(seconds: Int(VoicePCM.maxTalkSeconds))))
             resumeHandsFreeIfNeeded()
             return
         }
         guard !pcm.isEmpty else {
+            early?.cancel()
+            partialTranscriptPreview = ""
             phase = .idle
             show(Localizer.string(wasButton ? "voice.note.no_speech" : "voice.note.hold_keys"))
             resumeHandsFreeIfNeeded()
             return
         }
         guard VoiceUtterance.heardSpeech(pcm) else {
+            early?.cancel()
+            partialTranscriptPreview = ""
             phase = .idle
             show(Localizer.string("voice.note.no_speech"))
             resumeHandsFreeIfNeeded()
@@ -393,13 +399,13 @@ final class VoiceController: ObservableObject {
                     if let model, model.busy {
                         model.status = Localizer.string("voice.status.barge_in")
                     }
-                    handsFreeBusy = false
+                    cancelHandsFreeTranscription()
                     vad = EnergyVAD()
                     _ = vad.feed(window)
                     return
                 }
             }
-            guard !handsFreeBusy, phase != .speaking else { return }
+            guard handsFreeTranscription == nil, phase != .speaking else { return }
             if case .speechEnded(let pcm)? = vad.feed(window) {
                 handsFreeUtterance(pcm)
             }
@@ -444,12 +450,18 @@ final class VoiceController: ObservableObject {
     }
 
     private func stopHandsFree() {
+        cancelHandsFreeTranscription()
         if mode == .handsFree {
             recorder.stop()
             mode = .none
         }
         handsFreeActive = false
         resetLevels()
+    }
+
+    private func cancelHandsFreeTranscription() {
+        handsFreeTranscription?.cancel()
+        handsFreeTranscription = nil
     }
 
     private func resumeHandsFreeIfNeeded() {
@@ -460,19 +472,17 @@ final class VoiceController: ObservableObject {
 
     private func handsFreeUtterance(_ pcm: Data) {
         guard VoiceUtterance.heardSpeech(pcm) else { return }
-        handsFreeBusy = true
         let transcriber = makeTranscriber()
         let language = settings.language
         let phrase = settings.wakePhrase
-        Task { [weak self] in
-            defer { self?.handsFreeBusy = false }
-            guard let text = try? await transcriber.transcribe(pcm: pcm, sampleRate: VoicePCM.sampleRate, language: language) else {
-                return
-            }
+        handsFreeTranscription = Task { [weak self] in
+            let text = try? await transcriber.transcribe(pcm: pcm, sampleRate: VoicePCM.sampleRate, language: language)
+            guard !Task.isCancelled, let self else { return }
+            self.handsFreeTranscription = nil
             // Speech not addressed to FreeJump is dropped, never shown or kept.
-            guard let request = WakePhrase.strip(text, phrase: phrase), !request.isEmpty else { return }
-            self?.revealComposer?()
-            self?.handle(request, controlWords: true)
+            guard let text, let request = WakePhrase.strip(text, phrase: phrase), !request.isEmpty else { return }
+            self.revealComposer?()
+            self.handle(request, controlWords: true)
         }
     }
 
@@ -564,13 +574,16 @@ final class VoiceController: ObservableObject {
         speak(summary)
     }
 
-    func speak(_ text: String) {
+    func speak(_ text: String, previewLanguage: String? = nil) {
+        guard !isStarting, mode != .pushToTalk, phase != .transcribing else { return }
         stopSpeaking()
         let utterance = AVSpeechUtterance(string: text)
         let language = settings.language.isEmpty
             ? (Locale.current.language.languageCode?.identifier ?? "en")
             : settings.language
-        utterance.voice = SpokenReplyLanguage.preferredTags(for: text, fallback: language)
+        let tags = previewLanguage.map { [$0, speechLanguageCode($0)] }
+            ?? SpokenReplyLanguage.preferredTags(for: text, fallback: language)
+        utterance.voice = tags
             .lazy.compactMap { AVSpeechSynthesisVoice(language: $0) }.first
         activeUtterance = ObjectIdentifier(utterance)
         phase = .speaking
