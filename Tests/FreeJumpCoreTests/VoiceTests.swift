@@ -214,6 +214,22 @@ struct SpeechToTextTests {
         }
     }
 
+    @Test("A cancelled speech request does not launch fallback transcription")
+    func cancelledSpeechDoesNotFallback() async {
+        let cancelled = OpenAICompatibleTranscriber(
+            baseURLString: "https://api.example/v1", model: "m", apiKey: "k"
+        ) { _ in
+            throw URLError(.cancelled)
+        }
+        let chain = FallbackTranscriber([
+            cancelled,
+            Stub(label: "fallback", staysOnDevice: true, result: .success("unexpected output")),
+        ])
+        await #expect(throws: CancellationError.self) {
+            try await chain.transcribe(pcm: Data(), sampleRate: 16_000, language: "vi-VN")
+        }
+    }
+
     @Test("Fallback tries the next engine and reports the first error")
     func fallback() async throws {
         final class Box: @unchecked Sendable { var label: String? }
@@ -339,4 +355,25 @@ struct VoiceMicButtonPresentationTests {
         #expect(extreme[1] == 0.15)
         #expect(extreme[2] == 0.15)
     }
+}
+
+@Test func bilingualSpokenReplyUsesTheMatchingLocale() {
+    let english = "The requested report is ready and the window is open."
+    let vietnamese = "Tôi đã mở cửa sổ cài đặt và tìm thấy tùy chọn giọng nói."
+    #expect(SpokenReplyLanguage.preferredTags(for: english, fallback: "en-GB").first == "en-GB")
+    #expect(SpokenReplyLanguage.preferredTags(for: vietnamese, fallback: "en-US").first == "vi-VN")
+    #expect(SpokenReplyLanguage.preferredTags(for: english, fallback: "vi-VN").first == "en-US")
+    #expect(SpokenReplyLanguage.preferredTags(for: "OK", fallback: "vi-VN").first == "vi-VN")
+}
+
+@Test func localWhisperSupportsTheNativeServerPath() throws {
+    let transcriber = OpenAICompatibleTranscriber(baseURLString: "http://127.0.0.1:8080/inference",
+                                                   model: "whisper-1", apiKey: nil, loopbackOnly: true)
+    #expect(try transcriber.validatedEndpoint().path == "/inference")
+    #expect(try OpenAICompatibleTranscriber.endpoint(for: "https://service.example/inference",
+                                                      allowWhisperInference: true).path == "/inference/v1/audio/transcriptions")
+    let request = try transcriber.makeRequest(pcm: Data(), sampleRate: 16_000, language: "", boundary: "B")
+    let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
+    let systemCode = Locale.current.language.languageCode?.identifier ?? "en"
+    #expect(body.contains("name=\"language\"\r\n\r\n\(systemCode)\r\n--B"))
 }

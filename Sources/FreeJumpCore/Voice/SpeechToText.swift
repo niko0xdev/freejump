@@ -77,12 +77,21 @@ public enum PCMWave {
 
 public typealias SpeechHTTPSender = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
 
+private final class LoopbackSpeechDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 private let loopbackSpeechSession: URLSession = {
     let cfg = URLSessionConfiguration.ephemeral
     cfg.connectionProxyDictionary = [:]
     cfg.timeoutIntervalForRequest = 30
     cfg.timeoutIntervalForResource = 60
-    return URLSession(configuration: cfg)
+    return URLSession(configuration: cfg, delegate: LoopbackSpeechDelegate(), delegateQueue: nil)
 }()
 
 public let defaultSpeechHTTPSender: SpeechHTTPSender = { request in
@@ -126,7 +135,7 @@ public struct OpenAICompatibleTranscriber: SpeechTranscribing {
 
     /// The transcription endpoint for a base URL. Accepts the base with or
     /// without a version segment, or the full endpoint.
-    public static func endpoint(for base: String) throws -> URL {
+    public static func endpoint(for base: String, allowWhisperInference: Bool = false) throws -> URL {
         var text = base.trimmingCharacters(in: .whitespacesAndNewlines)
         while text.hasSuffix("/") { text.removeLast() }
         guard var comps = URLComponents(string: text),
@@ -138,7 +147,8 @@ public struct OpenAICompatibleTranscriber: SpeechTranscribing {
         comps.query = nil
         comps.fragment = nil
         var path = comps.path
-        if !path.hasSuffix("/audio/transcriptions") {
+        let nativeWhisper = allowWhisperInference && RouterProfileV2.isLoopbackHost(host) && path == "/inference"
+        if !nativeWhisper && !path.hasSuffix("/audio/transcriptions") {
             let last = path.split(separator: "/").last.map(String.init) ?? ""
             let isVersion = last.count >= 2 && last.first == "v" && last.dropFirst().allSatisfy(\.isNumber)
             path += isVersion ? "/audio/transcriptions" : "/v1/audio/transcriptions"
@@ -149,7 +159,7 @@ public struct OpenAICompatibleTranscriber: SpeechTranscribing {
     }
 
     public func validatedEndpoint() throws -> URL {
-        let url = try Self.endpoint(for: baseURLString)
+        let url = try Self.endpoint(for: baseURLString, allowWhisperInference: loopbackOnly)
         let loopback = RouterProfileV2.isLoopbackHost(url.host ?? "")
         if loopbackOnly && !loopback { throw SpeechToTextError.notLoopback }
         if !loopback && url.scheme?.lowercased() != "https" { throw SpeechToTextError.insecureURL }
@@ -173,7 +183,10 @@ public struct OpenAICompatibleTranscriber: SpeechTranscribing {
         }
         field("model", model.isEmpty ? "whisper-1" : model)
         field("response_format", "json")
-        let code = speechLanguageCode(language)
+        var code = speechLanguageCode(language)
+        if code.isEmpty, loopbackOnly, url.path == "/inference" {
+            code = Locale.current.language.languageCode?.identifier ?? "en"
+        }
         if !code.isEmpty { field("language", code) }
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
         body.append(PCMWave.wav(pcm: pcm, sampleRate: sampleRate))
@@ -193,6 +206,7 @@ public struct OpenAICompatibleTranscriber: SpeechTranscribing {
         } catch let error as URLError {
             switch error.code {
             case .timedOut: throw SpeechToTextError.timedOut
+            case .cancelled: throw CancellationError()
             default: throw SpeechToTextError.unreachable
             }
         }
@@ -226,13 +240,17 @@ public struct FallbackTranscriber: SpeechTranscribing {
     public func transcribe(pcm: Data, sampleRate: Int, language: String) async throws -> String {
         var firstError: Error?
         for (index, transcriber) in chain.enumerated() {
+            try Task.checkCancellation()
             do {
                 let text = try await transcriber.transcribe(pcm: pcm, sampleRate: sampleRate, language: language)
+                try Task.checkCancellation()
                 if index > 0 {
                     onFallback?(transcriber.label, firstError as? SpeechToTextError)
                 }
                 return text
             } catch {
+                if error is CancellationError { throw error }
+                try Task.checkCancellation()
                 if firstError == nil { firstError = error }
             }
         }

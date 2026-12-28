@@ -19,16 +19,30 @@ FreeJump drives agent CLIs that take text, so voice is an input method: what you
 | Engine | Where audio goes | Notes |
 | --- | --- | --- |
 | **On this Mac** (default) | Nowhere | Apple's speech recognition on device: SpeechAnalyzer's `DictationTranscriber` on macOS 26 and later, `SFSpeechRecognizer` with on-device recognition required on macOS 14 and 15. It never falls back to Apple's servers. |
-| **Whisper here** | A server on this Mac | Any OpenAI-compatible Whisper server you run yourself (whisper.cpp, faster-whisper). Only `localhost`, `127.0.0.1`, or `::1` is accepted. |
+| **Whisper here** | A server on this Mac | whisper.cpp's native `/inference` or an OpenAI-compatible Whisper server you run yourself. Only `localhost`, `127.0.0.1`, or `::1` is accepted. |
 | **Service** | The service you choose | Any OpenAI-compatible `/v1/audio/transcriptions` endpoint: OpenAI, Groq, or your router. https is required unless the host is loopback. The key is stored in the Keychain. |
+
+**On this Mac** shows whether the selected language is ready, has an Apple model to download, or is unavailable. The first use of a downloadable language may take longer while macOS installs the model.
 
 When the chosen engine fails, FreeJump can try Apple's on-device speech next (on by default), and says so in the composer.
 
 **Early transcription** starts transcribing in the pause before you let go of the keys, so the text is ready sooner. If you talk again, the early result is thrown away. The default, **When on this Mac**, only does this when audio stays on the Mac, because a service may otherwise be called twice for one request.
 
+### English and Vietnamese with local Whisper
+
+If Apple speech is unavailable for your language, start with the multilingual `ggml-base-q5_1.bin` from [whisper.cpp's model library](https://huggingface.co/ggerganov/whisper.cpp/tree/main). Run the CPU-only server with the settings below.
+
+```sh
+whisper-server --host 127.0.0.1 --port 8080 -m /path/to/ggml-base-q5_1.bin -ng -t 4 -bs 5 -bo 5
+```
+
+In **Settings › Voice**, choose **Whisper here**, enter `http://127.0.0.1:8080/inference`, and select **English** or **Tiếng Việt** for the language you plan to speak. If English is your only input language and memory is tight, the smaller multilingual `ggml-tiny-q5_1.bin` with `-t 6 -bs 3 -bo 3` used about 28% less peak RAM on the held-out samples. The tiny model had substantially higher Vietnamese character error. See the [100-configuration benchmark](eval/local-voice.md).
+
 ## Read replies aloud
 
 Off by default. When on, a short summary of each finished turn (no code, links, or tables, at most a couple of sentences) is spoken with the Mac's own voices. The talk shortcut, or **Stop** in the composer, stops it.
+
+Use the **English** and **Tiếng Việt** buttons in Voice settings to hear the Mac's voices. FreeJump detects English or Vietnamese in longer replies and uses the matching voice. Short or ambiguous replies use the configured language or the system language.
 
 ## Hands-free
 
@@ -49,5 +63,5 @@ Off by default, and only available when speech to text stays on this Mac, so a s
 
 The design follows ideas from two companions, reworked for agents that take text:
 
-- **Freefall** (MIT) uses push to talk, a silence gate, noise tag cleanup, whole-utterance stop words, a chain of speech-to-text engines ending in Apple's on-device speech, and early transcription. FreeJump reimplements these in Swift; no Freefall code is vendored.
-- **Skydive** runs an always-on realtime voice session with spoken replies. FreeJump keeps voice on the Mac by default and leaves realtime speech-to-speech out, since its agents are text CLIs.
+- **Freefall** uses push to talk, early transcription and an on-device speech fallback. It also documents loopback-only Whisper and explicit locale selection for short commands. [Freefall](https://github.com/walidboulanouar/freefall)
+- **Skydive** streams screen and audio and lets the user interrupt in real time. In FreeJump, push to talk stops spoken replies and cancelling discards pending recognition. [Skydive](https://openai.com/index/meet-skydive/)
