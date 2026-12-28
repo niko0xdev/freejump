@@ -16,6 +16,7 @@ public struct ScreenCaptureResult: Equatable, Sendable {
     public let imagePath: String
     public let mapping: ScreenMapping
     public let frameHash: String
+    public let observationFrameSeq: UInt64?
 
     public init(
         jpegBase64: String,
@@ -27,7 +28,8 @@ public struct ScreenCaptureResult: Equatable, Sendable {
         frontmostTitle: String,
         imagePath: String,
         mapping: ScreenMapping? = nil,
-        frameHash: String? = nil
+        frameHash: String? = nil,
+        observationFrameSeq: UInt64? = nil
     ) {
         self.jpegBase64 = jpegBase64
         self.width = width
@@ -37,6 +39,7 @@ public struct ScreenCaptureResult: Equatable, Sendable {
         self.frontmostApp = frontmostApp
         self.frontmostTitle = frontmostTitle
         self.imagePath = imagePath
+        self.observationFrameSeq = observationFrameSeq
         self.mapping = mapping ?? ScreenMapping(
             shotWidth: width,
             shotHeight: height,
@@ -945,6 +948,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             let observedApp: String
             let observedTitle: String
             let matchingAXWindow: AXUIElement?
+            let observedDisplayID: CGDirectDisplayID?
 
             if let windowPID {
                 guard isAccessibilityTrusted, windowPID != ownPID,
@@ -979,6 +983,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                 observedApp = appName
                 observedTitle = scopedWindow?.identity.title ?? window.title ?? ""
                 matchingAXWindow = axWindow
+                observedDisplayID = nil
             } else {
                 let display: SCDisplay
                 if let agentScreen {
@@ -1012,6 +1017,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                     observedTitle = front.windowTitle
                 }
                 matchingAXWindow = nil
+                observedDisplayID = display.displayID
             }
 
             let originX = Double(bounds.minX)
@@ -1039,6 +1045,11 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             config.showsCursor = false
             config.captureResolution = .nominal
 
+            // Bind the snapshot to a conservative watermark from before capture.
+            // The ring may advance while ScreenCaptureKit or OCR is running.
+            let observationFrameSeq = ScreenStreamEngine.shared.ring.newest().flatMap { frame in
+                frame.displayID == observedDisplayID ? frame.seq : nil
+            }
             let rawImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             let mapping = ScreenMapping(
                 shotWidth: rawImage.width,
@@ -1095,7 +1106,8 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                     frontmostApp: observedApp,
                     frontmostTitle: observedTitle,
                     imagePath: imagePath,
-                    mapping: mapping
+                    mapping: mapping,
+                    observationFrameSeq: observationFrameSeq
                 ))
             }
             return encoded

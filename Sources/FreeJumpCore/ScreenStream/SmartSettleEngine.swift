@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 public struct SmartSettleConfig: Sendable {
@@ -26,6 +27,8 @@ public struct SmartSettleObservation: Sendable {
     public let axSignature: String
     public let axBusyIndicatorPresent: Bool
     public let now: TimeInterval
+    let confirmedWindowReaction: Bool
+    let waitingForWindowSample: Bool
 
     public init(
         frameChangesCount: UInt64,
@@ -33,7 +36,9 @@ public struct SmartSettleObservation: Sendable {
         spinnerActive: Bool,
         axSignature: String,
         axBusyIndicatorPresent: Bool,
-        now: TimeInterval
+        now: TimeInterval,
+        confirmedWindowReaction: Bool = false,
+        waitingForWindowSample: Bool = false
     ) {
         self.frameChangesCount = frameChangesCount
         self.lastChangedAt = lastChangedAt
@@ -41,6 +46,8 @@ public struct SmartSettleObservation: Sendable {
         self.axSignature = axSignature
         self.axBusyIndicatorPresent = axBusyIndicatorPresent
         self.now = now
+        self.confirmedWindowReaction = confirmedWindowReaction
+        self.waitingForWindowSample = waitingForWindowSample
     }
 }
 
@@ -80,7 +87,7 @@ public struct SmartSettleEvaluator: Sendable {
         let elapsed = max(0, obs.now - startedAt)
         let pixelChanged = obs.frameChangesCount > baselineFrameChanges
         let axChanged = obs.axSignature != baselineAXSignature
-        let sawReaction = pixelChanged || axChanged
+        let sawReaction = pixelChanged || axChanged || obs.confirmedWindowReaction
         let hardCap = config.reactCapSeconds + config.extraCapSeconds
 
         if elapsed >= hardCap {
@@ -95,15 +102,19 @@ public struct SmartSettleEvaluator: Sendable {
             return .wait(reason: "spinner_active")
         }
 
+        if obs.confirmedWindowReaction {
+            return .settled(reason: "window_ax_confirmed", needsFreshFrame: false)
+        }
+
         if pixelChanged, let lastChangedAt = obs.lastChangedAt {
             let quietFor = max(0, obs.now - lastChangedAt)
-            if quietFor < config.quietWindowSeconds {
+            if quietFor < config.quietWindowSeconds || obs.waitingForWindowSample {
                 return .wait(reason: "screen_still_changing")
             }
             return .settled(reason: "pixel_quiet", needsFreshFrame: false)
         }
 
-        if axChanged {
+        if axChanged && !obs.waitingForWindowSample {
             if elapsed < min(0.18, config.quietWindowSeconds) {
                 return .wait(reason: "ax_changed_settling")
             }
@@ -127,7 +138,7 @@ public struct SmartSettleEvaluator: Sendable {
             switch evaluator.evaluate(obs) {
             case .settled(let reason, let needsFreshFrame):
                 let sawReaction = obs.frameChangesCount > evaluator.baselineFrameChanges
-                    || obs.axSignature != evaluator.baselineAXSignature
+                    || obs.axSignature != evaluator.baselineAXSignature || obs.confirmedWindowReaction
                 return .settled(reason: reason, needsFreshFrame: needsFreshFrame, sawReaction: sawReaction)
             case .wait:
                 let ns = UInt64(max(0.01, evaluator.config.pollIntervalSeconds) * 1_000_000_000)
@@ -135,5 +146,59 @@ public struct SmartSettleEvaluator: Sendable {
             }
         }
         return .cancelled
+    }
+}
+
+
+struct WindowFrameActivity {
+    let count: UInt64
+    let lastChangedAt: TimeInterval?
+    let spinnerActive: Bool
+    let hasLaterSample: Bool
+}
+
+/// Combines samples from the same observed window. Pixel-only progress waits
+/// for another capture rather than assuming the space between frames was quiet.
+public struct WindowSettleTracker: Sendable {
+    public let bounds: CGRect
+    public let baselineSignature: String
+    private let frameSeq: UInt64?
+    private var previousSignature: String?
+    private var previousReadAt: TimeInterval?
+    private let minimumReadInterval: TimeInterval
+
+    public init(bounds: CGRect, baselineSignature: String, frameSeq: UInt64?, minimumReadInterval: TimeInterval) {
+        self.bounds = bounds
+        self.baselineSignature = baselineSignature
+        self.frameSeq = frameSeq
+        self.minimumReadInterval = minimumReadInterval
+    }
+
+    public static func pollMilliseconds(speed: ActionSpeed) -> Int {
+        speed == .fast ? 20 : speed.scaledSettleMilliseconds(50)
+    }
+
+    public mutating func observe(
+        signature: String?, isBusy: Bool, now: TimeInterval, ring: FrameRing
+    ) -> SmartSettleObservation {
+        let activity = signature == nil ? nil : frameSeq.flatMap { ring.windowActivity(in: bounds, since: $0) }
+        let confirmed = signature.map { current in
+            !current.isEmpty && current != baselineSignature && current == previousSignature &&
+            previousReadAt.map { now - $0 >= minimumReadInterval } == true
+        } ?? false
+        if isBusy || signature != previousSignature {
+            previousSignature = isBusy ? nil : signature
+            previousReadAt = isBusy ? nil : now
+        }
+        return SmartSettleObservation(
+            frameChangesCount: activity?.count ?? 0,
+            lastChangedAt: activity?.lastChangedAt,
+            spinnerActive: activity?.spinnerActive ?? false,
+            axSignature: baselineSignature,
+            axBusyIndicatorPresent: isBusy,
+            now: now,
+            confirmedWindowReaction: confirmed && (activity?.count ?? 0) < 2,
+            waitingForWindowSample: activity.map { $0.count > 0 && !$0.hasLaterSample } ?? false
+        )
     }
 }

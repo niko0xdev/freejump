@@ -35,6 +35,7 @@ public enum VerifiedActionOutcome: Equatable, Sendable {
 /// execution with zero automatic retries.
 public final class VerifiedActionExecutor: @unchecked Sendable {
     private let scope: WindowScopeManager
+    private let frameRing: FrameRing
     private let approvalGate: ApprovalGate
     private let guiDriver: any MacGUIDriver
     private let generationProvider: @Sendable () async -> UInt64
@@ -191,9 +192,11 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         mobileDriver: any MobileDeviceDriver = LiveMobileDeviceDriver.shared,
         targetPIDProvider: (@Sendable () -> pid_t?)? = nil,
         permissionModeProvider: (@Sendable () -> PermissionMode)? = nil,
-        auditLog: ActionAuditLog? = ActionAuditLog.shared
+        auditLog: ActionAuditLog? = ActionAuditLog.shared,
+        frameRing: FrameRing = ScreenStreamEngine.shared.ring
     ) {
         self.scope = scope
+        self.frameRing = frameRing
         self.approvalGate = approvalGate
         self.guiDriver = guiDriver
         self.generationProvider = generationProvider
@@ -536,13 +539,20 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         await executeTool(name: name, arguments: arguments, verifyPressView: nil)
     }
 
+    func executeObservedClick(
+        arguments: [String: Any], beforeDispatch: @escaping () async -> Bool
+    ) async -> (isError: Bool, payload: [String: Any]) {
+        await executeTool(name: "click", arguments: arguments, verifyPressView: nil, beforeClick: beforeDispatch)
+    }
+
     private var inputStillAllowed: Bool {
         guard !Task.isCancelled else { return false }
         return guiDriver.inputDispatchFence.map { $0.allows($0.currentPermit()) } ?? true
     }
 
     private func executeTool(
-        name: String, arguments: [String: Any], observePressEffect: Bool = false, expectedPressText: String? = nil, verifyPressView: (() async -> Bool)?
+        name: String, arguments: [String: Any], observePressEffect: Bool = false, expectedPressText: String? = nil,
+        verifyPressView: (() async -> Bool)?, beforeClick: (() async -> Bool)? = nil
     ) async -> (isError: Bool, payload: [String: Any]) {
         let permit = guiDriver.inputDispatchFence?.currentPermit()
         if guiDriver.inputDispatchFence != nil && permit == nil {
@@ -553,12 +563,13 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                 return (true, ["status": "refused", "error": "input_stopped", "message": "Input has stopped."])
             }
             return await dispatchTool(name: name, arguments: arguments, observePressEffect: observePressEffect,
-                                      expectedPressText: expectedPressText, verifyPressView: verifyPressView)
+                                      expectedPressText: expectedPressText, verifyPressView: verifyPressView, beforeClick: beforeClick)
         }
     }
 
     private func dispatchTool(
-        name: String, arguments: [String: Any], observePressEffect: Bool = false, expectedPressText: String? = nil, verifyPressView: (() async -> Bool)?
+        name: String, arguments: [String: Any], observePressEffect: Bool = false, expectedPressText: String? = nil,
+        verifyPressView: (() async -> Bool)?, beforeClick: (() async -> Bool)? = nil
     ) async -> (isError: Bool, payload: [String: Any]) {
         let call: ValidatedMacToolCall
         do {
@@ -1235,7 +1246,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
                         "status": "ok",
                         "changed": true,
                         "frame_hash": cap.frameHash,
-                        "frame_seq": ScreenStreamEngine.shared.ring.newest()?.seq ?? 0,
+                        "frame_seq": cap.observationFrameSeq ?? 0,
                         "frontmost_app": cap.frontmostApp,
                         "frontmost_title": cap.frontmostTitle,
                         "width": cap.width,
@@ -1264,7 +1275,7 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
 
         case .click(let x, let y, let button, let clicks, let expectedFrameSeq):
             if let expectedFrameSeq, expectedFrameSeq > 0,
-               ScreenStreamEngine.shared.ring.isPointStale(globalX: x, globalY: y, since: expectedFrameSeq) {
+               frameRing.isPointStale(globalX: x, globalY: y, since: expectedFrameSeq) {
                 return (true, [
                     "status": "refused",
                     "error": "stale_target",
@@ -1313,6 +1324,16 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
             )
             guard await leadBeforePointerActionIfNeeded(generation: startGen, isPointerTool: true) else {
                 return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            if let beforeClick, !(await beforeClick()) {
+                return (true, ["status": "refused", "error": "stale_target", "message": "The observed window changed. Re-observe before clicking."])
+            }
+            guard await generationProvider() == startGen, inputStillAllowed else {
+                return (true, ["status": "refused", "error": "stale_generation", "message": "Session changed or stopped before dispatch."])
+            }
+            if let expectedFrameSeq, expectedFrameSeq > 0,
+               frameRing.isPointStale(globalX: x, globalY: y, since: expectedFrameSeq) {
+                return (true, ["status": "refused", "error": "stale_target", "message": "The observation is stale. Re-observe before clicking."])
             }
             let outcome = guiDriver.click(x: x, y: y, button: button, clicks: clicks)
             if !outcome.isError {

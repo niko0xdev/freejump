@@ -161,8 +161,7 @@ public final class FrameRing: @unchecked Sendable {
     }
 
     /// Cell-level stale-click guard (FreeFall PR #2218 / Issues #3212, #3496).
-    /// Returns true ONLY when a frame newer than `referenceSeq` changed in a grid cell within
-    /// `padCells` of `(globalX, globalY)`, ignoring unrelated clock/corner updates.
+    /// Refuses missing references and changes near the point while ignoring changes elsewhere.
     public func isPointStale(
         globalX: Double,
         globalY: Double,
@@ -170,7 +169,11 @@ public final class FrameRing: @unchecked Sendable {
         padCells: Int = 1
     ) -> Bool {
         let snapshot = lock.withLock { frames }
-        for frame in snapshot where frame.seq > referenceSeq && frame.changed {
+        guard let reference = snapshot.first(where: { $0.seq == referenceSeq }),
+              reference.mapping.toShot(globalX: globalX, globalY: globalY) != nil else { return true }
+        for frame in snapshot where frame.seq > referenceSeq {
+            guard frame.displayID == reference.displayID, frame.mapping == reference.mapping else { return true }
+            guard frame.changed else { continue }
             // If a full-frame/resize change occurred (empty changedCells with full changedRect), mark stale.
             if frame.changedCells.isEmpty {
                 if let rect = frame.changedRect,
@@ -197,6 +200,38 @@ public final class FrameRing: @unchecked Sendable {
             }
         }
         return false
+    }
+
+    func windowActivity(in bounds: CGRect, since referenceSeq: UInt64) -> WindowFrameActivity? {
+        let snapshot = lock.withLock { frames }
+        guard let reference = snapshot.first(where: { $0.seq == referenceSeq }),
+              let newest = snapshot.last else { return nil }
+        let mapping = reference.mapping
+        let display = CGRect(x: mapping.displayOriginX, y: mapping.displayOriginY,
+                             width: mapping.displayWidthPt, height: mapping.displayHeightPt)
+        guard !bounds.isEmpty, display.contains(bounds) else { return nil }
+        var count: UInt64 = 0
+        var lastChange: StreamedScreenFrame?
+        for frame in snapshot where frame.seq > referenceSeq {
+            guard frame.displayID == reference.displayID, frame.mapping == mapping else { return nil }
+            guard frame.changed else { continue }
+            let cellWidth = display.width / Double(frame.gridCols)
+            let cellHeight = display.height / Double(frame.gridRows)
+            let changedInWindow = frame.changedCells.isEmpty || frame.changedCells.contains { cell in
+                bounds.intersects(CGRect(x: display.minX + Double(cell.col) * cellWidth,
+                                         y: display.minY + Double(cell.row) * cellHeight,
+                                         width: cellWidth, height: cellHeight))
+            }
+            if changedInWindow {
+                count += 1
+                lastChange = frame
+            }
+        }
+        return WindowFrameActivity(
+            count: count, lastChangedAt: lastChange?.capturedAt,
+            spinnerActive: lastChange?.seq == newest.seq && newest.isSpinnerActive,
+            hasLaterSample: lastChange.map { newest.verifiedAt > $0.capturedAt } ?? false
+        )
     }
 
     public func waitForNextFrame(after seq: UInt64, timeout: TimeInterval) async -> StreamedScreenFrame? {
