@@ -223,6 +223,18 @@ func main() async {
     }
     let jsonOut = flagValue("--json")
     let mdOut = flagValue("--markdown")
+    if args.contains("--visual-latency") {
+        do {
+            let count = max(1, min(100, flagValue("--pairs").flatMap(Int.init) ?? 30))
+            let fps = max(1, min(60, flagValue("--fps").flatMap(Int.init) ?? 4))
+            try await VisualLatencyBenchmark.run(iterations: count, fps: fps)
+        } catch {
+            FileHandle.standardError.write(Data("Visual latency benchmark failed: \(error)\n".utf8))
+            exit(1)
+        }
+        return
+    }
+
 
     let winDriver = EvalFakeWindowDriver()
     let scope = WindowScopeManager(driver: winDriver)

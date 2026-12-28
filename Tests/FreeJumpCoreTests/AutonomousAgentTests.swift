@@ -1021,7 +1021,7 @@ struct AutonomousAgentTests {
         #expect(terminal?.outcome == .success(finalText: "Opened settings"))
     }
 
-    @Test("ask command emits needsInput and TurnCoordinator surfaces then clears needsUserInput")
+    @Test("ask command emits needsInput and TurnCoordinator surfaces then clears needsUserInput", .timeLimit(.minutes(1)))
     func askSetsAndClearsNeedsUserInput() async throws {
         let driver = AutoFakeGUIDriver()
         let executor = makeExecutor(driver: driver)
@@ -1050,22 +1050,29 @@ struct AutonomousAgentTests {
             secret: "",
             workspaceURL: URL(fileURLWithPath: "/tmp")
         )
-        _ = try await coordinator.send(prompt: "nhắn tin giúp tôi")
-        for _ in 0..<50 {
-            if await !coordinator.snapshot().isBusy { break }
-            try? await Task.sleep(for: .milliseconds(10))
+        let (snapshots, continuation) = AsyncStream<TurnCoordinatorSnapshot>.makeStream()
+        let listener = await coordinator.addListener { continuation.yield($0) }
+        defer {
+            continuation.finish()
+            Task { await coordinator.removeListener(listener) }
         }
-        let snap1 = await coordinator.snapshot()
+        var updates = snapshots.makeAsyncIterator()
+
+        func terminalSnapshot(for turnID: UUID) async -> TurnCoordinatorSnapshot? {
+            while let snapshot = await updates.next() {
+                if !snapshot.isBusy, snapshot.lastTerminal?.turnID == turnID { return snapshot }
+            }
+            return nil
+        }
+
+        let first = try await coordinator.send(prompt: "nhắn tin giúp tôi")
+        let snap1 = try #require(await terminalSnapshot(for: first))
         #expect(snap1.needsUserInput == true)
         #expect(snap1.statusText == "Needs your reply")
         #expect(snap1.lastTerminal?.needsInput == true)
 
-        _ = try await coordinator.send(prompt: "Gửi cho An")
-        for _ in 0..<50 {
-            if await !coordinator.snapshot().isBusy { break }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        let snap2 = await coordinator.snapshot()
+        let second = try await coordinator.send(prompt: "Gửi cho An")
+        let snap2 = try #require(await terminalSnapshot(for: second))
         #expect(snap2.needsUserInput == false)
         #expect(snap2.statusText == "Completed.")
         #expect(snap2.lastTerminal?.needsInput == false)
@@ -1157,6 +1164,59 @@ struct AutonomousAgentTests {
         )
         #expect(second.isError == true)
         #expect((second.payload["error"] as? String) == "approval_denied")
+    }
+
+    @Test("Fast GUI drops commands from a superseded model stream and applies steering")
+    func steeredStreamCannotDispatchOldCommands() async throws {
+        let driver = AutoFakeGUIDriver()
+        let (firstRequest, started) = AsyncStream<Void>.makeStream()
+        let sawUpdate = AutoLockedBox(false)
+        let backend = FastGUIBackend(
+            executor: makeExecutor(driver: driver), guiDriver: driver, provider: dummyProvider, maxSteps: 4,
+            perceptionMode: .axOnly, streamTransport: { request, onDelta in
+                if request.messages.contains(where: { $0.text.contains("Use the right window") }) {
+                    sawUpdate.value = true
+                    await onDelta("done \"Used the updated direction.\"\n")
+                } else {
+                    started.yield(())
+                    try? await Task.sleep(for: .seconds(2))
+                    await onDelta("open \"Notes\"\ndone \"Original direction.\"\n")
+                }
+            }
+        )
+        try await backend.start(session: AgentSessionConfig(
+            executablePath: FastGUIBackend.sentinelExecutablePath,
+            profile: RouterProfileV2.cliDefault(permissionMode: .auto),
+            secret: "", workspaceURL: FileManager.default.homeDirectoryForCurrentUser
+        ))
+        try await backend.send(turn: AgentTurnRequest(generation: 1, prompt: "Inspect the window"))
+        for await _ in firstRequest { break }
+        #expect(try await backend.steer(instruction: "Use the right window"))
+        for await event in backend.events {
+            if case .terminal(let terminal) = event {
+                #expect(terminal.outcome == .success(finalText: "Used the updated direction."))
+                break
+            }
+        }
+        #expect(sawUpdate.value)
+        #expect(!driver.actions.contains("open:Notes"))
+    }
+
+    @Test("Scoped external executor requires approval and rejects tools outside its allow-list")
+    func externalExecutorCannotAutoApproveOrExpandScope() async {
+        let driver = AutoFakeGUIDriver()
+        let gate = ApprovalGate(timeoutSeconds: 0.05)
+        let executor = VerifiedActionExecutor(
+            scope: WindowScopeManager(driver: MockWindowScopeDriver()),
+            approvalGate: gate, guiDriver: driver, generationProvider: { 1 },
+            autoApproveSafeActionsProvider: { true }, allowedToolNames: [.typeText],
+            requireApprovalForMutations: true
+        )
+        let disallowed = await executor.executeTool(name: "open_app", arguments: ["app_name": "Notes"])
+        #expect((disallowed.payload["error"] as? String) == "tool_not_allowed_for_worker")
+        let unapproved = await executor.executeTool(name: "type_text", arguments: ["text": "fixture", "submit": false])
+        #expect((unapproved.payload["error"] as? String) == "approval_denied")
+        #expect(driver.actions.isEmpty)
     }
 
     @Test("Smart undo refocuses last mutated app before sending cmd+z")

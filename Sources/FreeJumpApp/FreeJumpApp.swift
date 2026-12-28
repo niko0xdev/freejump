@@ -272,6 +272,7 @@ final class ChatWindowModel: ObservableObject {
     @Published var updateStatusMessage: String? = nil
     @Published var externalMCPRunning = false
     private var externalMCPBridge: MCPBridgeServer?
+    private let externalMCPTasks = ExternalMCPTasks()
     private var useDemoModeOnce = false
 
     static let defaultPermissionModeKey = "io.github.niko0xdev.freejump.default-permission-mode"
@@ -1015,6 +1016,7 @@ final class ChatWindowModel: ObservableObject {
     func syncExternalMCPServer() {
         let prefs = ExternalMCPPreferences.shared
         if !prefs.isEnabled {
+            Task { await externalMCPTasks.cancelRunning() }
             externalMCPBridge?.stop()
             externalMCPBridge = nil
             externalMCPRunning = false
@@ -1033,8 +1035,14 @@ final class ChatWindowModel: ObservableObject {
                 guard let self else { return 0 }
                 return await self.coordinator.generation
             },
-            handler: { name, args in
-                await executor.executeTool(name: name, arguments: args)
+            handler: { [weak self] name, args in
+                if ExternalMCPTaskCall.recognizes(name) {
+                    guard let self else {
+                        return (true, ["status": "refused", "error": "app_unavailable"])
+                    }
+                    return await self.handleExternalWindowTask(name, arguments: args)
+                }
+                return await executor.executeTool(name: name, arguments: args)
             }
         )
         do {
@@ -1045,6 +1053,118 @@ final class ChatWindowModel: ObservableObject {
             externalMCPRunning = false
             status = "External MCP failed: \(error.localizedDescription)"
         }
+    }
+
+    private func handleExternalWindowTask(
+        _ name: String, arguments: [String: Any]
+    ) async -> (isError: Bool, payload: [String: Any]) {
+        guard ExternalMCPPreferences.shared.isEnabled,
+              let call = try? ExternalMCPTaskCall.parse(name, arguments: arguments) else {
+            return (true, ["status": "refused", "error": "invalid_arguments"])
+        }
+        let id: UUID
+        let outcome: ExternalMCPTasks.Outcome?
+        switch call {
+        case .status(let taskID):
+            id = taskID
+            outcome = await externalMCPTasks.status(taskID)
+        case .cancel(let taskID):
+            id = taskID
+            outcome = await externalMCPTasks.cancel(taskID)
+        case .start(let windowRef, let prompt, let mode):
+            id = UUID()
+            let writes = mode == .ask
+            guard !writes || (defaultPermissionMode == .ask || defaultPermissionMode == .auto) else {
+                return (true, ["status": "refused", "error": "writes_disabled"])
+            }
+            guard let target = try? windowScope.resolveWindow(windowRef: windowRef),
+                  let scope = windowScope.workerScope(windowRef: windowRef, app: target.info.appName, workerID: id.uuidString),
+                  let assigned = AssignedWindowTarget(
+                    windowRef: windowRef, pid: target.identity.pid, appName: target.info.appName,
+                    bundleIdentifier: target.identity.bundleIdentifier, windowTitle: target.info.title
+                  ) else {
+                return (true, ["status": "refused", "error": "window_not_in_scope"])
+            }
+            guard let provider = fastGUIProvider ?? LocalProviderDiscovery.discover() else {
+                return (true, ["status": "refused", "error": "provider_unavailable"])
+            }
+            let generation = stopRevision
+            let driver = LiveMacGUIDriver(inputFence: guiDriver.liveInputFence)
+            let executor = VerifiedActionExecutor(
+                scope: scope, approvalGate: approvalGate, guiDriver: driver,
+                generationProvider: { [weak self] in
+                    guard let self else { return .max }
+                    return await self.externalTaskGeneration(writes: writes)
+                },
+                autoApproveSafeActionsProvider: { false }, workerID: id.uuidString,
+                allowedResourceClasses: writes ? [.backgroundRead, .backgroundWrite] : [.backgroundRead],
+                allowedToolNames: writes ? [.listScopedWindows, .readWindow, .press, .setValue] : [.listScopedWindows, .readWindow],
+                requireApprovalForMutations: true,
+                resourceBroker: resourceBroker,
+                permissionModeProvider: { [box = activePermissionMode] in
+                    let mode = box.get()
+                    return writes && (mode == .ask || mode == .auto) ? .ask : .readOnly
+                }
+            )
+            let backend = FastGUIBackend(
+                executor: executor, guiDriver: driver, provider: provider, maxSteps: 6,
+                perceptionMode: .axOnly, assignedWindow: assigned, workerID: id.uuidString,
+                parallelEnabledProvider: { false }
+            )
+            var profile = effectiveProfile
+            profile.permissionMode = writes ? .ask : .readOnly
+            let session = AgentSessionConfig(
+                generation: generation, executablePath: FastGUIBackend.sentinelExecutablePath,
+                profile: profile, secret: "", workspaceURL: workspaceURL ?? FileManager.default.homeDirectoryForCurrentUser
+            )
+            guard await externalMCPTasks.start(id: id, operation: { [weak self] in
+                await self?.runExternalWindowTask(backend, session: session, id: id, prompt: prompt) ?? .cancelled
+            }) else {
+                return (true, ["status": "refused", "error": "external_task_busy"])
+            }
+            outcome = .running
+        }
+        guard let outcome else { return (true, ["status": "refused", "error": "unknown_task"]) }
+        var fields = outcome.fields
+        fields["task_id"] = id.uuidString
+        return (false, fields)
+    }
+
+    private func externalTaskGeneration(writes: Bool) -> UInt64 {
+        guard ExternalMCPPreferences.shared.isEnabled,
+              !writes || (defaultPermissionMode == .ask || defaultPermissionMode == .auto) else { return .max }
+        return stopRevision
+    }
+
+    private func runExternalWindowTask(
+        _ backend: FastGUIBackend, session: AgentSessionConfig, id: UUID, prompt: String
+    ) async -> ExternalMCPTasks.Outcome {
+        runningPlanCount += 1
+        defer { runningPlanCount = max(0, runningPlanCount - 1) }
+        do {
+            try Task.checkCancellation()
+            try await backend.start(session: session)
+            try Task.checkCancellation()
+            try await backend.send(turn: AgentTurnRequest(turnID: id, generation: session.generation, prompt: prompt))
+            for await event in backend.events {
+                guard case .terminal(let terminal) = event, terminal.turnID == id else { continue }
+                await backend.cancelAndDrain()
+                switch terminal.outcome {
+                case .success(let text):
+                    let safe = String(SecretRedactor.redactPatterns(text ?? "").prefix(8000))
+                    return terminal.needsInput ? .needsInput(safe) : .completed(safe)
+                case .failure(_, let message), .uncertain(let message):
+                    return .failed(String(SecretRedactor.redactPatterns(message).prefix(500)))
+                case .cancelled:
+                    return .cancelled
+                }
+            }
+        } catch {
+            await backend.cancelAndDrain()
+            return Task.isCancelled ? .cancelled : .failed("Could not start the scoped Fast GUI task.")
+        }
+        await backend.cancelAndDrain()
+        return Task.isCancelled ? .cancelled : .failed("The task ended without a result.")
     }
 
     func toggleSingleAppLockToFrontmost() {
@@ -1756,6 +1876,7 @@ final class ChatWindowModel: ObservableObject {
                     self.pendingRestoredHistory = exported
                 }
             }
+            await externalMCPTasks.cancelRunning()
             await orchestrator.stopAll(clearTranscript: clear)
             fence.resume(after: stopEpoch)
         }
@@ -1768,6 +1889,8 @@ final class ChatWindowModel: ObservableObject {
     }
 
     func terminateAfterStopping() async {
+        await externalMCPTasks.cancelRunning()
+        externalMCPBridge?.stop()
         await coordinator.stop(clearTranscript: true)
         userInputTakeoverMonitor.stop()
         mcpBridge?.stop()

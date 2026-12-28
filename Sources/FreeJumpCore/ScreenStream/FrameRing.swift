@@ -16,7 +16,6 @@ public struct StreamedScreenFrame: Sendable {
     public let isSpinnerActive: Bool
     public let gridCols: Int
     public let gridRows: Int
-    public let jpegData: Data?
 
     public init(
         seq: UInt64,
@@ -32,8 +31,7 @@ public struct StreamedScreenFrame: Sendable {
         changedRect: CGRect?,
         isSpinnerActive: Bool = false,
         gridCols: Int = 64,
-        gridRows: Int = 40,
-        jpegData: Data? = nil
+        gridRows: Int = 40
     ) {
         self.seq = seq
         self.capturedAt = capturedAt
@@ -49,7 +47,6 @@ public struct StreamedScreenFrame: Sendable {
         self.isSpinnerActive = isSpinnerActive
         self.gridCols = max(1, gridCols)
         self.gridRows = max(1, gridRows)
-        self.jpegData = jpegData
     }
 }
 
@@ -90,8 +87,7 @@ public final class FrameRing: @unchecked Sendable {
             changedRect: frame.changedRect,
             isSpinnerActive: frame.isSpinnerActive,
             gridCols: frame.gridCols,
-            gridRows: frame.gridRows,
-            jpegData: frame.jpegData
+            gridRows: frame.gridRows
         )
         frames.append(assigned)
         if frames.count > capacity {

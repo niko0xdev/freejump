@@ -103,6 +103,19 @@ public final class ScreenPrivacyFilter: @unchecked Sendable {
         return false
     }
 
+    /// The final capture pipeline shared by live screenshots and the visual latency benchmark.
+    public func filteredJPEG(
+        cgImage: CGImage,
+        mode: ScreenPrivacyMode,
+        quality: CGFloat,
+        useCache: Bool = true
+    ) -> (data: Data, width: Int, height: Int, redactedRegionCount: Int)? {
+        let redacted = filter(cgImage: cgImage, mode: mode, useCache: useCache)
+        let image = SetOfMarkAnnotator.downscaleTo1080pIfNeeded(redacted.image)
+        guard let data = SetOfMarkAnnotator.encodeHighClarityJPEG(cgImage: image, quality: quality) else { return nil }
+        return (data, image.width, image.height, redacted.redactedRegionCount)
+    }
+
     /// Filters `cgImage` in memory according to `mode`.
     /// `targetWindowRectNorm` uses Vision bottom-left normalised coordinates `[0, 1]`.
     public func filter(
