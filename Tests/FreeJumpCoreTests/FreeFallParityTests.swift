@@ -139,6 +139,64 @@ struct FreeFallParityTests {
         #expect(ring.isPointStale(globalX: 1270, globalY: 10, since: f1.seq) == true)
     }
 
+    @Test("Stale click evidence expires and window settle ignores outside motion")
+    func scopedInteractionVerification() {
+        let mapping = ScreenMapping(shotWidth: 640, shotHeight: 400, displayOriginX: 0, displayOriginY: 0,
+                                    displayWidthPt: 640, displayHeightPt: 400)
+        let ring = FrameRing(capacity: 3)
+        func frame(_ time: Double, _ cells: Set<FrameCell>, spinner: Bool = false) -> StreamedScreenFrame {
+            StreamedScreenFrame(seq: 0, capturedAt: time, width: 640, height: 400, displayID: 1,
+                                mapping: mapping, changed: !cells.isEmpty, diffScore: 3, changedCells: cells,
+                                changedRect: nil, isSpinnerActive: spinner)
+        }
+        let first = ring.push(frame(1, []))
+        #expect(!ring.isPointStale(globalX: 105, globalY: 105, since: first.seq))
+        ring.push(frame(1.25, [FrameCell(col: 56, row: 20)], spinner: true))
+        var tracker = WindowSettleTracker(bounds: CGRect(x: 20, y: 60, width: 330, height: 230),
+                                          baselineSignature: "before", frameSeq: first.seq, minimumReadInterval: 0.025)
+        let evaluator = SmartSettleEvaluator(config: .init(quietWindowSeconds: 0.11), baselineFrameChanges: 0,
+                                              baselineAXSignature: "before", startedAt: 1)
+        let initial = tracker.observe(signature: "done", isBusy: false, now: 1.26, ring: ring)
+        #expect(initial.frameChangesCount == 0)
+        #expect(!initial.spinnerActive)
+        #expect(evaluator.evaluate(initial) == .wait(reason: "awaiting_reaction"))
+        let confirmed = tracker.observe(signature: "done", isBusy: false, now: 1.29, ring: ring)
+        #expect(evaluator.evaluate(confirmed) == .settled(reason: "window_ax_confirmed", needsFreshFrame: false))
+
+        let change = ring.push(frame(1.50, [FrameCell(col: 10, row: 10)]))
+        let noFollowUp = tracker.observe(signature: "before", isBusy: false, now: 1.65, ring: ring)
+        #expect(evaluator.evaluate(noFollowUp) == .wait(reason: "screen_still_changing"))
+        ring.push(frame(1.75, []))
+        #expect(ring.isPointStale(globalX: 105, globalY: 105, since: first.seq))
+        ring.reset()
+        #expect(ring.isPointStale(globalX: 105, globalY: 105, since: change.seq))
+    }
+
+    @Test("Click rechecks motion after the pointer lead and before dispatch")
+    func clickRechecksObservationBeforeDispatch() async {
+        let mapping = ScreenMapping(shotWidth: 640, shotHeight: 400, displayOriginX: 0, displayOriginY: 0,
+                                    displayWidthPt: 640, displayHeightPt: 400)
+        let ring = FrameRing()
+        let observed = ring.push(StreamedScreenFrame(seq: 0, capturedAt: 1, width: 640, height: 400, displayID: 1,
+                                                      mapping: mapping, changed: false, diffScore: 0,
+                                                      changedCells: [], changedRect: nil))
+        let executor = VerifiedActionExecutor(
+            scope: WindowScopeManager(), approvalGate: ApprovalGate(), guiDriver: ParityFakeGUIDriver(),
+            generationProvider: { 1 }, autoApproveSafeActionsProvider: { true },
+            preActionLeadDelayProvider: { _ in
+                ring.push(StreamedScreenFrame(seq: 0, capturedAt: 1.25, width: 640, height: 400, displayID: 1,
+                                              mapping: mapping, changed: true, diffScore: 10,
+                                              changedCells: [FrameCell(col: 10, row: 10)], changedRect: nil))
+                return 0
+            },
+            frameRing: ring
+        )
+        let result = await executor.executeTool(name: "click",
+                                                arguments: ["x": 105, "y": 105, "expected_frame_seq": observed.seq])
+        #expect(result.isError)
+        #expect(result.payload["error"] as? String == "stale_target")
+    }
+
     @Test("SmartSettleEvaluator reacts to AX changes in background mode (PR #3409) and handles timeout refresh (PR #3490)")
     func smartSettleChecks() {
         let cfg = SmartSettleConfig(quietWindowSeconds: 0.25, reactCapSeconds: 1.0, extraCapSeconds: 0.5, pollIntervalSeconds: 0.05)

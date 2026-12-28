@@ -258,7 +258,15 @@ public actor FastGUIBackend: AgentBackend {
     private var lastOpenWindows: [String] = []
     private var lastOpenedBrowserInTurn: String? = nil
     private var lastFocusedWritableElementID: Int? = nil
-    private var stepFrameSeq: UInt64? = nil
+    private var screenshotFrameSeq: UInt64?
+    private struct ClickWindow: Equatable {
+        let appName: String
+        let bundleID: String?
+        let title: String
+        let bounds: CGRect
+        let desktopPID: pid_t?
+    }
+    private var pendingWindowSettle: (window: ClickWindow, tracker: WindowSettleTracker)?
     private var preActionFrameChangesBaseline: UInt64 = 0
 
     public static let knownWebServiceURLs: [String: String] = [
@@ -846,7 +854,8 @@ public actor FastGUIBackend: AgentBackend {
             activeEphemeralTargetWindow = nil
             lastOpenedBrowserInTurn = nil
             lastFocusedWritableElementID = nil
-            stepFrameSeq = nil
+            screenshotFrameSeq = nil
+            pendingWindowSettle = nil
             pendingPressVerification.removeAll()
             verifiedPressReadsForNextStep.removeAll()
             pendingScopedView = nil
@@ -986,7 +995,7 @@ public actor FastGUIBackend: AgentBackend {
             )
             forceScreenshotNextStep = false
             lastFocusedWritableElementID = nil
-            stepFrameSeq = ScreenStreamEngine.shared.ring.newest()?.seq
+            pendingWindowSettle = nil
             pendingPressVerification.subtract(verifiedPressReadsForNextStep)
             verifiedPressReadsForNextStep.removeAll()
             let screenContext: (textSummary: String, jpegBase64: String?, frontApp: (appName: String, bundleIdentifier: String?, windowTitle: String), signature: String)
@@ -2213,25 +2222,14 @@ public actor FastGUIBackend: AgentBackend {
 
         case .click(let x, let y, let button, let clicks):
             let pt = mapPoint(x: x, y: y)
-            if let refSeq = stepFrameSeq,
-               ScreenStreamEngine.shared.ring.isPointStale(globalX: pt.x, globalY: pt.y, since: refSeq) {
-                // FreeFall PR #2218 & #3427: re-query frontmost app so the next key isn't blocked blindly.
-                let freshFront = guiDriver.frontmostAppInfo()
-                stepStartFrontApp = (appName: freshFront.appName, bundleIdentifier: freshFront.bundleIdentifier)
-                forceScreenshotNextStep = true
-                return CommandExecutionOutcome(
-                    observation: "stale_target: screen changed at (\(Int(pt.x)), \(Int(pt.y))) before click (front app: \(freshFront.appName)). Refreshed context for next step.",
-                    doneText: nil,
-                    waitMS: 0,
-                    isError: true
-                )
-            }
+            let window = clickWindow(at: CGPoint(x: pt.x, y: pt.y))
+            var args: [String: Any] = ["x": pt.x, "y": pt.y, "button": button, "clicks": clicks]
+            if let seq = screenshotFrameSeq { args["expected_frame_seq"] = seq }
             return await runTool(
-                name: "click",
-                args: ["x": pt.x, "y": pt.y, "button": button, "clicks": clicks],
-                summary: "(\(Int(pt.x)), \(Int(pt.y)))",
-                secret: secret,
-                waitMS: 350
+                name: "click", args: args, summary: "(\(Int(pt.x)), \(Int(pt.y)))", secret: secret, waitMS: 350,
+                beforeClick: {
+                    self.beginWindowSettle(window, at: CGPoint(x: pt.x, y: pt.y))
+                }
             )
 
         case .drag(let x1, let y1, let x2, let y2):
@@ -2666,11 +2664,23 @@ public actor FastGUIBackend: AgentBackend {
         args: [String: Any],
         summary: String,
         secret: String,
-        waitMS: Int
+        waitMS: Int,
+        beforeClick: (() async -> Bool)? = nil
     ) async -> CommandExecutionOutcome {
         let callID = UUID().uuidString
         continuation.yield(.toolCall(ToolCallEvent(callID: callID, name: name, inputSummary: SecretRedactor.redact(summary, secret: secret))))
-        let result = await executor.executeTool(name: name, arguments: args)
+        let result: (isError: Bool, payload: [String: Any])
+        if let beforeClick {
+            result = await executor.executeObservedClick(arguments: args, beforeDispatch: beforeClick)
+            if result.isError {
+                pendingWindowSettle = nil
+                if result.payload["error"] as? String == "stale_target" {
+                    forceScreenshotNextStep = true
+                }
+            }
+        } else {
+            result = await executor.executeTool(name: name, arguments: args)
+        }
         turnToolNames.append(name)
         if name == "open_app", let appName = args["app_name"] as? String, !appName.isEmpty {
             turnTouchedApps.insert(appName)
@@ -2808,6 +2818,46 @@ public actor FastGUIBackend: AgentBackend {
         return lower == "axtextfield" || lower == "axtextarea" || lower == "axsearchfield" || lower == "axcombobox"
     }
 
+    private func clickWindow(at point: CGPoint) -> ClickWindow? {
+        if AgentScreenManager.shared.activeSnapshot() != nil {
+            guard let window = AgentScreenManager.shared.topmostWindowOnAgentScreen(),
+                  window.bounds.contains(point) else { return nil }
+            return ClickWindow(appName: window.appName, bundleID: window.bundleIdentifier,
+                               title: window.windowTitle, bounds: window.bounds, desktopPID: window.pid)
+        }
+        let front = guiDriver.frontmostAppInfo()
+        guard !front.appName.isEmpty, let bounds = guiDriver.frontmostWindowFrame(),
+              bounds.contains(point) else { return nil }
+        return ClickWindow(appName: front.appName, bundleID: front.bundleIdentifier,
+                           title: front.windowTitle, bounds: bounds, desktopPID: nil)
+    }
+
+    private func windowSettleSignature(_ window: ClickWindow) -> String? {
+        let center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+        guard clickWindow(at: center) == window else { return nil }
+        let text: String
+        if let pid = window.desktopPID {
+            text = guiDriver.windowText(pid: pid, windowTitleHint: window.title.isEmpty ? nil : window.title, maxChars: 600)
+        } else {
+            text = guiDriver.frontmostWindowText(maxChars: 600)
+        }
+        guard !text.isEmpty, clickWindow(at: center) == window else { return nil }
+        return String(text.hashValue)
+    }
+
+    private func beginWindowSettle(_ observed: ClickWindow?, at point: CGPoint) -> Bool {
+        guard let observed else { return true }
+        guard clickWindow(at: point) == observed else { return false }
+        if let signature = windowSettleSignature(observed) {
+            let frameSeq = ScreenStreamEngine.shared.ring.newest()?.seq
+            let pollSeconds = Double(WindowSettleTracker.pollMilliseconds(speed: actionSpeedProvider())) / 1_000
+            pendingWindowSettle = (observed, WindowSettleTracker(
+                bounds: observed.bounds, baselineSignature: signature, frameSeq: frameSeq, minimumReadInterval: pollSeconds
+            ))
+        }
+        return clickWindow(at: point) == observed
+    }
+
     private func smartSettleAfterActions(_ commands: [FastGUICommand], previousSignature: String) async {
         let speed = actionSpeedProvider()
         let openedURL = commands.contains { if case .openURL = $0 { return true }; return false }
@@ -2815,8 +2865,11 @@ public actor FastGUIBackend: AgentBackend {
         let reactCap = Double(speed.scaledSettleMilliseconds(openedURL ? 1400 : (openedApp ? 600 : 420))) / 1000.0
         let extraCap = Double(speed.scaledSettleMilliseconds(openedURL ? 600 : 300)) / 1000.0
         let quietWindow = Double(speed.scaledSettleMilliseconds(200)) / 1000.0
-        let pollSec = Double(speed.scaledSettleMilliseconds(50)) / 1000.0
-
+        let mutations = commands.filter { $0.isMutating && !$0.isRelease }
+        var scoped = mutations.count == 1 ? pendingWindowSettle : nil
+        let pollMilliseconds = scoped == nil ? speed.scaledSettleMilliseconds(50)
+            : WindowSettleTracker.pollMilliseconds(speed: speed)
+        let pollSec = Double(pollMilliseconds) / 1_000
         let evaluator = SmartSettleEvaluator(
             config: SmartSettleConfig(
                 quietWindowSeconds: quietWindow,
@@ -2824,28 +2877,35 @@ public actor FastGUIBackend: AgentBackend {
                 extraCapSeconds: extraCap,
                 pollIntervalSeconds: pollSec
             ),
-            baselineFrameChanges: preActionFrameChangesBaseline,
-            baselineAXSignature: previousSignature,
+            baselineFrameChanges: scoped == nil ? preActionFrameChangesBaseline : 0,
+            baselineAXSignature: scoped?.tracker.baselineSignature ?? previousSignature,
             startedAt: ProcessInfo.processInfo.systemUptime
         )
 
         var outcome: SmartSettleOutcome = .cancelled
         while !Task.isCancelled && !cancelled {
             let ring = ScreenStreamEngine.shared.ring
-            let newest = ring.newest()
-            let snap = uiStateSnapshotSync()
-            let obs = SmartSettleObservation(
-                frameChangesCount: ring.changesCount(),
-                lastChangedAt: ring.lastChangedAt(),
-                spinnerActive: newest?.isSpinnerActive ?? false,
-                axSignature: snap.signature,
-                axBusyIndicatorPresent: snap.busyIndicator,
-                now: ProcessInfo.processInfo.systemUptime
-            )
+            let obs: SmartSettleObservation
+            if var windowSettle = scoped {
+                let signature = windowSettleSignature(windowSettle.window)
+                obs = windowSettle.tracker.observe(signature: signature, isBusy: hasObservedBusyIndicator,
+                                                    now: ProcessInfo.processInfo.systemUptime, ring: ring)
+                scoped = windowSettle
+            } else {
+                let snap = uiStateSnapshotSync()
+                obs = SmartSettleObservation(
+                    frameChangesCount: ring.changesCount(),
+                    lastChangedAt: ring.lastChangedAt(),
+                    spinnerActive: ring.newest()?.isSpinnerActive ?? false,
+                    axSignature: snap.signature,
+                    axBusyIndicatorPresent: snap.busyIndicator,
+                    now: ProcessInfo.processInfo.systemUptime
+                )
+            }
             switch evaluator.evaluate(obs) {
             case .settled(let reason, let needsFreshFrame):
                 let sawReaction = obs.frameChangesCount > evaluator.baselineFrameChanges
-                    || obs.axSignature != evaluator.baselineAXSignature
+                    || obs.axSignature != evaluator.baselineAXSignature || obs.confirmedWindowReaction
                 outcome = .settled(reason: reason, needsFreshFrame: needsFreshFrame, sawReaction: sawReaction)
             case .wait:
                 let ns = UInt64(max(0.01, pollSec) * 1_000_000_000)
@@ -2877,13 +2937,16 @@ public actor FastGUIBackend: AgentBackend {
         }
     }
 
-    private func uiStateSnapshotSync() -> (signature: String, textLength: Int, busyIndicator: Bool) {
-        let base = uiStateSnapshot()
-        let busy = latestElementTable?.elements.contains {
+    private var hasObservedBusyIndicator: Bool {
+        latestElementTable?.elements.contains {
             let r = $0.role.lowercased()
             return r == "axbusyindicator" || r == "axprogressindicator"
         } ?? false
-        return (base.signature, base.textLength, busy)
+    }
+
+    private func uiStateSnapshotSync() -> (signature: String, textLength: Int, busyIndicator: Bool) {
+        let base = uiStateSnapshot()
+        return (base.signature, base.textLength, hasObservedBusyIndicator)
     }
 
     private func uiStateSnapshot() -> (signature: String, textLength: Int) {
@@ -2956,6 +3019,7 @@ public actor FastGUIBackend: AgentBackend {
         prefetchedWindowText: String? = nil,
         forceFullRefresh: Bool = false
     ) async -> (textSummary: String, jpegBase64: String?, frontApp: (appName: String, bundleIdentifier: String?, windowTitle: String), signature: String)? {
+        screenshotFrameSeq = nil
         if let assignedWindow {
             latestMapping = nil
             latestImagePath = nil
@@ -3097,6 +3161,7 @@ public actor FastGUIBackend: AgentBackend {
         }
         var resolvedElements = elements
         if case .success(let cap) = capture {
+            screenshotFrameSeq = cap.observationFrameSeq
             self.latestMapping = cap.mapping
             self.latestImagePath = cap.imagePath
             if UserDefaultsAgentQualityPreferences.shared.mode.enablesSetOfMarkOCR,

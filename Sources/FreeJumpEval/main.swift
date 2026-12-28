@@ -223,6 +223,16 @@ func main() async {
     }
     let jsonOut = flagValue("--json")
     let mdOut = flagValue("--markdown")
+    if args.contains("--interaction-latency") {
+        do {
+            let count = max(1, min(100, flagValue("--pairs").flatMap(Int.init) ?? 30))
+            try await InteractionLatencyBenchmark.run(pairs: count)
+        } catch {
+            FileHandle.standardError.write(Data("Interaction latency benchmark failed: \(error)\n".utf8))
+            exit(1)
+        }
+        return
+    }
     if args.contains("--visual-latency") {
         do {
             let count = max(1, min(100, flagValue("--pairs").flatMap(Int.init) ?? 30))
