@@ -66,18 +66,37 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", required=True, type=Path, help="Existing scratch directory on the external disk")
     parser.add_argument("--models", required=True, type=Path, help="Directory containing tiny-q5_1.bin and base-q5_1.bin")
+    parser.add_argument("--resume", action="store_true", help="Continue a sweep in the same scratch directory")
     args = parser.parse_args()
-    make_audio(args.work)
     options = list(itertools.product(("tiny", "base"), (1, 2, 3, 4, 6), (1, 2, 3, 4, 5), ("explicit", "auto")))
     baseline = ("base", 4, 5, "explicit")
     options.remove(baseline)
     options.insert(0, baseline)
     fields = ("round", "model", "threads", "beam", "locale", "en_ms", "en_wer", "en_peak_bytes",
               "vi_ms", "vi_cer", "vi_peak_bytes")
-    with (args.work / "trials.tsv").open("w", newline="", encoding="utf-8") as file:
+    results = args.work / "trials.tsv"
+    completed = 0
+    if args.resume:
+        with results.open(newline="", encoding="utf-8") as file:
+            reader = csv.DictReader(file, delimiter="\t")
+            if tuple(reader.fieldnames or ()) != fields:
+                parser.error("The existing results header does not match the sweep")
+            for index, row in enumerate(reader, 1):
+                if index > len(options) or None in row or any(row[field] in (None, "") for field in fields):
+                    parser.error(f"Incomplete or unexpected result on round {index}")
+                option = (row["model"], int(row["threads"]), int(row["beam"]), row["locale"])
+                if int(row["round"]) != index or option != options[index - 1]:
+                    parser.error(f"Existing configuration does not match round {index}")
+                completed = index
+    elif results.exists():
+        parser.error("Results already exist. Use --resume or a fresh scratch directory")
+
+    make_audio(args.work)
+    with results.open("a" if args.resume else "x", newline="", encoding="utf-8") as file:
         writer = csv.writer(file, delimiter="\t")
-        writer.writerow(fields)
-        for index, (model, threads, beam, locale) in enumerate(options, 1):
+        if not args.resume:
+            writer.writerow(fields)
+        for index, (model, threads, beam, locale) in enumerate(options[completed:], completed + 1):
             path = args.models / f"{model}-q5_1.bin"
             en = transcribe(args.work, path, threads, beam, locale, "en")
             vi = transcribe(args.work, path, threads, beam, locale, "vi")

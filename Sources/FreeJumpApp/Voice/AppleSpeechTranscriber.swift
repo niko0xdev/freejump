@@ -147,12 +147,18 @@ private enum AnalyzerPath {
         case .supported, .downloading:
             // Apple's own on-device model for this language, fetched once.
             if let request = try? await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                do { try await request.downloadAndInstall() } catch { return nil }
+                do {
+                    try await request.downloadAndInstall()
+                } catch {
+                    try Task.checkCancellation()
+                    return nil
+                }
             }
         default:
             return nil
         }
 
+        try Task.checkCancellation()
         guard let source = AppleSpeechTranscriber.buffer(pcm: pcm, sampleRate: sampleRate) else { return nil }
         let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
         let input: AVAudioPCMBuffer
@@ -172,11 +178,23 @@ private enum AnalyzerPath {
             }
             return parts.joined(separator: " ")
         }
-        try await analyzer.start(inputSequence: stream)
-        continuation.yield(AnalyzerInput(buffer: input))
-        continuation.finish()
-        try await analyzer.finalizeAndFinishThroughEndOfInput()
-        return try await collector.value
+        defer {
+            continuation.finish()
+            collector.cancel()
+        }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await analyzer.start(inputSequence: stream)
+            continuation.yield(AnalyzerInput(buffer: input))
+            continuation.finish()
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+            try Task.checkCancellation()
+            return try await collector.value
+        } onCancel: {
+            continuation.finish()
+            collector.cancel()
+            Task { await analyzer.cancelAndFinishNow() }
+        }
     }
 
     private static func convert(_ buffer: AVAudioPCMBuffer, to format: AVAudioFormat) -> AVAudioPCMBuffer? {

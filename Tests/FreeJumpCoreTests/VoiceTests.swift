@@ -214,6 +214,22 @@ struct SpeechToTextTests {
         }
     }
 
+    @Test("A cancelled speech request does not launch fallback transcription")
+    func cancelledSpeechDoesNotFallback() async {
+        let cancelled = OpenAICompatibleTranscriber(
+            baseURLString: "https://api.example/v1", model: "m", apiKey: "k"
+        ) { _ in
+            throw URLError(.cancelled)
+        }
+        let chain = FallbackTranscriber([
+            cancelled,
+            Stub(label: "fallback", staysOnDevice: true, result: .success("unexpected output")),
+        ])
+        await #expect(throws: CancellationError.self) {
+            try await chain.transcribe(pcm: Data(), sampleRate: 16_000, language: "vi-VN")
+        }
+    }
+
     @Test("Fallback tries the next engine and reports the first error")
     func fallback() async throws {
         final class Box: @unchecked Sendable { var label: String? }
