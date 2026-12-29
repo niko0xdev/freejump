@@ -3,6 +3,18 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.27] - 2026-12-29
+
+### Added
+- **Local English and Vietnamese voice**. Hear replies through the matching macOS voice and preview both languages in Settings. Speech recognition runs on-device with Apple's installed Dictation model or a loopback Whisper server. Settings shows when Apple Dictation needs a language download. [Voice setup](docs/VOICE.md)
+
+### Changed
+- The desktop stream stays at **4 FPS** for UI-change tracking. Fast GUI captures individual images for the model. [Visual latency](docs/eval/visual-latency.md)
+
+### Fixed
+- Revalidate stale click targets and verify UI changes within the acted-on window. [Interaction latency](docs/eval/interaction-latency.md)
+- Cancel interrupted recognition and prevent stale results from reaching the composer. Loopback Whisper accepts the native `/inference` endpoint and refuses HTTP redirects.
+
 ## [0.7.26] - 2026-12-28
 
 ### Fixed

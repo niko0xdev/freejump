@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.26"><img src="https://img.shields.io/badge/release-v0.7.26-6366F1?style=flat-square" alt="Release v0.7.26" /></a>
+  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.27"><img src="https://img.shields.io/badge/release-v0.7.27-6366F1?style=flat-square" alt="Release v0.7.27" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.26)</strong></a> ·
+  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.27)</strong></a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/PARALLEL_AGENTS.md">Parallel Agents</a> ·
   <a href="docs/MEMORY.md">Memory</a> ·
@@ -29,7 +29,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/social-preview.png" alt="FreeJump v0.7.26 — minimalist floating pill, Glide mascot, and supported agent CLIs" width="820" />
+  <img src="docs/assets/social-preview.png" alt="FreeJump floating pill, Glide mascot, and supported agent CLIs" width="820" />
 </p>
 
 ## Screenshots
@@ -52,7 +52,7 @@
 - **Opt-in parallel sub-agents ([docs/PARALLEL_AGENTS.md](docs/PARALLEL_AGENTS.md))** – Split multi-app read tasks across up to `4` isolated workers via `delegate` or `spawn_subtask` with `ResourceBroker` leases, DAG scheduling, cross-agent prompt-injection defence, FIFO worker-attributed approvals, multi-agent presence, and cited `SynthesisStep` summaries. Measured `2.96×` faster median (`7.87 s` to `2.65 s`) on two-app background reads; **Off by default** in **Settings › General**.
 - **Agent presence overlay (virtual cursor, highlights, and VoiceOver)** – One click-through, capture-hidden (`sharingType = .none`) overlay panel per display showing a redesigned Bezier virtual agent cursor (motion ribbon, click ripple, phase-aware collaborator pill, and 180 ms lead glide), corner-bracket HUD highlight frames (solid acting, scan-sweep looking, amber pulsing approval, and red failed shake), sanitised plain-text labels that never expose typed text or secrets, pointer-takeover fade, Reduce Motion and Increase Contrast support, and rate-limited VoiceOver announcements. Configure **Off**, **Highlight only**, or **Cursor & highlight** in **Settings › General**.
 - **Shared memory across all supported backends ([docs/MEMORY.md](docs/MEMORY.md))** – One local SQLite database (`memory.sqlite`, `0600`, WAL, FTS5 with `LIKE` fallback) shared by Fast GUI, Claude Code, Codex, OpenCode, Pi, and Gemini CLI, with `MemoryWriteGuard` redaction/injection rejection, bounded untrusted-data framing, a rate-limited new-app discovery hook, explicit chat/voice "remember that…" / "nhớ rằng…" commands with Undo, **Settings › Memory** management, and versioned JSON export/import.
-- **Voice input ([docs/VOICE.md](docs/VOICE.md))** — Push-to-talk shortcut (`⌃⌥V`) and floating-pill mic button with live waveform, on-device EN/VI speech recognition by default (optional localhost Whisper or OpenAI-compatible transcription), stop words, full-duplex barge-in, and opt-in hands-free wake phrase & spoken summaries.
+- **Local voice** — Push to talk in English or Vietnamese with Apple on-device dictation or a local Whisper server. Hear replies and preview both languages with macOS voices. [Voice setup](docs/VOICE.md)
 - **Everyday-work speed boost (`v0.7.18`)** — Persisted `ProviderCapabilityCache` (24h TTL; eliminates repeat HTTP 400/404 probe stalls), zero-LLM `WebIntentPreFetcher` (live price/weather/news answered in 1 turn with no screenshot), Agent Desktop-aware `uiStateSnapshot()` + tighter `smartSettleAfterActions`, empty-desktop consent-scan skip, HTTP/2 `remoteSession` tuning, trimmed click/type/paste micro-delays, O(1) `WindowOcclusionFilter` fast-path, and zero cursor-glide wait on the invisible virtual display.
 - **Isolated Agent Desktop Mode (`v0.7.17`, on by default)** — Wired `CGVirtualDisplay` (`AgentScreenManager`) end-to-end into `MacGUIExecutor`, `FastGUIBackend`, and `FreeJumpApp`: strict virtual-display screenshot routing, non-focus-stealing `open_app`/`open_url`, coordinate & keyboard focus guards that refuse touching your main display, live `CGEventTap` pointer fencing, automatic handoff window exchange, a 1-click composer toggle chip (to turn it off/on anytime), and a non-activating live mini-preview panel (`Bring Here` / `Return` / `Stop Desktop`).
 - **AutoCua-parity upgrades (`v0.7.16`)** — Pure-Swift **20×20 occlusion filtering**, **Apple Vision OCR element fusion** (`AXOCRText`), **1080p Set-of-Mark `#N` annotation** (quality JPEG `0.85`), **clipboard concealment markers** (`TransientType`/`ConcealedType`), **skip-scan optimization**, **zero-exposure Keychain Credential Vault** (`vault_fill`), **universal `web_search`** (Keychain Brave/Tavily/Serper or zero-key DDG Lite + Wikipedia), **mid-run context compression** with live token ring, **Fast / Quality mode**, **Human Handoff Bar** (pauses safely on TCC consent dialogs), **opt-in Agent Virtual Display (Beta)**, **mobile control** (iOS Simulator + Android `adb`), **resumable redacted Saved Chats & JSON audit export**, **domain-matched web skills**, and **opt-in owner-only Telegram remote control**.
@@ -70,9 +70,9 @@
 
 ## Quick Start
 
-1. **Download** from [GitHub Releases (`v0.7.15`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
-   - **Apple Silicon (`M1`–`M4`)**: `FreeJump-0.7.15-arm64.dmg`
-   - **Intel Mac (`x86_64`)**: `FreeJump-0.7.15-x86_64.dmg`
+1. **Download** from [GitHub Releases (`v0.7.27`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
+   - **Apple Silicon (`arm64`)** — `FreeJump-0.7.27-arm64.dmg`
+   - **Intel Mac (`x86_64`)** — `FreeJump-0.7.27-x86_64.dmg`
    ```sh
    # One-line SHA-256 verified installer
    curl -fsSL https://raw.githubusercontent.com/niko0xdev/freejump/main/scripts/install.sh | sh
@@ -179,7 +179,7 @@ open -a dist/FreeJump.app --args -AppleLanguages "(vi)"
 
 ## Documentation & Community
 
-- [CHANGELOG.md](CHANGELOG.md) – Release history (`v0.7.15`)
+- [CHANGELOG.md](CHANGELOG.md) — Release history
 - [docs/SKILLS.md](docs/SKILLS.md) – Extensible JSON skill packs and contribution guide
 - [docs/PARALLEL_AGENTS.md](docs/PARALLEL_AGENTS.md) – Parallel orchestration, threat model, benchmark, and virtual-display research
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Modules, turn lifecycle, MCP bridge, and cancellation
