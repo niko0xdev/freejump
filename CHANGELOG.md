@@ -3,6 +3,15 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.30] - 2026-12-31
+
+### Changed
+- Fast GUI can wait for exact Accessibility text to appear or disappear in the selected window. AX notifications trigger fresh reads with a bounded polling fallback. [FreeFall-inspired benchmark](docs/eval/freefall-v060-autoresearch.md)
+- TinyASR continues to recognize English and Vietnamese offline using the models bundled in the app. The desktop stream stays at **4 FPS**.
+
+### Fixed
+- A failed window check blocks successful completion. Background app and URL actions restore focus only when their target still owns the foreground. [PR #116](https://github.com/niko0xdev/freejump/pull/116)
+
 ## [0.7.29] - 2026-12-31
 
 ### Changed

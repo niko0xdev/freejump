@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.29"><img src="https://img.shields.io/badge/release-v0.7.29-6366F1?style=flat-square" alt="Release v0.7.29" /></a>
+  <a href="https://github.com/niko0xdev/freejump/releases/tag/v0.7.30"><img src="https://img.shields.io/badge/release-v0.7.30-6366F1?style=flat-square" alt="Release v0.7.30" /></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon%20%7C%20Intel-25252A?style=flat-square" alt="macOS 14+ Apple Silicon and Intel" />
   <img src="https://img.shields.io/badge/Apple-Notarized%20%26%20Signed-354F31?style=flat-square" alt="Apple Notarized" />
   <img src="https://img.shields.io/badge/Swift-5.10%2B-F05138?style=flat-square" alt="Swift 5.10+" />
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.29)</strong></a> ·
+  <a href="https://github.com/niko0xdev/freejump/releases/latest"><strong>Download DMG (v0.7.30)</strong></a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/PARALLEL_AGENTS.md">Parallel Agents</a> ·
   <a href="docs/MEMORY.md">Memory</a> ·
@@ -70,9 +70,9 @@
 
 ## Quick Start
 
-1. **Download** from [GitHub Releases (`v0.7.29`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
-   - **Apple Silicon (`arm64`)** — `FreeJump-0.7.29-arm64.dmg`
-   - **Intel Mac (`x86_64`)** — `FreeJump-0.7.29-x86_64.dmg`
+1. **Download** from [GitHub Releases (`v0.7.30`)](https://github.com/niko0xdev/freejump/releases/latest) (Developer ID signed &amp; Apple notarized) and drag **FreeJump.app** into **Applications**:
+   - **Apple Silicon (`arm64`)** — `FreeJump-0.7.30-arm64.dmg`
+   - **Intel Mac (`x86_64`)** — `FreeJump-0.7.30-x86_64.dmg`
    ```sh
    # One-line SHA-256 verified installer
    curl -fsSL https://raw.githubusercontent.com/niko0xdev/freejump/main/scripts/install.sh | sh

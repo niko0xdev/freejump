@@ -80,7 +80,7 @@ public final class GitHubReleaseUpdateChecker: @unchecked Sendable {
 
     public init(
         session: URLSession = .shared,
-        currentVersionProvider: @escaping @Sendable () -> String = { "0.7.29" }
+        currentVersionProvider: @escaping @Sendable () -> String = { "0.7.30" }
     ) {
         self.session = session
         self.currentVersionProvider = currentVersionProvider
