@@ -539,6 +539,52 @@ public final class VerifiedActionExecutor: @unchecked Sendable {
         await executeTool(name: name, arguments: arguments, verifyPressView: nil)
     }
 
+    enum WindowWaitResult: String, Sendable {
+        case matched, timedOut, unavailable, cancelled
+    }
+
+    func waitForWindowText(windowRef: String, text: String, present: Bool, milliseconds: Int) async -> WindowWaitResult {
+        guard allowedToolNames?.contains(.verifyState) != false,
+              allowedResourceClasses?.contains(MacToolName.verifyState.resourceClass) != false,
+              let target = try? scope.resolveWindow(windowRef: windowRef) else { return .unavailable }
+        let generation = await generationProvider()
+        let permit = guiDriver.inputDispatchFence?.currentPermit()
+        let expected = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .milliseconds(milliseconds))
+        let (stream, updates) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let observer = await AXWaitSignal(pid: target.identity.pid, updates: updates)
+        let poll = Task {
+            while !Task.isCancelled && clock.now < deadline {
+                let next = min(clock.now.advanced(by: .milliseconds(20)), deadline)
+                do { try await clock.sleep(until: next) } catch { break }
+                updates.yield(())
+            }
+            updates.finish()
+        }
+        updates.yield(())
+        var result: WindowWaitResult = .timedOut
+        for await _ in stream {
+            guard !Task.isCancelled, await generationProvider() == generation,
+                  guiDriver.inputDispatchFence.map({ $0.allows(permit) }) ?? true else {
+                result = .cancelled
+                break
+            }
+            guard clock.now < deadline else { break }
+            if let observation = scope.observePressState(target: target),
+               observation.containsExactText(expected) == present, clock.now < deadline {
+                result = .matched
+                break
+            }
+        }
+        poll.cancel()
+        updates.finish()
+        await observer.stop()
+        guard !Task.isCancelled, await generationProvider() == generation,
+              guiDriver.inputDispatchFence.map({ $0.allows(permit) }) ?? true else { return .cancelled }
+        return result
+    }
+
     func executeObservedClick(
         arguments: [String: Any], beforeDispatch: @escaping () async -> Bool
     ) async -> (isError: Bool, payload: [String: Any]) {

@@ -769,6 +769,15 @@ public final class WindowScopeManager: @unchecked Sendable {
             }
         }
 
+        func containsExactText(_ expected: String) -> Bool {
+            elements.contains { element in
+                [element.label, element.value].compactMap { $0 }.contains {
+                    $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .localizedCaseInsensitiveCompare(expected) == .orderedSame
+                }
+            }
+        }
+
         let elements: [Element]
     }
 

@@ -249,6 +249,14 @@ public actor FastGUIBackend: AgentBackend {
         let capture: ScreenCaptureResult
     }
 
+    private struct WindowCheck: Hashable {
+        enum Match: Hashable { case contains, present, absent }
+        let ref: String
+        let text: String
+        let match: Match
+    }
+
+    private var failedWindowChecks: Set<WindowCheck> = []
     private var pendingPressVerification: Set<String> = []
     private var verifiedPressReadsForNextStep: Set<String> = []
     private var pendingScopedView: ScopedView?
@@ -415,6 +423,9 @@ public actor FastGUIBackend: AgentBackend {
     web_search "query"                (fast HTTPS web search in background for live prices, news, or facts — no browser needed)
     invoke_menu "win_..." "Menu" "Item" (invoke an app menu bar item in background via AX)
     verify_state "win_..." ["text"]   (verify a window's AX state/text in background)
+    wait_for "win_..." "text" [MS]   (wait for exact AX text in this window, max 5000 ms)
+    wait_gone "win_..." "text" [MS]  (wait until exact AX text is absent from a fresh read)
+    After saving or selecting a tab/option, verify the requested result before done.
     handoff "reason" ["app"]          (pause for user login/2FA/CAPTCHA and resume when done)
     recall "query" ["app"]            (search saved user memory, learned skills, and past sessions)
     skill_load "skill-id"             (load full Markdown steps of a learned skill from [skills/index])
@@ -513,6 +524,9 @@ public actor FastGUIBackend: AgentBackend {
     web_search "query"                (fast HTTPS web search in background for live prices, news, or facts — no browser needed)
     invoke_menu "win_..." "Menu" "Item" (invoke an app menu bar item in background via AX)
     verify_state "win_..." ["text"]   (verify a window's AX state/text in background)
+    wait_for "win_..." "text" [MS]   (wait for exact AX text in this window, max 5000 ms)
+    wait_gone "win_..." "text" [MS]  (wait until exact AX text is absent from a fresh read)
+    After saving or selecting a tab/option, verify the requested result before done.
     handoff "reason" ["app"]          (pause for user login/2FA/CAPTCHA and resume when done)
     recall "query" ["app"]            (search saved user memory, learned skills, and past sessions)
     skill_load "skill-id"             (load full Markdown steps of a learned skill from [skills/index])
@@ -816,6 +830,7 @@ public actor FastGUIBackend: AgentBackend {
         activeEphemeralTargetWindow = nil
         lastOpenedBrowserInTurn = nil
         pendingInspectJPEG = nil
+        failedWindowChecks.removeAll()
         pendingPressVerification.removeAll()
         verifiedPressReadsForNextStep.removeAll()
         pendingScopedView = nil
@@ -856,6 +871,7 @@ public actor FastGUIBackend: AgentBackend {
             lastFocusedWritableElementID = nil
             screenshotFrameSeq = nil
             pendingWindowSettle = nil
+            failedWindowChecks.removeAll()
             pendingPressVerification.removeAll()
             verifiedPressReadsForNextStep.removeAll()
             pendingScopedView = nil
@@ -1253,7 +1269,7 @@ public actor FastGUIBackend: AgentBackend {
                     if let planJSON = result.deferredDelegatePlanJSON {
                         await execQueue.setDeferredDelegatePlan(planJSON)
                         await execQueue.abortRemainingMutating()
-                    } else if result.isError && cmd.isMutating {
+                    } else if result.isError && (cmd.isMutating || cmd.isWindowCheck) {
                         let keepBatchGoing: Bool
                         if case .openApp = cmd, result.observation.contains("already open on your main display") {
                             keepBatchGoing = true
@@ -1701,7 +1717,7 @@ public actor FastGUIBackend: AgentBackend {
                 return
             }
 
-            if !pendingPressVerification.isEmpty {
+            if !pendingPressVerification.isEmpty || (!guideMode && !failedWindowChecks.isEmpty) {
                 previousStepHadError = summary.hadError
                 lastObservations = stepObservations
                 continue
@@ -1832,8 +1848,8 @@ public actor FastGUIBackend: AgentBackend {
             return
         }
 
-        if !pendingPressVerification.isEmpty {
-            let message = "The target window changed after the press, but the requested result was not confirmed."
+        if !pendingPressVerification.isEmpty || !failedWindowChecks.isEmpty {
+            let message = "The requested result in the target window was not confirmed."
             finalizeTurnHistory(startIndex: turnStartHistoryIndex, prompt: turn.prompt, actions: turnActionsLog,
                                 outcome: message, wasQuestion: false)
             continuation.yield(.terminal(TerminalEvent(turnID: turnID, outcome: .uncertain(message: message))))
@@ -1984,6 +2000,10 @@ public actor FastGUIBackend: AgentBackend {
             return CommandExecutionOutcome(observation: "Said: \(safe)", doneText: nil, waitMS: 0, isError: false)
 
         case .done(let text):
+            guard guideMode || failedWindowChecks.isEmpty else {
+                return CommandExecutionOutcome(observation: "The requested window state is still unconfirmed.",
+                                               isError: true, uncertainEffect: true)
+            }
             return CommandExecutionOutcome(observation: "Done.", doneText: text, waitMS: 0, isError: false)
 
         case .ask(let question):
@@ -1997,6 +2017,9 @@ public actor FastGUIBackend: AgentBackend {
             return CommandExecutionOutcome(observation: activeTaskPlan.promptSummary(), isError: false)
 
         case .stepDone(let index, let label):
+            guard guideMode || failedWindowChecks.isEmpty else {
+                return CommandExecutionOutcome(observation: "Verify the requested window state before completing this step.", isError: true)
+            }
             let updated: AgentTaskStep?
             if let index {
                 updated = activeTaskPlan.markStepDone(index: index)
@@ -2179,6 +2202,21 @@ public actor FastGUIBackend: AgentBackend {
                 msg = "Rejected tip (\(reason.rawValue))."
             }
             return CommandExecutionOutcome(observation: msg, doneText: nil, waitMS: 0, isError: false)
+
+        case .invalidWindowWait:
+            return CommandExecutionOutcome(observation: "The window wait was rejected. Use a scoped window, exact text and a bounded timeout.",
+                                           isError: true, uncertainEffect: true)
+
+        case .waitForWindowText(let ref, let text, let present, let ms):
+            let check = WindowCheck(ref: ref, text: text, match: present ? .present : .absent)
+            let outcome = await executor.waitForWindowText(windowRef: ref, text: text, present: present, milliseconds: ms)
+            if outcome == .matched {
+                failedWindowChecks.remove(check)
+                if pendingPressVerification.contains(ref) { verifiedPressReadsForNextStep.insert(ref) }
+                return CommandExecutionOutcome(observation: "Verified the requested text condition in \(ref).")
+            }
+            failedWindowChecks.insert(check)
+            return CommandExecutionOutcome(observation: "Window text condition was not verified (\(outcome.rawValue)).", isError: true)
 
         case .wait(let ms):
             try? await Task.sleep(for: .milliseconds(ms))
@@ -2688,16 +2726,30 @@ public actor FastGUIBackend: AgentBackend {
         if let resApp = result.payload["app_name"] as? String, !resApp.isEmpty {
             turnTouchedApps.insert(resApp)
         }
-        if result.isError {
+        let isError: Bool
+        if name == "verify_state", let ref = args["window_ref"] as? String,
+           let text = args["expect_contains"] as? String, !text.isEmpty {
+            let check = WindowCheck(ref: ref, text: text, match: .contains)
+            isError = result.isError || (result.payload["matched"] as? Bool != true)
+            if isError {
+                failedWindowChecks.insert(check)
+            } else {
+                failedWindowChecks.remove(check)
+                if pendingPressVerification.contains(ref) { verifiedPressReadsForNextStep.insert(ref) }
+            }
+        } else {
+            isError = result.isError
+        }
+        if isError {
             let errText = (result.payload["message"] as? String) ?? (result.payload["error"] as? String) ?? name
             turnRecoveryErrors.append(String(errText.prefix(120)))
         }
         let rawMsg = Self.formatToolObservation(payload: result.payload)
         let msg = SecretRedactor.redact(rawMsg, secret: secret)
         let bounded = msg.count > 3200 ? String(msg.prefix(3200)) + "…" : msg
-        continuation.yield(.toolResult(ToolResultEvent(callID: callID, name: name, outputSummary: String(bounded.prefix(240)), isError: result.isError)))
-        return CommandExecutionOutcome(observation: "\(name): \(bounded)", waitMS: result.isError ? 0 : waitMS,
-                                       isError: result.isError, uncertainEffect: result.payload["status"] as? String == "uncertain")
+        continuation.yield(.toolResult(ToolResultEvent(callID: callID, name: name, outputSummary: String(bounded.prefix(240)), isError: isError)))
+        return CommandExecutionOutcome(observation: "\(name): \(bounded)", waitMS: isError ? 0 : waitMS,
+                                       isError: isError, uncertainEffect: result.payload["status"] as? String == "uncertain")
     }
 
     private static func formatToolObservation(payload: [String: Any]) -> String {
@@ -2800,7 +2852,7 @@ public actor FastGUIBackend: AgentBackend {
             case .click, .drag, .pressKey, .scroll, .scrollWindow, .elementScroll, .elementAction,
                  .typeText(_, false), .paste(_, false), .elementPress, .elementType(_, _, false), .elementPaste(_, _, false): maxMS = max(maxMS, 350)
             case .move, .elementFocus: maxMS = max(maxMS, 150)
-            case .wait, .say, .done, .ask, .plan, .stepDone, .listWindows, .readWindow, .lookWindow, .setScopedValue, .pressWindowPoint, .pressScopedElement, .safariRead, .browserRead, .recall, .skillLoad, .skillSave, .recallHistory,
+            case .wait, .waitForWindowText, .invalidWindowWait, .say, .done, .ask, .plan, .stepDone, .listWindows, .readWindow, .lookWindow, .setScopedValue, .pressWindowPoint, .pressScopedElement, .safariRead, .browserRead, .recall, .skillLoad, .skillSave, .recallHistory,
                  .inspect, .look, .note, .remember, .holdKey, .releaseKey, .delegate,
                  .vaultFill, .browserTabs, .browserAct, .browserScrape, .indexRead, .webSearch, .mobileControl, .handoff, .invokeMenu, .verifyState,
                  .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings: break

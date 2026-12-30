@@ -207,14 +207,16 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
     }
 
     static func shouldRestoreUserFocus(previous: pid_t, current: pid_t?, activated: pid_t?) -> Bool {
-        current != previous
+        guard let activated else { return false }
+        return current == activated && previous != activated
     }
 
-    private func restoreUserFocusIfDrifted(_ previousFrontApp: NSRunningApplication?, shouldPreserve: Bool) {
+    private func restoreUserFocusIfDrifted(_ previousFrontApp: NSRunningApplication?, shouldPreserve: Bool,
+                                          activatedPID: pid_t?) {
         guard shouldPreserve, let previousFrontApp, !previousFrontApp.isTerminated else { return }
         if Self.shouldRestoreUserFocus(previous: previousFrontApp.processIdentifier,
                                        current: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                                       activated: nil) {
+                                       activated: activatedPID) {
             previousFrontApp.activate(options: [])
         }
     }
@@ -545,7 +547,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
 
             if let existingApp, AgentScreenManager.shared.raiseExistingWindowOnAgentScreen(pid: existingApp.processIdentifier) {
                 let name = existingApp.localizedName ?? resolvedName
-                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus, activatedPID: existingApp.processIdentifier)
                 return .verified(detail: "Ready in \(name) on Agent Desktop.")
             }
 
@@ -574,11 +576,10 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             }
             let waited = waitForSemaphore(sem, timeoutSeconds: 5.0)
             if !waited {
-                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
                 return .uncertain(reason: "Timed out waiting for \(resolvedName) to launch on Agent Desktop.")
             }
             if let launchError {
-                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus, activatedPID: launchedApp?.processIdentifier)
                 return .refused(reason: "Failed to open \(resolvedName) on Agent Desktop: \(launchError.localizedDescription)")
             }
 
@@ -606,7 +607,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                     usleep(50_000)
                 }
             }
-            restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+            restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus, activatedPID: placedPID ?? launchedApp?.processIdentifier)
             if let placedPID {
                 AgentScreenManager.shared.registerAgentPID(placedPID)
                 return .verified(detail: "Opened \(launchedName) on Agent Desktop without touching your main display.")
@@ -857,11 +858,10 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
             }
             let waited = waitForSemaphore(sem, timeoutSeconds: 5.0)
             if !waited {
-                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
                 return .uncertain(reason: "Timed out opening URL in \(targetName) on Agent Desktop.")
             }
             if let openError {
-                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+                restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus, activatedPID: openedApp?.processIdentifier)
                 return .refused(reason: "Failed to open URL in \(targetName): \(openError.localizedDescription)")
             }
             if let pid = openedApp?.processIdentifier ?? existingApp?.processIdentifier {
@@ -877,7 +877,7 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
                     }
                 }
             }
-            restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus)
+            restoreUserFocusIfDrifted(previousFrontApp, shouldPreserve: shouldPreserveUserFocus, activatedPID: openedApp?.processIdentifier ?? existingApp?.processIdentifier)
             return .verified(detail: "Opened \(url.absoluteString) in \(targetName) on Agent Desktop.")
         }
 

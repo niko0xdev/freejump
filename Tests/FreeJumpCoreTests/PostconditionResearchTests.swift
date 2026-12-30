@@ -150,3 +150,58 @@ struct PostconditionResearchTests {
         try JSONEncoder().encode(samples).write(to: URL(fileURLWithPath: output), options: .atomic)
     }
 }
+
+@Suite("Scoped postconditions")
+struct ScopedPostconditionTests {
+    @Test("Window waits require a scoped reference, exact text and a bounded timeout")
+    func waitSyntax() {
+        var parser = FastGUICommandParser()
+        #expect(parser.parseLine(#"wait_for "win_fixture" "Saved 123" 80"#) ==
+                .waitForWindowText(windowRef: "win_fixture", text: "Saved 123", present: true, milliseconds: 80))
+        #expect(parser.parseLine(#"wait_gone "win_fixture" "Loading""#) ==
+                .waitForWindowText(windowRef: "win_fixture", text: "Loading", present: false, milliseconds: 1500))
+        #expect(parser.parseLine(#"wait_for "win_fixture" "Saved" 5001"#) == .invalidWindowWait)
+        #expect(parser.parseLine(#"wait_gone "win_fixture" "Saved" press return"#) == .invalidWindowWait)
+        #expect(parser.parseLine(#"wait_gone "win_fixture" "Saved"#) == .invalidWindowWait)
+    }
+
+    @Test("Waits read only the target, preserve element refs, and distinguish negative text")
+    func waitScope() async throws {
+        let driver = ResearchScopeDriver(delay: 0, expected: "Saved", shouldSucceed: false)
+        let scope = WindowScopeManager(driver: driver)
+        let window = try #require(scope.ensureAutoScopeIfEmpty().first { $0.title == "Target" }).windowRef
+        let button = try #require(scope.readWindow(windowRef: window).nodes.first).elementRef
+        let executor = VerifiedActionExecutor(scope: scope, approvalGate: ApprovalGate(), guiDriver: MockMacGUIDriver(),
+                                              generationProvider: { 1 })
+        #expect(await executor.waitForWindowText(windowRef: window, text: "Saved", present: true, milliseconds: 55) == .timedOut)
+        #expect(await executor.waitForWindowText(windowRef: window, text: "Saved", present: false, milliseconds: 100) == .matched)
+        #expect(try scope.resolveElement(elementRef: button).node.label == "Apply")
+        #expect(await executor.waitForWindowText(windowRef: "win_unknown", text: "Saved", present: false, milliseconds: 55) == .unavailable)
+    }
+
+    @Test("Unobservable windows cannot satisfy absence, and a cancelled wait stops")
+    func waitUnavailable() async throws {
+        let driver = MockWindowScopeDriver()
+        let token = UUID()
+        driver.windows = [(token, .init(pid: 999_999, launchDate: Date(), appName: "Fixture", title: "Empty"))]
+        driver.validTokens = [token]
+        driver.nodesByToken[token] = []
+        let scope = WindowScopeManager(driver: driver)
+        let window = try #require(scope.ensureAutoScopeIfEmpty().first).windowRef
+        let executor = VerifiedActionExecutor(scope: scope, approvalGate: ApprovalGate(), guiDriver: MockMacGUIDriver(),
+                                              generationProvider: { 1 })
+        #expect(await executor.waitForWindowText(windowRef: window, text: "Loading", present: false, milliseconds: 55) == .timedOut)
+        let wait = Task { await executor.waitForWindowText(windowRef: window, text: "Loading", present: true, milliseconds: 5000) }
+        wait.cancel()
+        #expect(await wait.value == .cancelled)
+    }
+
+    @Test("Only the app activated by FreeJump permits restoring the previous focus")
+    func focusRestoration() {
+        #expect(LiveMacGUIDriver.shouldRestoreUserFocus(previous: 1, current: 2, activated: 2))
+        #expect(!LiveMacGUIDriver.shouldRestoreUserFocus(previous: 1, current: 3, activated: 2))
+        #expect(!LiveMacGUIDriver.shouldRestoreUserFocus(previous: 1, current: 1, activated: 2))
+        #expect(!LiveMacGUIDriver.shouldRestoreUserFocus(previous: 1, current: 2, activated: nil))
+        #expect(!LiveMacGUIDriver.shouldRestoreUserFocus(previous: 1, current: nil, activated: 2))
+    }
+}
