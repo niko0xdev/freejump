@@ -526,13 +526,6 @@ final class VoiceController: ObservableObject {
             return apple
         case .tinyASR:
             primary = TinyASRTranscriber()
-        case .localWhisper:
-            primary = OpenAICompatibleTranscriber(
-                baseURLString: settings.localWhisperURL,
-                model: settings.localWhisperModel,
-                apiKey: nil,
-                loopbackOnly: true
-            )
         case .service:
             let key = try? KeychainCredentialStore().read(profileID: VoiceSettings.serviceCredentialID)
             primary = OpenAICompatibleTranscriber(
@@ -555,7 +548,6 @@ final class VoiceController: ObservableObject {
         case .missingKey: return Localizer.string("voice.error.missing_key")
         case .unauthorised: return Localizer.string("voice.error.unauthorised")
         case .insecureURL: return Localizer.string("voice.error.insecure_url")
-        case .notLoopback: return Localizer.string("voice.error.not_loopback")
         case .invalidURL: return Localizer.string("voice.error.invalid_url")
         case .http(let code): return Localizer.format("voice.error.http", code)
         case .unreachable: return Localizer.string("voice.error.unreachable")

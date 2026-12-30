@@ -20,7 +20,6 @@ FreeJump drives agent CLIs that take text, so voice is an input method: what you
 | --- | --- | --- |
 | **On this Mac** (default) | Nowhere | Apple's speech recognition on device: SpeechAnalyzer's `DictationTranscriber` on macOS 26 and later, `SFSpeechRecognizer` with on-device recognition required on macOS 14 and 15. It never falls back to Apple's servers. |
 | **TinyASR** | Nowhere | Bundled English and Vietnamese models with optional language detection. |
-| **Whisper here** | A server on this Mac | whisper.cpp's native `/inference` or an OpenAI-compatible Whisper server you run yourself. Only `localhost`, `127.0.0.1`, or `::1` is accepted. |
 | **Service** | The service you choose | Any OpenAI-compatible `/v1/audio/transcriptions` endpoint: OpenAI, Groq, or your router. https is required unless the host is loopback. The key is stored in the Keychain. |
 
 **On this Mac** shows whether the selected language is ready, has an Apple model to download, or is unavailable. The first use of a downloadable language may take longer while macOS installs the model.
@@ -33,15 +32,7 @@ When the chosen engine fails, FreeJump can try Apple's on-device speech next (on
 
 Choose **TinyASR** in **Settings › Voice**. Pick English or Vietnamese for a fixed language, or choose **Detect English or Vietnamese** if you switch between recordings. TinyASR detects one language per recording. The downloadable app includes the models and runs them in the app process. [TinyASR](https://github.com/dkaraush/tinyasr)
 
-### English and Vietnamese with local Whisper
-
-If Apple speech is unavailable for your language, start with the multilingual `ggml-base-q5_1.bin` from [whisper.cpp's model library](https://huggingface.co/ggerganov/whisper.cpp/tree/main). Run the CPU-only server with the settings below.
-
-```sh
-whisper-server --host 127.0.0.1 --port 8080 -m /path/to/ggml-base-q5_1.bin -ng -t 4 -bs 5 -bo 5
-```
-
-In **Settings › Voice**, choose **Whisper here**, enter `http://127.0.0.1:8080/inference`, and select **English** or **Tiếng Việt** for the language you plan to speak. If English is your only input language and memory is tight, the smaller multilingual `ggml-tiny-q5_1.bin` with `-t 6 -bs 3 -bo 3` used about 28% less peak RAM on the held-out samples. The tiny model had substantially higher Vietnamese character error. See the [100-configuration benchmark](eval/local-voice.md).
+FreeJump switches existing **Whisper here** preferences to **TinyASR** during upgrade and keeps the selected voice language.
 
 ## Read replies aloud
 
@@ -68,5 +59,5 @@ Off by default, and only available when speech to text stays on this Mac, so a s
 
 The design follows ideas from two companions, reworked for agents that take text:
 
-- **Freefall** uses push to talk, early transcription and an on-device speech fallback. It also documents loopback-only Whisper and explicit locale selection for short commands. [Freefall](https://github.com/walidboulanouar/freefall)
+- **Freefall** uses push to talk, early transcription and an on-device speech fallback. It documents explicit locale selection for short commands. [Freefall](https://github.com/walidboulanouar/freefall)
 - **Skydive** streams screen and audio and lets the user interrupt in real time. In FreeJump, push to talk stops spoken replies and cancelling discards pending recognition. [Skydive](https://openai.com/index/meet-skydive/)

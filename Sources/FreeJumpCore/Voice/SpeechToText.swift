@@ -13,7 +13,6 @@ public enum SpeechToTextError: Error, Equatable, Sendable {
     case missingKey
     case unauthorised
     case insecureURL
-    case notLoopback
     case invalidURL
     case http(Int)
     case unreachable
@@ -30,7 +29,6 @@ public enum SpeechToTextError: Error, Equatable, Sendable {
         case .missingKey: return "No speech key. See Settings › Voice."
         case .unauthorised: return "Speech key was refused."
         case .insecureURL: return "Speech URL must use https."
-        case .notLoopback: return "Whisper must run on this Mac."
         case .invalidURL: return "Speech URL is not valid."
         case .http(let code): return "Speech service failed (HTTP \(code))."
         case .unreachable: return "Speech service did not answer."
@@ -95,7 +93,7 @@ private let loopbackSpeechSession: URLSession = {
 }()
 
 public let defaultSpeechHTTPSender: SpeechHTTPSender = { request in
-    // FreeFall PR #79: bypass environment proxies for loopback Whisper/STT servers.
+    // Bypass environment proxies and reject redirects for loopback speech services.
     let isLoopback = request.url?.host.map(RouterProfileV2.isLoopbackHost) == true
     let session: URLSession = isLoopback ? loopbackSpeechSession : .shared
     let (data, response) = try await session.data(for: request)
@@ -104,12 +102,11 @@ public let defaultSpeechHTTPSender: SpeechHTTPSender = { request in
 }
 
 /// Any service with an OpenAI-compatible `/v1/audio/transcriptions`
-/// endpoint: OpenAI, Groq, a router, or a Whisper server on this Mac.
+/// endpoint, such as OpenAI, Groq, or a router.
 public struct OpenAICompatibleTranscriber: SpeechTranscribing {
     public let baseURLString: String
     public let model: String
     public let apiKey: String?
-    public let loopbackOnly: Bool
     public let timeoutSeconds: TimeInterval
     private let send: SpeechHTTPSender
 
@@ -117,25 +114,22 @@ public struct OpenAICompatibleTranscriber: SpeechTranscribing {
         baseURLString: String,
         model: String,
         apiKey: String?,
-        loopbackOnly: Bool = false,
         timeoutSeconds: TimeInterval = 30,
         send: @escaping SpeechHTTPSender = defaultSpeechHTTPSender
     ) {
         self.baseURLString = baseURLString
         self.model = model
         self.apiKey = apiKey
-        self.loopbackOnly = loopbackOnly
         self.timeoutSeconds = timeoutSeconds
         self.send = send
     }
 
-    public var label: String { loopbackOnly ? "Whisper on this Mac" : "speech service" }
-
-    public var staysOnDevice: Bool { loopbackOnly }
+    public let label = "speech service"
+    public let staysOnDevice = false
 
     /// The transcription endpoint for a base URL. Accepts the base with or
     /// without a version segment, or the full endpoint.
-    public static func endpoint(for base: String, allowWhisperInference: Bool = false) throws -> URL {
+    public static func endpoint(for base: String) throws -> URL {
         var text = base.trimmingCharacters(in: .whitespacesAndNewlines)
         while text.hasSuffix("/") { text.removeLast() }
         guard var comps = URLComponents(string: text),
@@ -147,8 +141,7 @@ public struct OpenAICompatibleTranscriber: SpeechTranscribing {
         comps.query = nil
         comps.fragment = nil
         var path = comps.path
-        let nativeWhisper = allowWhisperInference && RouterProfileV2.isLoopbackHost(host) && path == "/inference"
-        if !nativeWhisper && !path.hasSuffix("/audio/transcriptions") {
+        if !path.hasSuffix("/audio/transcriptions") {
             let last = path.split(separator: "/").last.map(String.init) ?? ""
             let isVersion = last.count >= 2 && last.first == "v" && last.dropFirst().allSatisfy(\.isNumber)
             path += isVersion ? "/audio/transcriptions" : "/v1/audio/transcriptions"
@@ -159,9 +152,8 @@ public struct OpenAICompatibleTranscriber: SpeechTranscribing {
     }
 
     public func validatedEndpoint() throws -> URL {
-        let url = try Self.endpoint(for: baseURLString, allowWhisperInference: loopbackOnly)
+        let url = try Self.endpoint(for: baseURLString)
         let loopback = RouterProfileV2.isLoopbackHost(url.host ?? "")
-        if loopbackOnly && !loopback { throw SpeechToTextError.notLoopback }
         if !loopback && url.scheme?.lowercased() != "https" { throw SpeechToTextError.insecureURL }
         return url
     }
@@ -169,24 +161,19 @@ public struct OpenAICompatibleTranscriber: SpeechTranscribing {
     public func makeRequest(pcm: Data, sampleRate: Int, language: String, boundary: String = "FreeJump-\(UUID().uuidString)") throws -> URLRequest {
         let url = try validatedEndpoint()
         let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !loopbackOnly && key.isEmpty { throw SpeechToTextError.missingKey }
+        guard !key.isEmpty else { throw SpeechToTextError.missingKey }
 
         var request = URLRequest(url: url, timeoutInterval: timeoutSeconds)
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        if !key.isEmpty {
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        }
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         var body = Data()
         func field(_ name: String, _ value: String) {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
         }
-        field("model", model.isEmpty ? "whisper-1" : model)
+        field("model", model.isEmpty ? VoiceSettings().serviceModel : model)
         field("response_format", "json")
-        var code = speechLanguageCode(language)
-        if code.isEmpty, loopbackOnly, url.path == "/inference" {
-            code = Locale.current.language.languageCode?.identifier ?? "en"
-        }
+        let code = speechLanguageCode(language)
         if !code.isEmpty { field("language", code) }
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
         body.append(PCMWave.wav(pcm: pcm, sampleRate: sampleRate))

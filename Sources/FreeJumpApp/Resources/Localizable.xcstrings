@@ -5366,13 +5366,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple on-device recognition is unavailable for this language. Local Whisper can use a multilingual model."
+            "value": "Apple on-device recognition is unavailable for this language. TinyASR supports English and Vietnamese."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apple chưa hỗ trợ nhận dạng cục bộ cho ngôn ngữ này. Bạn có thể dùng Whisper cục bộ với mô hình đa ngôn ngữ."
+            "value": "Apple chưa hỗ trợ nhận dạng cục bộ cho ngôn ngữ này. TinyASR hỗ trợ tiếng Anh và tiếng Việt."
           }
         }
       }
@@ -5405,38 +5405,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nhận dạng tiếng Anh và tiếng Việt trên máy bằng mô hình có sẵn."
-          }
-        }
-      }
-    },
-    "voice.engine.local_whisper": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Whisper here"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Whisper trên máy"
-          }
-        }
-      }
-    },
-    "voice.engine.local_whisper_hint": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A Whisper server you run on this Mac (whisper.cpp, faster-whisper). Only localhost is accepted."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Server Whisper bạn tự chạy trên máy (whisper.cpp, faster-whisper). Chỉ chấp nhận localhost."
           }
         }
       }
@@ -5565,22 +5533,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Chưa có key giọng nói. Xem Cài đặt."
-          }
-        }
-      }
-    },
-    "voice.error.not_loopback": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Whisper must run on this Mac."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Whisper phải chạy trên máy này."
           }
         }
       }

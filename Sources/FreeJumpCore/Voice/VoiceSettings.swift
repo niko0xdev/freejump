@@ -6,9 +6,6 @@ public enum VoiceEngine: String, Codable, CaseIterable, Identifiable, Sendable {
     case appleOnDevice = "apple"
     /// Bundled TinyASR models for English and Vietnamese.
     case tinyASR = "tinyasr"
-    /// A Whisper server on this Mac (whisper.cpp, faster-whisper, …),
-    /// loopback only.
-    case localWhisper = "local-whisper"
     /// An OpenAI-compatible transcription service: OpenAI, Groq, or a router.
     case service = "service"
 
@@ -123,7 +120,7 @@ public struct TalkShortcut: Codable, Equatable, Hashable, Sendable {
 /// never here.
 public struct VoiceSettings: Codable, Equatable, Sendable {
     public var engine: VoiceEngine = .appleOnDevice
-    /// BCP 47 tag ("vi-VN", "en-GB"); "" follows the Mac's language.
+    /// BCP 47 tag ("vi-VN", "en-GB"); "" uses the engine's language default.
     public var language: String = ""
     public var talkShortcut: TalkShortcut = .defaultTalk
     /// Off: the transcript lands in the composer to read and edit first.
@@ -133,8 +130,6 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
     public var fallbackToApple: Bool = true
     public var serviceBaseURL: String = "https://api.openai.com/v1"
     public var serviceModel: String = "gpt-4o-mini-transcribe"
-    public var localWhisperURL: String = "http://127.0.0.1:8080"
-    public var localWhisperModel: String = "whisper-1"
     /// Read a short summary of each finished turn aloud, on this Mac.
     public var speakReplies: Bool = false
     /// Keep the microphone open and act on speech that starts with the wake phrase.
@@ -153,14 +148,16 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case engine, language, talkShortcut, sendAfterSpeaking, earlyTranscription, fallbackToApple
-        case serviceBaseURL, serviceModel, localWhisperURL, localWhisperModel
+        case serviceBaseURL, serviceModel
         case speakReplies, handsFree, wakePhrase, bargeInEnabled, realtimeVoiceProvider
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = VoiceSettings()
-        engine = (try? c.decodeIfPresent(VoiceEngine.self, forKey: .engine)) ?? d.engine
+        let storedEngine = (try? c.decode(String.self, forKey: .engine)) ?? d.engine.rawValue
+        // An existing local Whisper choice moves to the bundled offline recognizer.
+        engine = storedEngine == "local-whisper" ? .tinyASR : VoiceEngine(rawValue: storedEngine) ?? d.engine
         language = (try? c.decodeIfPresent(String.self, forKey: .language)) ?? d.language
         talkShortcut = (try? c.decodeIfPresent(TalkShortcut.self, forKey: .talkShortcut)) ?? d.talkShortcut
         sendAfterSpeaking = (try? c.decodeIfPresent(Bool.self, forKey: .sendAfterSpeaking)) ?? d.sendAfterSpeaking
@@ -168,8 +165,6 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
         fallbackToApple = (try? c.decodeIfPresent(Bool.self, forKey: .fallbackToApple)) ?? d.fallbackToApple
         serviceBaseURL = (try? c.decodeIfPresent(String.self, forKey: .serviceBaseURL)) ?? d.serviceBaseURL
         serviceModel = (try? c.decodeIfPresent(String.self, forKey: .serviceModel)) ?? d.serviceModel
-        localWhisperURL = (try? c.decodeIfPresent(String.self, forKey: .localWhisperURL)) ?? d.localWhisperURL
-        localWhisperModel = (try? c.decodeIfPresent(String.self, forKey: .localWhisperModel)) ?? d.localWhisperModel
         speakReplies = (try? c.decodeIfPresent(Bool.self, forKey: .speakReplies)) ?? d.speakReplies
         handsFree = (try? c.decodeIfPresent(Bool.self, forKey: .handsFree)) ?? d.handsFree
         wakePhrase = (try? c.decodeIfPresent(String.self, forKey: .wakePhrase)) ?? d.wakePhrase

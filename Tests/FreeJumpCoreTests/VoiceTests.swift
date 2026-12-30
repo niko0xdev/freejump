@@ -70,7 +70,7 @@ struct VoiceUtteranceTests {
     func fit() {
         #expect(VoiceUtterance.fit(["a very long message that does not fit in forty", "short"]) == "short")
         #expect(VoiceUtterance.fit([String(repeating: "x", count: 50)]).count == 40)
-        for error: SpeechToTextError in [.missingKey, .unauthorised, .http(503), .tooLong(seconds: 130), .permissionDenied, .notLoopback] {
+        for error: SpeechToTextError in [.missingKey, .unauthorised, .http(503), .tooLong(seconds: 130), .permissionDenied] {
             #expect(error.shortMessage.count <= 40, "\(error)")
         }
     }
@@ -156,8 +156,8 @@ struct SpeechToTextTests {
         #expect(throws: SpeechToTextError.invalidURL) { try OpenAICompatibleTranscriber.endpoint(for: "https://user:pw@x.example/v1") }
     }
 
-    @Test("Cloud needs https and a key; local Whisper must be loopback")
-    func transportRules() {
+    @Test("Speech services require a key and HTTPS outside loopback")
+    func transportRules() throws {
         let pcm = tone(dbfs: -20, ms: 100)
         #expect(throws: SpeechToTextError.insecureURL) {
             try OpenAICompatibleTranscriber(baseURLString: "http://api.example/v1", model: "m", apiKey: "k").makeRequest(pcm: pcm, sampleRate: 16_000, language: "")
@@ -165,10 +165,13 @@ struct SpeechToTextTests {
         #expect(throws: SpeechToTextError.missingKey) {
             try OpenAICompatibleTranscriber(baseURLString: "https://api.example/v1", model: "m", apiKey: " ").makeRequest(pcm: pcm, sampleRate: 16_000, language: "")
         }
-        #expect(throws: SpeechToTextError.notLoopback) {
-            try OpenAICompatibleTranscriber(baseURLString: "http://192.168.1.4:8080", model: "m", apiKey: nil, loopbackOnly: true).makeRequest(pcm: pcm, sampleRate: 16_000, language: "")
-        }
-        #expect((try? OpenAICompatibleTranscriber(baseURLString: "http://localhost:8080", model: "m", apiKey: nil, loopbackOnly: true).makeRequest(pcm: pcm, sampleRate: 16_000, language: "")) != nil)
+        let localService = OpenAICompatibleTranscriber(baseURLString: "http://localhost:8080", model: "", apiKey: "k")
+        let request = try localService.makeRequest(pcm: pcm, sampleRate: 16_000, language: "", boundary: "B")
+        #expect(request.url?.path == "/v1/audio/transcriptions")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer k")
+        let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+        #expect(body.contains("name=\"model\"\r\n\r\n\(VoiceSettings().serviceModel)"))
+        #expect(!body.contains("name=\"language\""))
     }
 
     @Test("Request is multipart WAV with model, language, and bearer key")
@@ -284,7 +287,7 @@ struct VoiceSettingsTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         var s = VoiceSettings()
-        s.engine = .localWhisper
+        s.engine = .tinyASR
         s.language = "vi-VN"
         s.speakReplies = true
         s.save(to: defaults)
@@ -366,16 +369,21 @@ struct VoiceMicButtonPresentationTests {
     #expect(SpokenReplyLanguage.preferredTags(for: "OK", fallback: "vi-VN").first == "vi-VN")
 }
 
-@Test func localWhisperSupportsTheNativeServerPath() throws {
-    let transcriber = OpenAICompatibleTranscriber(baseURLString: "http://127.0.0.1:8080/inference",
-                                                   model: "whisper-1", apiKey: nil, loopbackOnly: true)
-    #expect(try transcriber.validatedEndpoint().path == "/inference")
-    #expect(try OpenAICompatibleTranscriber.endpoint(for: "https://service.example/inference",
-                                                      allowWhisperInference: true).path == "/inference/v1/audio/transcriptions")
-    let request = try transcriber.makeRequest(pcm: Data(), sampleRate: 16_000, language: "", boundary: "B")
-    let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
-    let systemCode = Locale.current.language.languageCode?.identifier ?? "en"
-    #expect(body.contains("name=\"language\"\r\n\r\n\(systemCode)\r\n--B"))
+@Test("Legacy local Whisper settings migrate to offline TinyASR")
+func legacyWhisperMigrates() throws {
+    let previous = Data("""
+        {"engine":"local-whisper","language":"vi-VN","earlyTranscription":"off","fallbackToApple":false,
+         "serviceModel":"custom-transcriber","localWhisperURL":"http://localhost:8080/inference",
+         "localWhisperModel":"old-local-model"}
+        """.utf8)
+    let settings = try JSONDecoder().decode(VoiceSettings.self, from: previous)
+    #expect(settings.engine == .tinyASR && settings.engine.staysOnDevice)
+    #expect(settings.language == "vi-VN")
+    #expect(settings.earlyTranscription == .off && !settings.fallbackToApple)
+    #expect(settings.serviceModel == "custom-transcriber")
+    let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any]
+    #expect(encoded?["engine"] as? String == "tinyasr")
+    #expect(encoded?["localWhisperURL"] == nil && encoded?["localWhisperModel"] == nil)
 }
 
 @Suite("Bundled TinyASR")
