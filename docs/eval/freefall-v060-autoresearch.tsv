@@ -1,0 +1,28 @@
+experiment	measured_commit	status	scenario	trials	verified	median_ms	p95_ms	wrong_clicks	focus_steals	false_done
+baseline-initial	9cfc5e6	baseline	All	120	90	153.79	155.98	0	120	30
+baseline-initial	9cfc5e6	baseline	Save	30	30	154.88	156.08	0	30	0
+baseline-initial	9cfc5e6	baseline	Tab	30	30	152.56	155.96	0	30	0
+baseline-initial	9cfc5e6	baseline	Dropdown	30	30	154.52	155.97	0	30	0
+baseline-initial	9cfc5e6	baseline	Failed save	30	0			0	30	30
+candidate-1	ce9edd2	superseded	All	120	90	86.36	120.54	0	0	0
+candidate-1	ce9edd2	superseded	Save	30	30	86.87	120.54	0	0	0
+candidate-1	ce9edd2	superseded	Tab	30	30	85.02	117.97	0	0	0
+candidate-1	ce9edd2	superseded	Dropdown	30	30	86.53	120.98	0	0	0
+candidate-1	ce9edd2	superseded	Failed save	30	0			0	0	0
+candidate-2	bc828c8	superseded	All	120	90	74.05	121.63	0	0	0
+candidate-2	bc828c8	superseded	Save	30	30	75.12	125.61	0	0	0
+candidate-2	bc828c8	superseded	Tab	30	30	72.77	101.80	0	0	0
+candidate-2	bc828c8	superseded	Dropdown	30	30	75.14	101.74	0	0	0
+candidate-2	bc828c8	superseded	Failed save	30	0			0	0	0
+baseline-confirmation	9cfc5e6	baseline	All	120	90	155.89	156.16	0	120	30
+baseline-confirmation	9cfc5e6	baseline	Save	30	30	155.92	156.75	0	30	0
+baseline-confirmation	9cfc5e6	baseline	Tab	30	30	155.88	156.03	0	30	0
+baseline-confirmation	9cfc5e6	baseline	Dropdown	30	30	155.91	156.17	0	30	0
+baseline-confirmation	9cfc5e6	baseline	Failed save	30	0			0	30	30
+candidate-final	41e5fcf	keep	All	120	90	80.67	114.55	0	0	0
+candidate-final	41e5fcf	keep	Save	30	30	80.81	120.29	0	0	0
+candidate-final	41e5fcf	keep	Tab	30	30	76.53	112.40	0	0	0
+candidate-final	41e5fcf	keep	Dropdown	30	30	88.72	111.40	0	0	0
+candidate-final	41e5fcf	keep	Failed save	30	0			0	0	0
+native-baseline	9cfc5e6	baseline	Live AppKit	12	12	268.68	287.33	0	0	0
+native-final	41e5fcf	keep	Live AppKit	12	12	122.25	128.26	0	0	0

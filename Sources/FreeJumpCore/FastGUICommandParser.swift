@@ -60,6 +60,8 @@ public enum FastGUICommand: Equatable, Sendable {
     case handoff(reason: String, appName: String?)
     case invokeMenu(windowRef: String, menuPath: [String])
     case verifyState(windowRef: String, expectContains: String?)
+    case waitForWindowText(windowRef: String, text: String, present: Bool, milliseconds: Int)
+    case invalidWindowWait
     case wait(milliseconds: Int)
     case say(String)
     case done(String)
@@ -77,15 +79,22 @@ public enum FastGUICommand: Equatable, Sendable {
              .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .browserScrape, .indexRead, .webSearch, .recall,
              .skillLoad, .skillSave, .recallHistory,
              .delegate, .handoff, .verifyState, .drawBox, .drawElementBox, .drawArrow, .drawStep, .drawElementStep, .drawLabel, .clearDrawings,
-             .wait, .say, .done:
+             .wait, .waitForWindowText, .invalidWindowWait, .say, .done:
             return false
+        }
+    }
+
+    var isWindowCheck: Bool {
+        switch self {
+        case .waitForWindowText, .invalidWindowWait, .verifyState: return true
+        default: return false
         }
     }
 
     public var isNonVisualDigestOnly: Bool {
         switch self {
         case .webSearch, .recall, .skillLoad, .skillSave, .recallHistory, .safariRead, .browserRead, .browserScrape, .indexRead,
-             .listWindows, .readWindow, .verifyState,
+             .listWindows, .readWindow, .verifyState, .waitForWindowText, .invalidWindowWait,
              .note, .remember, .plan, .stepDone, .say:
             return true
         default:
@@ -96,7 +105,7 @@ public enum FastGUICommand: Equatable, Sendable {
     public func continuesAutonomousLoop(isAXOnly: Bool) -> Bool {
         if isMutating { return true }
         switch self {
-        case .wait, .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .browserScrape, .indexRead, .webSearch, .recall, .skillLoad, .skillSave, .recallHistory, .delegate, .handoff, .verifyState:
+        case .wait, .waitForWindowText, .invalidWindowWait, .listWindows, .readWindow, .lookWindow, .safariRead, .browserRead, .browserScrape, .indexRead, .webSearch, .recall, .skillLoad, .skillSave, .recallHistory, .delegate, .handoff, .verifyState:
             return true
         case .look, .inspect:
             return !isAXOnly
@@ -782,6 +791,20 @@ public struct FastGUICommandParser: Sendable {
             guard let ref = strings.first, !ref.isEmpty else { return nil }
             let expectContains = strings.count >= 2 ? strings[1] : nil
             return .verifyState(windowRef: ref, expectContains: expectContains)
+
+        case "wait_for", "wait_gone":
+            // A timeout is a separate integer token, never parsed out of the text to match.
+            let pattern = #"^\s*"(?:[^"\\]|\\.)*"\s+"(?:[^"\\]|\\.)*"(?:\s+[0-9]{1,4})?\s*$"#
+            guard rest.range(of: pattern, options: .regularExpression) != nil else { return .invalidWindowWait }
+            let strings = parseQuotedStrings(rest)
+            guard strings.count == 2, strings[0].hasPrefix("win_"),
+                  !strings[1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  strings[1].count <= 200 else { return .invalidWindowWait }
+            let timeout = stripQuotedStrings(rest).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let milliseconds = timeout.isEmpty ? 1500 : Int(timeout),
+                  (10...5000).contains(milliseconds) else { return .invalidWindowWait }
+            return .waitForWindowText(windowRef: strings[0], text: strings[1],
+                                      present: verb == "wait_for", milliseconds: milliseconds)
 
         case "wait", "sleep":
             let nums = parseNumbers(rest)
