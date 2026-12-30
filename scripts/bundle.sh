@@ -54,8 +54,17 @@ if [ -d "$bin/FreeJump_FreeJumpApp.bundle" ]; then
     /bin/cp -R "$bin/FreeJump_FreeJumpApp.bundle" "$temp/Contents/Resources/FreeJump_FreeJumpApp.bundle"
 fi
 
+tinyasr_cache=${FREEJUMP_TINYASR_CACHE:-"$work/tinyasr"}
+sh "$root/scripts/build-tinyasr.sh" "$tinyasr_cache" "$temp/Contents" "$arch"
+tinyasr_lib="$temp/Contents/Frameworks/libtinyasr.dylib"
+
 app_archs=$(/usr/bin/lipo -archs "$temp/Contents/MacOS/FreeJump")
 mcp_archs=$(/usr/bin/lipo -archs "$temp/Contents/MacOS/FreeJumpMCP")
+tinyasr_archs=$(/usr/bin/lipo -archs "$tinyasr_lib")
+if [ "$tinyasr_archs" != "$app_archs" ]; then
+    echo "Architecture mismatch: FreeJump=[$app_archs], TinyASR=[$tinyasr_archs]" >&2
+    exit 1
+fi
 echo "Built archs: FreeJump=[$app_archs] FreeJumpMCP=[$mcp_archs] (requested: $arch)"
 case "$arch" in
     arm64|x86_64)
@@ -87,17 +96,20 @@ if [ "$identity" = "auto" ]; then
 fi
 
 if [ "$identity" = "-" ]; then
+    /usr/bin/codesign --force --sign - "$tinyasr_lib"
     /usr/bin/codesign --force --sign - "$temp/Contents/MacOS/FreeJumpMCP"
     /usr/bin/codesign --force --sign - "$temp"
     echo "Signature: ad hoc (not notarized)"
 else
     case "$identity" in
         "Developer ID Application: "*)
+            /usr/bin/codesign --force --options runtime --timestamp --sign "$identity" "$tinyasr_lib"
             /usr/bin/codesign --force --options runtime --timestamp --sign "$identity" "$temp/Contents/MacOS/FreeJumpMCP"
             /usr/bin/codesign --force --options runtime --timestamp --entitlements "$root/Resources/FreeJump.entitlements" --sign "$identity" "$temp"
             echo "Signature: Developer ID Application (Hardened Runtime, timestamped, entitled)"
             ;;
         "Apple Development: "*)
+            /usr/bin/codesign --force --sign "$identity" --timestamp=none "$tinyasr_lib"
             /usr/bin/codesign --force --sign "$identity" --timestamp=none "$temp/Contents/MacOS/FreeJumpMCP"
             /usr/bin/codesign --force --entitlements "$root/Resources/FreeJump.entitlements" --sign "$identity" --timestamp=none "$temp"
             echo "Signature: Apple Development (not notarized)"

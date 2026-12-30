@@ -5393,6 +5393,22 @@
         }
       }
     },
+    "voice.engine.tinyasr_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bundled offline recognition for English and Vietnamese."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nhận dạng tiếng Anh và tiếng Việt trên máy bằng mô hình có sẵn."
+          }
+        }
+      }
+    },
     "voice.engine.local_whisper": {
       "localizations": {
         "en": {
@@ -5661,6 +5677,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dịch vụ giọng nói không phản hồi."
+          }
+        }
+      }
+    },
+    "voice.language.detect_en_vi": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detect English or Vietnamese"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tự nhận tiếng Anh hoặc tiếng Việt"
           }
         }
       }

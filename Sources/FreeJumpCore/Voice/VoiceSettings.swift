@@ -4,6 +4,8 @@ import Foundation
 public enum VoiceEngine: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Apple's speech recognition on this Mac (default). Nothing is sent.
     case appleOnDevice = "apple"
+    /// Bundled TinyASR models for English and Vietnamese.
+    case tinyASR = "tinyasr"
     /// A Whisper server on this Mac (whisper.cpp, faster-whisper, …),
     /// loopback only.
     case localWhisper = "local-whisper"

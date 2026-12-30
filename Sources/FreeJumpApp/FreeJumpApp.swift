@@ -1001,7 +1001,7 @@ final class ChatWindowModel: ObservableObject {
             }
         }
         let snapshot = ReadinessSnapshot(
-            version: "0.7.27",
+            version: "0.7.28",
             activeBackend: useFastGUIEngine ? "fast-gui" : selectedAgentKind.rawValue,
             permissionMode: defaultPermissionMode.rawValue,
             summonShortcut: SummonShortcutPreferences.shared.shortcut.displayString,

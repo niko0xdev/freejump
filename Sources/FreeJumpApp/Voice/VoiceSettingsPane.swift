@@ -41,6 +41,7 @@ struct VoiceSettingsPane: View {
             sectionTitle("voice.settings.engine_title")
             Picker("", selection: $voice.settings.engine) {
                 Text(Localizer.string("voice.engine.apple")).tag(VoiceEngine.appleOnDevice)
+                Text("TinyASR").tag(VoiceEngine.tinyASR)
                 Text(Localizer.string("voice.engine.local_whisper")).tag(VoiceEngine.localWhisper)
                 Text(Localizer.string("voice.engine.service")).tag(VoiceEngine.service)
             }
@@ -52,7 +53,9 @@ struct VoiceSettingsPane: View {
             row("voice.settings.language") {
                 Picker("", selection: $voice.settings.language) {
                     ForEach(Self.languages, id: \.tag) { item in
-                        Text(Localizer.string(item.key)).tag(item.tag)
+                        let key = item.tag.isEmpty && voice.settings.engine == .tinyASR
+                            ? "voice.language.detect_en_vi" : item.key
+                        Text(Localizer.string(key)).tag(item.tag)
                     }
                 }
                 .labelsHidden()
@@ -237,6 +240,7 @@ struct VoiceSettingsPane: View {
     private var engineHint: String {
         switch voice.settings.engine {
         case .appleOnDevice: return Localizer.string("voice.engine.apple_hint")
+        case .tinyASR: return Localizer.string("voice.engine.tinyasr_hint")
         case .localWhisper: return Localizer.string("voice.engine.local_whisper_hint")
         case .service: return Localizer.string("voice.engine.service_hint")
         }
@@ -245,7 +249,7 @@ struct VoiceSettingsPane: View {
     @ViewBuilder
     private var engineFields: some View {
         switch voice.settings.engine {
-        case .appleOnDevice:
+        case .appleOnDevice, .tinyASR:
             EmptyView()
         case .localWhisper:
             field("voice.settings.url", text: $voice.settings.localWhisperURL, placeholder: "http://127.0.0.1:8080")

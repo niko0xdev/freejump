@@ -3,6 +3,11 @@
 All notable changes to **FreeJump** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.28] - 2026-12-30
+
+### Added
+- **TinyASR for English and Vietnamese speech to text**. Select TinyASR in Voice settings to run the bundled models and optional language detection on the Mac. [Voice setup](docs/VOICE.md)
+
 ## [0.7.27] - 2026-12-29
 
 ### Added

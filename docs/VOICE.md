@@ -19,6 +19,7 @@ FreeJump drives agent CLIs that take text, so voice is an input method: what you
 | Engine | Where audio goes | Notes |
 | --- | --- | --- |
 | **On this Mac** (default) | Nowhere | Apple's speech recognition on device: SpeechAnalyzer's `DictationTranscriber` on macOS 26 and later, `SFSpeechRecognizer` with on-device recognition required on macOS 14 and 15. It never falls back to Apple's servers. |
+| **TinyASR** | Nowhere | Bundled English and Vietnamese models with optional language detection. |
 | **Whisper here** | A server on this Mac | whisper.cpp's native `/inference` or an OpenAI-compatible Whisper server you run yourself. Only `localhost`, `127.0.0.1`, or `::1` is accepted. |
 | **Service** | The service you choose | Any OpenAI-compatible `/v1/audio/transcriptions` endpoint: OpenAI, Groq, or your router. https is required unless the host is loopback. The key is stored in the Keychain. |
 
@@ -27,6 +28,10 @@ FreeJump drives agent CLIs that take text, so voice is an input method: what you
 When the chosen engine fails, FreeJump can try Apple's on-device speech next (on by default), and says so in the composer.
 
 **Early transcription** starts transcribing in the pause before you let go of the keys, so the text is ready sooner. If you talk again, the early result is thrown away. The default, **When on this Mac**, only does this when audio stays on the Mac, because a service may otherwise be called twice for one request.
+
+### English and Vietnamese with TinyASR
+
+Choose **TinyASR** in **Settings › Voice**. Pick English or Vietnamese for a fixed language, or choose **Detect English or Vietnamese** if you switch between recordings. TinyASR detects one language per recording. The downloadable app includes the models and runs them in the app process. [TinyASR](https://github.com/dkaraush/tinyasr)
 
 ### English and Vietnamese with local Whisper
 

@@ -430,9 +430,9 @@ final class VoiceController: ObservableObject {
     private func startHandsFree() {
         guard settings.handsFree, handsFreeAllowed, mode == .none else { return }
         Task {
-            guard mode == .none, !isStarting else { return }
+            guard settings.handsFree, handsFreeAllowed, mode == .none, !isStarting else { return }
             guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-                  SFSpeechRecognizer.authorizationStatus() == .authorized || settings.engine == .localWhisper else {
+                  SFSpeechRecognizer.authorizationStatus() == .authorized || settings.engine != .appleOnDevice else {
                 handsFreeActive = false
                 show(Localizer.string("voice.note.handsfree_permissions"))
                 return
@@ -471,7 +471,7 @@ final class VoiceController: ObservableObject {
     }
 
     private func handsFreeUtterance(_ pcm: Data) {
-        guard VoiceUtterance.heardSpeech(pcm) else { return }
+        guard settings.handsFree, handsFreeAllowed, VoiceUtterance.heardSpeech(pcm) else { return }
         let transcriber = makeTranscriber()
         let language = settings.language
         let phrase = settings.wakePhrase
@@ -524,6 +524,8 @@ final class VoiceController: ObservableObject {
         switch settings.engine {
         case .appleOnDevice:
             return apple
+        case .tinyASR:
+            primary = TinyASRTranscriber()
         case .localWhisper:
             primary = OpenAICompatibleTranscriber(
                 baseURLString: settings.localWhisperURL,

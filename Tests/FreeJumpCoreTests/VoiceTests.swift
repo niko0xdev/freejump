@@ -377,3 +377,50 @@ struct VoiceMicButtonPresentationTests {
     let systemCode = Locale.current.language.languageCode?.identifier ?? "en"
     #expect(body.contains("name=\"language\"\r\n\r\n\(systemCode)\r\n--B"))
 }
+
+@Suite("Bundled TinyASR")
+struct TinyASRTests {
+    @Test("TinyASR is opt-in and stays on device")
+    func settings() throws {
+        #expect(VoiceSettings().engine == .appleOnDevice)
+        let decoded = try JSONDecoder().decode(VoiceSettings.self, from: Data(#"{"engine":"tinyasr"}"#.utf8))
+        #expect(decoded.engine == .tinyASR)
+        #expect(decoded.earlyTranscriptionEnabled)
+        #expect(TinyASRTranscriber().staysOnDevice)
+    }
+
+    @Test("Unsupported language and invalid recording inputs fail before loading models")
+    func invalidInput() async throws {
+        let transcriber = TinyASRTranscriber()
+        await #expect(throws: SpeechToTextError.unsupportedLanguage("fr-FR")) {
+            try await transcriber.transcribe(pcm: Data(), sampleRate: 16_000, language: "fr-FR")
+        }
+        await #expect(throws: SpeechToTextError.badResponse) {
+            try await transcriber.transcribe(pcm: Data(count: 1), sampleRate: 16_000, language: "vi-VN")
+        }
+        await #expect(throws: SpeechToTextError.tooLong(seconds: 121)) {
+            try await transcriber.transcribe(pcm: Data(count: 120 * 32_000 + 2), sampleRate: 16_000, language: "en-US")
+        }
+        #expect(try await transcriber.transcribe(pcm: Data(), sampleRate: 16_000, language: "en-GB") == "")
+    }
+
+    @Test("Packaged TinyASR detects English and Vietnamese and ignores silence",
+          .enabled(if: ProcessInfo.processInfo.environment["FREEJUMP_TINYASR_TEST_BUNDLE"] != nil))
+    func packagedSpeech() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let bundlePath = try #require(env["FREEJUMP_TINYASR_TEST_BUNDLE"])
+        let bundle = try #require(Bundle(path: bundlePath))
+        let fixtures = URL(fileURLWithPath: try #require(env["FREEJUMP_TINYASR_TEST_PCM"]))
+        let transcriber = TinyASRTranscriber(bundle: bundle)
+        let english = try Data(contentsOf: fixtures.appendingPathComponent("en.pcm"))
+        let vietnamese = try Data(contentsOf: fixtures.appendingPathComponent("vi.pcm"))
+        for (pcm, language, expected) in [(english, "en-GB", "blue window"), (vietnamese, "vi-VN", "cửa sổ màu xanh")] {
+            for code in ["", language] {
+                let text = try await transcriber.transcribe(pcm: pcm, sampleRate: 16_000, language: code)
+                #expect(text.lowercased().contains(expected), "\(language): \(text)")
+            }
+        }
+        let silence = Data(count: 16_000 * 2)
+        #expect(try await transcriber.transcribe(pcm: silence, sampleRate: 16_000, language: "") == "")
+    }
+}
