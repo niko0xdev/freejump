@@ -206,9 +206,15 @@ public final class LiveMacGUIDriver: MacGUIDriver, @unchecked Sendable {
         CGWarpMouseCursorPosition(saved)
     }
 
+    static func shouldRestoreUserFocus(previous: pid_t, current: pid_t?, activated: pid_t?) -> Bool {
+        current != previous
+    }
+
     private func restoreUserFocusIfDrifted(_ previousFrontApp: NSRunningApplication?, shouldPreserve: Bool) {
         guard shouldPreserve, let previousFrontApp, !previousFrontApp.isTerminated else { return }
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != previousFrontApp.processIdentifier {
+        if Self.shouldRestoreUserFocus(previous: previousFrontApp.processIdentifier,
+                                       current: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                                       activated: nil) {
             previousFrontApp.activate(options: [])
         }
     }
